@@ -7,3 +7,5 @@ function(vpn_add_unit_test name)
 endfunction()
 
 vpn_add_unit_test(error)
+vpn_add_unit_test(log)
+vpn_add_unit_test(buffer)

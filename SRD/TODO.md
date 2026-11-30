@@ -17,8 +17,8 @@ The server core (phase 3) comes before the client, so the client can be tested a
 
 ## Phase 1: common library (`SRD/docs/02-protocol.md`)
 
-- [ ] Logger (`LOG_`): thread safe, with levels, stderr and file sinks. **Test:** concurrent logging from 2 threads produces whole lines.
-- [ ] BufferPool (`BUF_`), with headroom and no lock (single-threaded). **Test:** `test_buffer.c`.
+- [x] Logger (`LOG_`): thread safe, with levels, stderr and file sinks. **Test:** concurrent logging from 2 threads produces whole lines.
+- [x] BufferPool (`BUF_`), with headroom and no lock (single-threaded). **Test:** `test_buffer.c`.
 - [ ] Crypto wrapper (`CRYPTO_`) and HKDF on top of HMAC-SHA256. **Test:** `test_hkdf.c` (RFC 5869 vectors), `test_crypto.c`.
 - [ ] PacketHeader (10 bytes) and PacketCodec (`PKT_`): §5 layout, nonce, AAD, in-place seal and open. **Test:** `test_packet.c`.
 - [ ] ReplayWindow (`REPLAY_`), 2048 bits. **Test:** `test_replay.c`.
