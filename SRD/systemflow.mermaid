@@ -8,7 +8,7 @@ flowchart TD
 
     subgraph Handshake["2. Handshake (key exchange)"]
         CH["ClientHello: version, unix_time, nonce_c, eph_pub_c"] --> SCheck
-        SCheck{"Server: skew ≤ 10s and nonce_c unseen?"}
+        SCheck{"Server: version OK and skew ≤ 10s?"}
         SCheck -- Yes --> SH
         SH["ServerHello: version, unix_time, nonce_s, eph_pub_s, server_pub, sig_s = Sign(server_priv, 'server' || H)"] --> Verify
         Verify{"Client: H = SHA256(ClientHello || ServerHello without sig_s). sig_s valid and skew ≤ 10s?"}

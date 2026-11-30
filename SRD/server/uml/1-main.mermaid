@@ -31,13 +31,7 @@ classDiagram
     }
 
     class ServerBridge {
-        -mutex lock
-        -CommandRing to_net
-        -EventRing to_main
-        -uv_async_t net_wakeup
-        -uv_async_t main_wakeup
-        +send_command(ServerNetCommand cmd) void
-        +post_event(ServerNetEvent ev) void
+        <<shared Bridge, server message types>>
     }
     class ServerNetCommandType {
         <<enumeration>>
@@ -65,7 +59,7 @@ classDiagram
         +reply_rows(AdminClient c, StringList rows) void
         +close() void
     }
-    note for AdminServer "Unix socket, text lines, same framing as the client control socket. Protocol: docs/10-server-config-and-admin.md"
+    note for AdminServer "Command table on the shared LineServer. Protocol: SRD/docs/10-server-config-and-admin.md"
 
     class UserManager {
         -AuthorizedClients store
@@ -108,7 +102,7 @@ classDiagram
         +uint16 udp_port
         +IPv4 public_address
         +uint16 max_clients
-        +CIDR subnet
+        +IPv4Net24 subnet
         +uint16 mtu
         +bool ipv6_enabled
         +CIDR6 subnet6
@@ -125,13 +119,13 @@ classDiagram
         -ITunDevice tun
         -IForwarding forwarding
         -INatTable nat
-        -ServerStateFile state
+        -StateFile state
         +recover_stale() int
         +setup(ServerSettings s) int
         +tun_fd() int
         +teardown() void
     }
-    note for ServerNetworkSetup "Order: TUN vpns0 + addresses, forwarding on, NAT table. Teardown reverses. Spec: docs/11-server-os-integration.md"
+    note for ServerNetworkSetup "Order: TUN vpns0 + addresses, forwarding on, NAT table. Teardown reverses. Spec: SRD/docs/11-server-os-integration.md"
 
     class IForwarding {
         <<interface>>
@@ -157,11 +151,11 @@ classDiagram
     class ITunDevice {
         <<interface, shared vpn_os>>
     }
-    class ServerStateFile {
-        -string path
+    class StateFile {
+        <<shared vpn_os>>
         +record(key, value) int
         +load() StateEntries
-        +remove() int
+        +clear() int
     }
 
     class PrivilegeDropper {
@@ -193,4 +187,4 @@ classDiagram
     ServerNetworkSetup --> ITunDevice
     ServerNetworkSetup --> IForwarding
     ServerNetworkSetup --> INatTable
-    ServerNetworkSetup *-- ServerStateFile
+    ServerNetworkSetup *-- StateFile

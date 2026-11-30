@@ -15,7 +15,7 @@ Route all of a Linux machine's IPv4 traffic (and IPv6 when the server assigns an
 The server handles about 50 clients (max 250). It assigns addresses, pushes DNS, NATs client traffic to the internet, and is managed through `vpnserverctl` (users, sessions, kick, reload).
 
 - **Transport:** one TCP connection is always open. It carries the handshake, control messages and, in TCP mode, data. UDP is optional, for data only, and is used when it's enabled and the server confirms it and a probe succeeds.
-- **Security:** a trust-on-first-use (TOFU) server host key with a known_hosts file, preconfigured client keys with an authorized_clients file on the server, an X25519 ephemeral handshake signed with Ed25519, HKDF-SHA256 keys per direction, ChaCha20-Poly1305 per packet, a replay window, and a rekey every 300 s with a fresh DH.
+- **Security:** a trust-on-first-use (TOFU) server host key (or one preloaded from a user bundle) with a known_hosts file, preconfigured client keys with an authorized_clients file on the server, an X25519 ephemeral handshake signed with Ed25519, HKDF-SHA256 keys per direction, ChaCha20-Poly1305 per packet, a replay window, and a rekey every 300 s with a fresh DH.
 - **Addressing:** the server assigns the client's tun0 address in `TUN_CONFIG` after authentication.
 
 ## Threads
@@ -23,9 +23,9 @@ The server handles about 50 clients (max 250). It assigns addresses, pushes DNS,
 | Thread | libuv loop | Owns |
 |---|---|---|
 | Main | main loop | Supervisor state machine, signals, the control socket (vpnctl and GUI), the fingerprint prompt, settings and config file, NetworkSetup (tun0, routes, DNS, kill switch), backoff timer |
-| Network | network loop | The session (handshake, auth, keys), TCP and UDP handles, the Outgoing, Incoming, Control and Sender modules, heartbeat and rekey timers, the buffer pool |
+| Network | network loop | The session (handshake, auth, keys), TCP and UDP handles, the Outgoing, Incoming, Control and Sender modules, liveness and rekey timers, the buffer pool |
 
-They talk only through `ThreadBridge`: mutex-protected command and event rings, with `uv_async_t` to wake the other loop. See `03-client-architecture.md`.
+They talk only through the shared `Bridge` (`vpn_common`): mutex-protected command and event rings, with `uv_async_t` to wake the other loop. The server uses the same pattern and the same Bridge. See `03-client-architecture.md`.
 
 ## Document map
 
@@ -48,7 +48,7 @@ They talk only through `ThreadBridge`: mutex-protected command and event rings, 
 | Term | Meaning |
 |---|---|
 | Frame | One unit on the wire: a handshake message or an encrypted packet, before transport encapsulation |
-| Encrypted packet | 18-byte header + ciphertext + 16-byte tag |
+| Encrypted packet | 10-byte header (flags, key_id, counter) + ciphertext + 16-byte tag |
 | Data frame | Encrypted packet with flags bit0 = 1, carrying an IP packet |
 | Control frame | Encrypted packet with flags bit0 = 0, carrying a control message |
 | H | Transcript hash: SHA-256 over ClientHello and ServerHello (without its signature) |

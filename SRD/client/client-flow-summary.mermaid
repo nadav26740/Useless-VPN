@@ -20,7 +20,7 @@ flowchart TD
         O["Outgoing: read tun0, encrypt, hand to Sender"]
         S["Sender: TCP/UDP encapsulate, send"]
         I["Incoming: receive, decrypt, write to tun0 or pass to Control"]
-        K["Control: heartbeat, rekey, server-confirmed settings changes"]
+        K["Control: passive liveness, rekey, server-confirmed UDP switch"]
     end
 
     subgraph Recon["5. Reconnect (main thread)"]
@@ -42,7 +42,7 @@ flowchart TD
     N3 --> K
     I -->|"Connection lost"| R1
     S -->|"Send error"| R1
-    K -->|"Heartbeats missed"| R1
+    K -->|"Nothing received for 30s"| R1
     R3 --> C1
     C1 -->|"Connect failed"| R3
     C2 -->|"Failed"| T1

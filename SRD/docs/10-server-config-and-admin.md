@@ -7,15 +7,15 @@ Default path: `/etc/vpnserver/server.conf`. Override it with `vpn-server -c <pat
 ```ini
 ; vpn-server configuration
 [server]
-listen = 0.0.0.0
+listen = 0.0.0.0                  ; on a host with several IPv4 addresses, set the exact address clients reach
 tcp_port = 443
 udp_port = 52550
 public_address = 203.0.113.10     ; IPv4 that clients connect to; written into user bundles
 max_clients = 250
 
 [network]
-subnet = 10.8.0.0/24              ; server takes .1
-mtu = 1400
+subnet = 10.8.0.0/24              ; always a /24, server takes .1
+mtu = 1400                        ; pushed to every client in TUN_CONFIG
 ipv6_enabled = false
 subnet6 = fd00:8::/64             ; server takes ::1, used only if ipv6_enabled
 egress_interface =                ; empty = interface of the IPv4 default route
@@ -43,12 +43,13 @@ user = vpnserver                  ; unprivileged user to run as after setup
 ```
 
 Validation:
-- `subnet` must be a /16 to /29 prefix.
+- `subnet` must be a /24.
 - `subnet6` must be a /64.
 - `mtu` must be 576–1500.
-- `max_clients` must be 1–250 and must fit the subnet.
+- `max_clients` must be 1–253.
 - `public_address` is required, because `create_user` needs it.
 - `process.user` must exist.
+- If `listen = 0.0.0.0` and the host has more than one IPv4 address, the server logs `warn`. UDP replies could leave from an address the client doesn't expect, and the client would then fall back to TCP.
 
 The config is reloaded only by restarting the server. `reload` covers authorized_clients only.
 
@@ -113,11 +114,9 @@ tcp_port = <tcp_port>
 udp_port = <udp_port>
 [tunnel]
 udp_enabled = true
-mtu = <mtu>
 dns_servers =
 kill_switch = false
 udp_silent_drop = true
-heartbeat_interval_s = 10
 rekey_interval_s = 300
 [logging]
 level = info

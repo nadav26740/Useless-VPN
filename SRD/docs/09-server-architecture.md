@@ -1,21 +1,21 @@
 # 09 Server architecture (`vpn-server`)
 
-Diagrams: `server/server-flow-full.mermaid`, `server/server-flow-summary.mermaid`, `server/uml/1-main.mermaid`, `2-runtime.mermaid` and `3-state.mermaid`. The server implements the server side of `02-protocol.md` and reuses `vpn_common` (codecs, crypto, framing, INI, key files) and `vpn_os` (TUN, netlink and nftables helpers).
+Diagrams: `SRD/server/server-flow-full.mermaid`, `SRD/server/server-flow-summary.mermaid`, `SRD/server/uml/1-main.mermaid`, `2-runtime.mermaid` and `3-state.mermaid`. The server implements the server side of `02-protocol.md` and reuses `vpn_common` (codecs, crypto, framing, INI, key files) and `vpn_os` (TUN, netlink, nftables, sysctl and state-file helpers). The thread Bridge and the admin LineServer are the same shared modules the client uses.
 
-**Scale target:** about 50 concurrent clients, with a hard maximum of `max_clients` (default 250).
+**Scale target:** about 50 concurrent clients, with a hard maximum of `max_clients` (default 250, at most 253 because the subnet is a fixed /24).
 
 ## 1. Threads and ownership
 
-The server uses the same pattern as the client: two threads, each with its own libuv loop. They share only `ServerBridge` and the logger.
+The server uses the same pattern as the client: two threads, each with its own libuv loop. They share only the generic `Bridge` (`vpn_common`) and the logger.
 
 | Object | Thread |
 |---|---|
-| `ServerSupervisor`, signals, `AdminServer`, `UserManager`, `AuthorizedClients` (the file), `BundleWriter`, `ServerSettings`, `ServerNetworkSetup` (vpns0, forwarding, NAT, state file), `PrivilegeDropper` | main |
-| `ServerEngine`: `Acceptor` (TCP listener, `RateLimiter`, `NonceCache`, `PendingConnection`s), `SessionTable`, `Session`s, `AddressPool` + leases, `TunRouter` (uv_poll on vpns0), `ClientReceiver`, `SessionControl`, `ServerSender` (one UDP socket), `Sweeper`, `AuthorizedSet` snapshot, `BufferPool` | network |
+| `ServerSupervisor`, signals, `AdminServer` (a command table on the shared `LineServer`), `UserManager`, `AuthorizedClients` (the file), `BundleWriter`, `ServerSettings`, `ServerNetworkSetup` (vpns0, forwarding, NAT, state file), `PrivilegeDropper` | main |
+| `ServerEngine`: `Acceptor` (TCP listener, `RateLimiter`, `PendingConnection`s), `SessionTable`, `Session`s, `AddressPool` + leases, `TunRouter` (uv_poll on vpns0), `ClientReceiver`, `SessionControl`, `ServerSender` (one UDP socket), `Sweeper`, `AuthorizedSet` snapshot, `BufferPool` | network |
 
 The vpns0 fd and the bound TCP and UDP sockets are created by main as root, before the privilege drop, and handed to the network thread at start. libuv adopts them with `uv_tcp_open` and `uv_udp_open`.
 
-## 2. ServerBridge messages
+## 2. Bridge messages (server types)
 
 **Commands, main → network**
 
@@ -45,16 +45,26 @@ The vpns0 fd and the bound TCP and UDP sockets are created by main as root, befo
    - `RateLimiter` (default 5 new handshakes per source IP per 10 s)
 
    If any check fails, it sends `HandshakeReject(SERVER_BUSY)` and closes the connection.
-2. **AWAIT_HELLO** (10 s): validate the ClientHello (`02` §4.5) using `NonceCache` (30 s TTL). Send the ServerHello signed with the host key, and derive the keys.
+2. **AWAIT_HELLO** (10 s): validate the ClientHello (`02` §4.5: version and skew, no nonce cache). Send the ServerHello signed with the host key, and derive the keys.
 3. **AWAIT_AUTH** (10 s): the first frame must be CLIENT_AUTH. Verify it against the `AuthorizedSet` snapshot. On failure, send `ERROR AUTH_FAILED` + `CLOSE`.
 4. **Replace:** if `SessionTable.find_by_key` returns a live session, end it with `CLOSE SHUTDOWN` and release its addresses straight back to this key.
 5. **Assign:** `AddressPool.assign(user)` (§4). If it fails, send `ERROR NO_ADDRESS` + `CLOSE`.
-6. **Register:** pick a random non-zero session_id that isn't already in use, and add the session to every `SessionTable` index.
+6. **Register:** `slot` = the client's IPv4 host number (2–254). Generate `session_id = (random 24 bits << 8) | slot` and store the session in `SessionTable.slots[slot]`.
 7. **Send TUN_CONFIG** (`02` §6.1) with IPv4, IPv6 if enabled, and DNS if configured. Post SESSION_UP.
 
 ## 4. Address pool and leases
 
-- **IPv4:** `subnet` (default `10.8.0.0/24`). The server is `.1`, and the network and broadcast addresses are never assigned. Usable: `.2`–`.254`.
+- **IPv4:** `subnet` is always a **/24** (default `10.8.0.0/24`). The server is `.1`, and the network and broadcast addresses are never assigned. Usable: `.2`–`.254`.
+- **No hash maps.** Everything is indexed by the host number (the last octet):
+  - `SessionTable.slots[256]`: session pointer or NULL
+  - `AddressPool.used` (256-bit bitmap)
+  - `AddressPool.leases[256]`: key + expiry
+  - `pinned[256]`: which key owns a pinned address
+- **Lookups:**
+  - By IPv4 destination: `slots[last octet]`.
+  - By IPv6 destination: `slots[last byte]`, after checking that the prefix is `subnet6` and the middle bytes are zero.
+  - By session_id (UDP): `slots[id & 0xFF]`, then compare the whole id.
+  - By key (only at auth, kick and revoke): a linear scan of at most 253 slots.
 - **Assignment order:**
   1. The `ip=` pin from authorized_clients. It must be inside the subnet and not `.1`, which is checked on load.
   2. A held lease for this key.
@@ -65,9 +75,9 @@ The vpns0 fd and the bound TCP and UDP sockets are created by main as root, befo
 ## 5. Data path (network thread)
 
 - **From a client** (`ClientReceiver`):
-  1. TCP frames come from the session's own socket. UDP datagrams are looked up by session_id.
+  1. TCP frames come from the session's own socket. UDP datagrams arrive in batches (`UV_UDP_RECVMMSG`) and are looked up by session_id. Decryption is in place.
   2. Replay check, then AEAD open (`02` §5). A bad UDP packet is dropped silently. A bad TCP packet is counted, and 10 failures in 10 s end the session.
-  3. A valid packet resets the idle timer. A UDP packet also updates `udp_peer` (the client may roam) and sets `data_transport = UDP`, a TCP data packet sets it to TCP.
+  3. A valid packet resets the session's 40 s idle timer. A UDP packet also updates `udp_peer` (the client may roam) and sets `data_transport = UDP`, a TCP data packet sets it to TCP.
   4. Control goes to `SessionControl`.
   5. Data:
      - **Anti-spoof:** the IPv4 source must equal the session's tun_ip, or the IPv6 source its tun_ip6. Otherwise drop and count.
@@ -76,7 +86,10 @@ The vpns0 fd and the bound TCP and UDP sockets are created by main as root, befo
 - **To a client** (`TunRouter`):
   1. On vpns0 readable, read up to 64 packets until EAGAIN.
   2. Look up the destination address in `SessionTable`. With no session, drop.
-  3. Seal and send through `ServerSender`.
+  3. Seal in place and queue the frame for that session in the current burst.
+  4. At the end of the burst, `ServerSender` flushes:
+     - TCP: per session, one `uv_write` with all its frames (writev).
+     - UDP: one `sendmmsg` call for all UDP frames of the burst.
 - **ServerSender:**
   - Control frames always use TCP, except UDP_PROBE_PONG, which goes to the address the probe came from.
   - Data frames use `data_transport`: UDP to `udp_peer` (only if `udp_allowed`), otherwise TCP.
@@ -87,16 +100,15 @@ The vpns0 fd and the bound TCP and UDP sockets are created by main as root, befo
 | Message | Response |
 |---|---|
 | HEARTBEAT | PONG |
-| REKEY | Derive the new keys (`02` §7), send REKEY_ACK under the old key, switch the send key, keep the old receive key for 10 s |
-| SETTINGS_CHANGE | Check `02` §8: ACK and apply to this session (heartbeat interval changes its idle timeout; `udp_enabled=false` sets data_transport to TCP), or NACK |
-| UDP_REGISTER | Set `udp_allowed`, then UDP_REGISTER_ACK |
+| REKEY | Derive the new keys (`02` §7) and send REKEY_ACK under the old key. Accept both keys, keep **sending** with the old key until the first valid client packet under the new key_id, then switch and start the 10 s grace for the old receive key |
+| UDP_REGISTER | Set `udp_allowed`, then UDP_REGISTER_ACK (test mode `--no-udp`: `ERROR UDP_UNAVAILABLE` with the same request_id) |
 | UDP_PROBE (UDP) | UDP_PROBE_PONG to the sender, only if `udp_allowed` |
 | FALLBACK_NOTICE | data_transport = TCP |
 | CLOSE | End the session |
 
 ## 7. Session end
 
-Stop the idle timer, unregister from every index, zeroize the keys, close TCP, release the addresses into a lease, post SESSION_DOWN. When the server ends a session itself, it first sends `CLOSE` with the reason (TIMEOUT, SHUTDOWN, REVOKED) as best effort.
+Stop the idle timer, clear `slots[slot]`, zeroize the keys, close TCP, release the addresses into a lease, post SESSION_DOWN. When the server ends a session itself, it first sends `CLOSE` with the reason (TIMEOUT, SHUTDOWN, REVOKED) as best effort.
 
 ## 8. Lifecycles (main thread)
 

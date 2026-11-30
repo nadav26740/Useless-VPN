@@ -13,12 +13,10 @@ udp_port = 52550
 
 [tunnel]
 udp_enabled = true
-mtu = 1400
 dns_servers =                   ; comma separated IPv4 list; empty = use DNS pushed by the server, or keep system DNS
 kill_switch = false
 udp_silent_drop = true
-heartbeat_interval_s = 10
-rekey_interval_s = 300
+rekey_interval_s = 300            ; client-only, the server never needs it
 
 [logging]
 level = info                    ; error | warn | info | debug
@@ -40,20 +38,18 @@ state_file = /var/lib/vpnclient/state
 
 ## 2. Settings registry
 
-Each setting has one descriptor: key, type, validator, `runtime_mutable` and `requires_server_ack`. Adding a setting means adding one descriptor.
+Each setting has one descriptor: key, type, validator, `runtime_mutable` and `needs_server`. Adding a setting means adding one descriptor. The MTU and the liveness timings aren't settings: the server pushes the MTU in TUN_CONFIG, and QUIET/DEAD are fixed (`02` §8, §10).
 
-| Key | Type / range | Default | Runtime mutable | Server ACK |
+| Key | Type / range | Default | Runtime mutable | Needs server |
 |---|---|---|---|---|
 | server.ip | IPv4 dotted quad | required | no | |
 | server.tcp_port | 1–65535 | 443 | no | |
 | server.udp_port | 1–65535 | 52550 | no | |
-| tunnel.udp_enabled | bool | true | yes | **yes** |
-| tunnel.mtu | 576–1500 | 1400 | yes | **yes** (main also updates the tun0 MTU) |
+| tunnel.udp_enabled | bool | true | yes | **yes**: turning it on needs UDP_REGISTER_ACK plus a successful probe (`02` §8) |
 | tunnel.dns_servers | IPv4 list, ≤ 3 | empty (use server-pushed DNS) | yes | no (main re-applies DNS) |
 | tunnel.kill_switch | bool | false | yes | no (main enables or disables the nftables table) |
 | tunnel.udp_silent_drop | bool | true | yes | no (forwarded to the network thread) |
-| tunnel.heartbeat_interval_s | 5–60 | 10 | yes | **yes** |
-| tunnel.rekey_interval_s | 60–3600 | 300 | yes | **yes** |
+| tunnel.rekey_interval_s | 60–3600 | 300 | yes | no (client-only, forwarded to the network thread) |
 | logging.level | enum | info | yes | no |
 | logging.file | path or empty | empty | yes | no |
 | paths.* | path | as above | no | |
@@ -97,14 +93,14 @@ The socket is a Unix stream socket at `paths.control_socket`. The client creates
 |---|---|---|
 | `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n>` | `<STATE>` is one of the `ClientState` names |
 | `get <key>` | `OK <key>=<value>` / `ERR unknown_key` | `<key>` as `section.key` |
-| `set <key> <value>` | `OK` / `ERR rejected <reason>` / `ERR busy` / `ERR not_connected` / `ERR invalid <reason>` | Server-ACK settings reply only after SETTING_RESULT, so the reply can take up to `SETTINGS_ACK_TIMEOUT` plus the probe time |
+| `set <key> <value>` | `OK` / `ERR rejected <reason>` / `ERR busy` / `ERR not_connected` / `ERR invalid <reason>` | `set tunnel.udp_enabled true` replies only after the UDP switch finishes (at most `UDP_SWITCH_TIMEOUT` + `UDP_PROBE_TIMEOUT`). Every other key replies immediately |
 | `fingerprint accept` / `fingerprint reject` | `OK` / `ERR no_pending_fingerprint` | |
 | `subscribe` | `OK` | Then receives `EVENT` lines |
 | `disconnect` | `OK` | Then the client terminates (exit 0) |
 | `quit` | (connection closed) | Closes only this control connection |
 | anything else | `ERR bad_command` | |
 
-`ERR not_connected` is returned for server-ACK settings while the state isn't RUNNING.
+`ERR not_connected` is returned for `tunnel.udp_enabled` changes while the state isn't RUNNING.
 
 ### Events
 

@@ -5,7 +5,7 @@ stateDiagram-v2
     [*] --> Accepted
     Accepted --> Rejected : rate limit, handshakes in progress, max_clients
     Accepted --> AwaitHello : limits OK
-    AwaitHello --> Rejected : bad version, skew, replayed nonce, 10 s timeout
+    AwaitHello --> Rejected : bad version, skew, 10 s timeout
     AwaitHello --> AwaitAuth : ServerHello sent, keys derived
     AwaitAuth --> Rejected : not authorized, bad signature, 10 s timeout
     AwaitAuth --> Assigning : CLIENT_AUTH valid
@@ -30,7 +30,7 @@ stateDiagram-v2
         UdpData --> TcpData : FALLBACK_NOTICE or data seen on TCP
     }
 
-    Established --> Ended : CLOSE, idle timeout, socket error, TCP failure limit
+    Established --> Ended : CLOSE, 40 s idle, socket error, TCP failure limit
     Established --> Ended : kick, delete_user, reload revoked (ERROR REVOKED), replaced, shutdown
     Rejected --> [*]
     Ended --> [*] : IP leased to key for 5 min

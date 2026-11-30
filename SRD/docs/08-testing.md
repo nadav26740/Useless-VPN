@@ -8,24 +8,27 @@ Each file is one executable using `tests/test_main.h`. That header provides `TES
 |---|---|---|
 | `test_hkdf.c` | HKDF-SHA256 | RFC 5869 test cases 1–3 |
 | `test_crypto.c` | Wrapper round trips | AEAD seal/open, tamper with each of header, ciphertext and tag → open fails; sign/verify; reject an all-zero X25519 output |
-| `test_packet.c` | Header encode/decode, PacketCodec | 18-byte layout big-endian, nonce = 4 zero bytes + counter, reserved flag bits → reject |
+| `test_packet.c` | Header encode/decode, PacketCodec | 10-byte layout big-endian, nonce = 4 zero bytes + counter, reserved flag bits → reject, in-place seal/open gives the same bytes as out-of-place |
 | `test_replay.c` | ReplayWindow | In order, duplicate, out of order within 2048, too old, large jump, update only on success |
-| `test_keys.c` | SessionKeys | Counter increments, rekey derivation, old key accepted only during the grace window, threshold flags |
-| `test_control_msg.c` | Every control message type | Encode/decode round trip, TUN_CONFIG in all four feature combinations (10, 27, 10+1+4n, 27+1+4n bytes), wrong payload_len → error, unknown type → error |
+| `test_keys.c` | SessionKeys | Counter increments, rekey derivation, old key accepted only during the grace window, threshold flags, server send-key switch only after the first packet under the new key_id |
+| `test_control_msg.c` | All 13 control message types | Encode/decode round trip, TUN_CONFIG in all four feature combinations (12, 29, 12+1+4n, 29+1+4n bytes), wrong payload_len → error, type 0x0E and above → error |
 | `test_handshake.c` | HandshakeCodec + derivation | Sizes 75/171/3, H computed over the right bytes, client and server derive identical keys, a bad signature fails |
 | `test_framing.c` | TcpFramer, UdpFramer | A frame split byte by byte, two frames in one read, len 0 and len > 4096 → error, session_id prefix |
 | `test_buffer.c` | BufferPool | Exhaustion returns NULL, release/acquire reuse, headroom respected |
 | `test_ini.c` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
-| `test_settings.c` | Registry | Ranges, the `runtime_mutable` and `requires_server_ack` flags for every key in `04` §2 |
+| `test_settings.c` | Registry | Ranges, the `runtime_mutable` and `needs_server` flags for every key in `04` §2 |
+| `test_liveness.c` | LivenessMonitor with an injected clock | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback) |
 | `test_keyfile.c` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
 | `test_backoff.c` | BackoffPolicy | 1, 2, 4 … 60, 60, then reset |
 | `test_ctlproto.c` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
-| `test_bridge.c` | ThreadBridge and ServerBridge | Commands and events cross threads in order (two threads, two loops) |
+| `test_bridge.c` | Shared Bridge | Messages cross threads in order in both directions (two threads, two loops), coalesced wakeups drain everything |
+| `test_line_server.c` | Shared LineServer | Command table dispatch, several clients, reply order, `ROW` lists, 1024-byte limit |
+| `test_state_file.c` | Shared StateFile | Record, reload, undo in reverse order, clear, rewrite through a kept fd |
 | `test_bundle.c` | Bundle writer and reader | Round trip, marker order, unknown header, `vpnctl import` writes 0600 key, replaces the known_hosts line, refuses to overwrite client.conf without `--force` |
 | `test_authorized.c` | authorized_clients | Names (rule, unique), keys unique, `ip=` pin inside subnet / not server / unique, comment-preserving save, add and remove |
 | `test_address_pool.c` | AddressPool | Order pin → lease → lowest free; pinned addresses never given to others; lease expiry after 5 min; IPv6 host mapping (10.8.0.23 → fd00:8::17); exhaustion |
-| `test_session_table.c` | SessionTable | Lookups by id, key, IPv4, IPv6; replace-on-same-key; removal clears every index |
-| `test_rate_limit.c` | RateLimiter, NonceCache | 6th handshake from one IP in 10 s refused, window slides; nonce seen twice within 30 s refused, pruning |
+| `test_session_table.c` | SessionTable (256 slots) | Lookups by session_id (slot + full-id check, stale id rejected), by IPv4, by IPv6 (prefix check), by key (scan); replace-on-same-key; removal clears the slot |
+| `test_rate_limit.c` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
 | `test_admin_proto.c` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
 | `test_privilege.c` | PrivilegeDropper (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
 
@@ -34,8 +37,8 @@ Each file is one executable using `tests/test_main.h`. That header provides `TES
 `tests/unit/test_session_loopback.c` starts a `ServerEngine` (test mode, `--no-tun` behaviour) and a client `NetEngine` in one process on 127.0.0.1. The client gets a fake `ITunDevice` backed by a socketpair. The test checks:
 - The handshake completes and TUN_CONFIG arrives.
 - A packet written to the fake TUN on one side comes out of the other side.
-- HEARTBEAT and PONG are exchanged on a short interval.
-- A rekey happens when the interval is set to 1 s, and traffic keeps flowing.
+- With no traffic, the client sends HEARTBEAT after `QUIET` and gets PONG. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD` (the test shortens QUIET and DEAD through a test-only hook).
+- A rekey happens when the interval is set to 1 s, and traffic keeps flowing, including UDP data sent right after REKEY_ACK.
 - The UDP switch works, and fallback happens with `--no-udp`.
 - A second client with the same key replaces the first, and the first sees CLOSE SHUTDOWN.
 - TUN_CONFIG carries the pushed DNS list when configured.

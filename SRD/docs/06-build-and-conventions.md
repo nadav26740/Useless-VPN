@@ -4,31 +4,31 @@
 
 ```
 final-project/
-├── CLAUDE.md  README.md  TODO.md
+├── CLAUDE.md  README.md           # Claude Code instructions (must stay at the root) and project front page
 ├── CMakeLists.txt                 # top level
-├── systemflow.mermaid             # protocol flow
-├── docs/                          # specifications (this folder)
+├── SRD/                           # requirements and design, read-only for implementation
+│   ├── TODO.md                    # implementation plan
+│   ├── systemflow.mermaid         # protocol flow
+│   ├── docs/                      # specifications (this folder)
+│   ├── client/                    # client-flow-full/summary.mermaid, uml/*.mermaid
+│   └── server/                    # server-flow-full/summary.mermaid, uml/*.mermaid
 ├── config/
 │   ├── client.conf.example   vpn-client.service
 │   └── server.conf.example   vpn-server.service
-├── common/                        # static lib vpn_common: protocol, crypto, codecs, INI, key files, logger
+├── common/                        # static lib vpn_common: protocol, crypto, codecs, INI, key files, logger, Bridge, LineServer
 │   ├── CMakeLists.txt
 │   ├── include/vpn/*.h            # public headers
 │   └── src/*.c
-├── os/                            # static lib vpn_os: TUN, netlink (libmnl), nftables (libnftnl), sysctl helpers
+├── os/                            # static lib vpn_os: TUN, netlink (libmnl), nftables (libnftnl), sysctl, StateFile
 │   ├── CMakeLists.txt
 │   ├── include/vpn/os/*.h
 │   └── src/*.c
-├── client/                        # executable vpn-client
+├── client/                        # executable vpn-client (code only)
 │   ├── CMakeLists.txt
-│   ├── src/{main,supervisor,bridge,control_server,...}.c / .h
-│   ├── client-flow-full.mermaid   client-flow-summary.mermaid
-│   └── uml/*.mermaid
-├── server/                        # executable vpn-server
+│   └── src/{main,supervisor,control_server,...}.c / .h
+├── server/                        # executable vpn-server (code only)
 │   ├── CMakeLists.txt
-│   ├── src/*.c / .h
-│   ├── server-flow-full.mermaid   server-flow-summary.mermaid
-│   └── uml/*.mermaid
+│   └── src/*.c / .h
 ├── cli/                           # executables vpnctl and vpnserverctl
 │   ├── CMakeLists.txt
 │   └── src/{vpnctl,vpnserverctl,line_client}.c
@@ -36,7 +36,7 @@ final-project/
     ├── CMakeLists.txt
     ├── test_main.h                # tiny assert harness, no external framework
     ├── unit/test_*.c
-    └── e2e/run.sh                 # network-namespace end-to-end test, needs root
+    └── e2e/run.sh  run_server.sh  # network-namespace end-to-end tests, need root
 ```
 
 ## 2. Dependencies
@@ -50,7 +50,7 @@ final-project/
 | pthreads | | (libc) | (libc) |
 | Tools | | `build-essential cmake pkg-config` | `gcc cmake pkgconf` |
 
-`vpn_common` links libsodium and libuv. `vpn_os` links libmnl and libnftnl. `vpn-client` and `vpn-server` link both libraries plus pthreads. `vpnctl` links `vpn_common` (keygen, bundle import) with plain blocking sockets. `vpnserverctl` links only `vpn_common` (line protocol helpers).
+`vpn_common` links libsodium and libuv. `vpn_os` links libmnl and libnftnl, and also contains the shared StateFile. `vpn-client` and `vpn-server` link both libraries plus pthreads. `vpnctl` links `vpn_common` (keygen, bundle import) with plain blocking sockets. `vpnserverctl` links only `vpn_common` (line protocol helpers).
 
 ## 3. CMake
 
@@ -69,7 +69,7 @@ add_compile_options(-pedantic -Wall -Wextra -Wshadow -Wconversion -Wstrict-proto
 option(VPN_BUILD_TESTS "Build unit tests" ON)
 option(VPN_SANITIZERS  "Enable ASan and UBSan in Debug builds" ON)
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_definitions(VPN_TEST_MODE)     # server test flags, docs/07-test-server.md
+    add_compile_definitions(VPN_TEST_MODE)     # server test flags, SRD/docs/07-test-server.md
 endif()
 if (VPN_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -143,9 +143,10 @@ These follow the style of the owner's existing networking libraries.
 | TcpFramer, UdpFramer | `FRAME_` | `vpn/framing.h` | common |
 | INI parser | `INI_` | `vpn/ini.h` | common |
 | Key files, base64, fingerprint | `KEYFILE_` | `vpn/keyfile.h` | common |
+| App (composition root) | `main()` | `main.c` | client |
 | Supervisor | `SUP_` | `supervisor.c` | client |
-| ThreadBridge | `BRIDGE_` | `bridge.c` | client |
-| ControlServer, ControlCommand | `CTLSRV_` | `control_server.c` | client |
+| ClientKeyPair | uses `KEYFILE_` | `establisher.c` | client |
+| ControlServer (command table on LineServer), ControlCommand | `CTLSRV_` | `control_server.c` | client |
 | IFingerprintPrompt, TtyPrompt, ControlSocketPrompt | `PROMPT_` | `prompt.c` | client |
 | Settings, SettingsRegistry, SettingDescriptor, IConfigStore, IniConfigStore | `SET_` | `settings.c` | client |
 | KnownHostsStore | `KNOWN_` | `known_hosts.c` | client |
@@ -154,12 +155,11 @@ These follow the style of the owner's existing networking libraries.
 | IRouteManager, NetlinkRouteManager | `ROUTE_` | `route.c` | client |
 | IDnsManager, ResolvConfDns | `DNS_` | `dns.c` | client |
 | IKillSwitch, NftKillSwitch | `KILLSW_` | `killswitch.c` | client |
-| StateFile | `STATE_` | `state_file.c` | client |
 | NetworkThread, NetEngine | `ENGINE_` | `net_engine.c` | client |
 | SessionEstablisher, Session | `EST_` | `establisher.c` | client |
 | OutgoingModule | `OUT_` | `outgoing.c` | client |
 | IncomingModule | `IN_` | `incoming.c` | client |
-| ControlModule, HeartbeatMonitor, RekeyManager | `CTLMOD_` | `control_module.c` | client |
+| ControlModule, LivenessMonitor, RekeyManager, UDP switch | `CTLMOD_` | `control_module.c` | client |
 | Sender | `SEND_` | `sender.c` | client |
 | ITransport, TransportManager | `TRANS_` | `transport.c` | client |
 | TcpTransport | `TCPT_` | `tcp_transport.c` | client |
@@ -167,26 +167,29 @@ These follow the style of the owner's existing networking libraries.
 | TunConfig | `TUNCFG_` | `vpn/tun_config.h` | common |
 | Bundle reader/writer | `BUNDLE_` | `vpn/bundle.h` | common |
 | Line protocol helpers (control and admin sockets) | `LINE_` | `vpn/line_proto.h` | common |
+| Bridge: generic thread bridge (UML ThreadBridge on the client, ServerBridge on the server; each program only defines its message types) | `BRIDGE_` | `vpn/bridge.h` | common |
+| LineServer: Unix-socket text-line server with a command table, used by ControlServer and AdminServer | `LINESRV_` | `vpn/line_server.h` | common |
+| StateFile: record and undo network changes, used by NetworkSetup and ServerNetworkSetup | `STATE_` | `vpn/os/state_file.h` | os |
 | LinuxTun (ITunDevice) | `TUN_` | `vpn/os/tun.h` | os |
 | Netlink helpers (links, addresses, routes) | `NL_` | `vpn/os/netlink.h` | os |
 | nftables batch helpers | `NFT_` | `vpn/os/nft.h` | os |
 | Sysctl read/write | `SYSCTL_` | `vpn/os/sysctl.h` | os |
+| ServerApp (composition root, `--cleanup`) | `main()` | `main.c` | server |
 | ServerSupervisor, ServerState | `SSUP_` | `server_supervisor.c` | server |
-| ServerBridge | `SBRIDGE_` | `server_bridge.c` | server |
-| AdminServer | `ADMIN_` | `admin_server.c` | server |
+| AdminServer (command table on LineServer) | `ADMIN_` | `admin_server.c` | server |
 | UserManager | `USERS_` | `user_manager.c` | server |
 | AuthorizedClients, AuthorizedEntry, AuthorizedSet | `AUTHZ_` | `authorized.c` | server |
 | BundleWriter | uses `BUNDLE_` | `user_manager.c` | server |
 | ServerSettings | `SSET_` | `server_settings.c` | server |
-| ServerNetworkSetup, ServerStateFile | `SNETSETUP_` | `server_network_setup.c` | server |
+| ServerNetworkSetup | `SNETSETUP_` | `server_network_setup.c` | server |
 | SysctlForwarding (IForwarding) | `FWD_` | `forwarding.c` | server |
 | NftNatTable (INatTable) | `NAT_` | `nat_table.c` | server |
 | PrivilegeDropper | `PRIV_` | `privilege.c` | server |
 | ServerNetworkThread, ServerEngine | `SENGINE_` | `server_engine.c` | server |
-| Acceptor, RateLimiter, NonceCache, PendingConnection | `ACCEPT_` | `acceptor.c` | server |
+| Acceptor, RateLimiter, PendingConnection | `ACCEPT_` | `acceptor.c` | server |
 | ServerHandshake | `SHS_` | `server_handshake.c` | server |
-| Session, SessionTable | `SESS_` | `session_table.c` | server |
-| AddressPool, leases | `POOL_` | `address_pool.c` | server |
+| Session, SessionTable (256-slot array) | `SESS_` | `session_table.c` | server |
+| AddressPool, leases (256-entry arrays) | `POOL_` | `address_pool.c` | server |
 | TunRouter | `ROUTER_` | `tun_router.c` | server |
 | ClientReceiver | `RECV_` | `client_receiver.c` | server |
 | SessionControl | `SCTL_` | `session_control.c` | server |

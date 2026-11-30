@@ -9,15 +9,15 @@ flowchart TD
         B1["Rate limits, then handshake: ClientHello → signed ServerHello"] --> B2["CLIENT_AUTH against authorized set"]
         B2 --> B3["Same key live? Replace old session"]
         B3 --> B4["Assign IP: pinned, held lease, or pool (+ IPv6)"]
-        B4 --> B5["TUN_CONFIG with IPs, session_id, DNS"]
+        B4 --> B5["TUN_CONFIG with IPs, session_id, MTU, DNS"]
     end
 
     subgraph Runtime["3. Runtime (network thread loop)"]
         R1["TUN router: vpns0 → session by destination IP"]
         R2["Client receiver: decrypt, anti-spoof, to vpns0 or to another client"]
-        R3["Control: pong, rekey, settings, UDP register/probe"]
+        R3["Control: pong, rekey, UDP register/probe"]
         R4["Sender: per session, TCP or UDP"]
-        R5["Timers: idle 3×heartbeat+10s, leases 5 min"]
+        R5["Timers: idle 40s, leases 5 min"]
     end
 
     subgraph End["4. Session end"]

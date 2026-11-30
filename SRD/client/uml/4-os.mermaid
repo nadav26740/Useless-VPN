@@ -16,7 +16,7 @@ classDiagram
         +is_up() bool
         +teardown(bool keep_for_kill_switch) void
     }
-    note for NetworkSetup "Facade used by Supervisor. setup order: snapshot, server route, tun0, def1 routes, DNS, IPv6 routed or blocked, kill switch. Spec: docs/05-os-integration.md"
+    note for NetworkSetup "Facade used by Supervisor. setup order: snapshot, server route, tun0, def1 routes, DNS, IPv6 routed or blocked, kill switch. Spec: SRD/docs/05-os-integration.md"
 
     class ITunDevice {
         <<interface>>
@@ -72,6 +72,7 @@ classDiagram
     NftKillSwitch ..|> IKillSwitch
 
     class StateFile {
+        <<shared vpn_os>>
         -string path
         +save(RouteState routes, string dns_backup) int
         +load(RouteState out) bool

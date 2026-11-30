@@ -84,7 +84,8 @@ sig_s = Ed25519_Sign( server_secret, "useless-vpn-v1 server hello" || H )
 **Server, on ClientHello:**
 1. `version == 1`, else reject with `VERSION_UNSUPPORTED`.
 2. `|unix_time − server_now| ≤ 10`, else reject with `CLOCK_SKEW`.
-3. `nonce_c` hasn't been seen in the last 30 s, else reject with `REPLAYED_HELLO`. Keep a nonce cache with a 30 s TTL.
+
+No nonce cache is kept. A replayed ClientHello can't complete, because the server's fresh `nonce_s` and `eph_pub_s` go into H, and the client must sign H in CLIENT_AUTH.
 
 **Client, on ServerHello:**
 1. `version == 1`.
@@ -116,21 +117,20 @@ These are the first two encrypted control messages, and both go over TCP:
 ## 5. Encrypted packet
 
 ```
-+-------+--------+-------------+--------------+------------------+---------+
-| flags | key_id | counter u64 | utc_time u64 | ciphertext (N B) | tag 16B |
-+-------+--------+-------------+--------------+------------------+---------+
- \_______________ header 18 B = AAD _________/
++-------+--------+-------------+------------------+---------+
+| flags | key_id | counter u64 | ciphertext (N B) | tag 16B |
++-------+--------+-------------+------------------+---------+
+ \______ header 10 B = AAD ___/
 ```
 
 - **flags:** bit0 `0x01` means TUNNEL (the plaintext is an IPv4 or IPv6 packet, told apart by its version nibble), 0 means CONTROL (the plaintext is a control message, §6). Bits 1–7 must be 0, so drop the packet otherwise.
-- **key_id:** the key generation (0 after the handshake, then +1 mod 256 per rekey).
-- **counter:** per sender and key, starting at 0 and incremented by 1 for every packet, data and control alike.
-- **utc_time:** the sender's Unix seconds. It's informational only (logs, latency stats), never used to accept or reject a packet.
+- **key_id:** the key generation (0 after the handshake, then +1 mod 256 per rekey). **The receiver selects the key by key_id alone:** the current key, or the previous one while its grace window is open. No clock is involved, so latency or clock differences can't select the wrong key.
+- **counter:** per sender and key, starting at 0 and incremented by 1 for every packet, data and control alike. Each program has a single network thread, so this is a plain counter, not an atomic.
 - **nonce (12 B):** `0x00000000 || counter (u64 big-endian)`. It's unique because each direction has its own key.
-- **AEAD:** `ciphertext||tag = ChaCha20Poly1305_IETF(key, nonce, AAD = header, plaintext)`.
+- **AEAD:** `ciphertext||tag = ChaCha20Poly1305_IETF(key, nonce, AAD = header, plaintext)`, encrypted and decrypted **in place** in the pool buffer (libsodium allows the input and output to overlap).
 
 **Receive order:**
-1. Look up the key by key_id (current, or the previous one while its grace window is open). If there's none, drop.
+1. Look up the key by key_id. If there's none, drop.
 2. Run the replay-window check. If the counter is too old or already seen, drop.
 3. Decrypt and verify. On failure, drop and count it.
 4. Update the replay window.
@@ -151,7 +151,7 @@ These are the first two encrypted control messages, and both go over TCP:
 The client picks `request_id` (incrementing, never 0) for requests. Replies echo it. Unsolicited messages use 0. `payload_len` must match the remaining bytes exactly.
 
 **ERROR semantics:**
-- An `ERROR` with a **non-zero** request_id is a negative reply to that request only (for example `UDP_REGISTER` refused with `SETTING_REJECTED`). The session continues.
+- An `ERROR` with a **non-zero** request_id is a negative reply to that request only (for example `UDP_REGISTER` refused with `UDP_UNAVAILABLE`). The session continues.
 - An `ERROR` with request_id **0** is fatal to the session and is always followed by `CLOSE`.
 
 | Code | Name | Direction | Transport | Payload |
@@ -162,40 +162,42 @@ The client picks `request_id` (incrementing, never 0) for requests. Replies echo
 | 0x04 | TUN_CONFIG | S→C | TCP | See §6.1 |
 | 0x05 | REKEY | C→S | TCP | new_key_id u8, eph_pub 32 |
 | 0x06 | REKEY_ACK | S→C | TCP | new_key_id u8, eph_pub 32 |
-| 0x07 | SETTINGS_CHANGE | C→S | TCP | key_len u8, key (ASCII, `section.key`), value_len u8, value (ASCII) |
-| 0x08 | SETTINGS_ACK | S→C | TCP | none |
-| 0x09 | SETTINGS_NACK | S→C | TCP | code u16, text_len u8, text |
-| 0x0A | UDP_REGISTER | C→S | TCP | none (the session is known from TCP) |
-| 0x0B | UDP_REGISTER_ACK | S→C | TCP | none |
-| 0x0C | UDP_PROBE | C→S | **UDP** | probe_nonce u64 |
-| 0x0D | UDP_PROBE_PONG | S→C | **UDP** | probe_nonce u64 (echoed) |
-| 0x0E | FALLBACK_NOTICE | C→S | TCP | reason u16 |
-| 0x0F | ERROR | either | TCP | code u16, text_len u8, text |
-| 0x10 | CLOSE | either | TCP | reason u16 |
+| 0x07 | UDP_REGISTER | C→S | TCP | none (the session is known from TCP) |
+| 0x08 | UDP_REGISTER_ACK | S→C | TCP | none |
+| 0x09 | UDP_PROBE | C→S | **UDP** | probe_nonce u64 |
+| 0x0A | UDP_PROBE_PONG | S→C | **UDP** | probe_nonce u64 (echoed) |
+| 0x0B | FALLBACK_NOTICE | C→S | TCP | reason u16 |
+| 0x0C | ERROR | either | TCP | code u16, text_len u8, text |
+| 0x0D | CLOSE | either | TCP | reason u16 |
+
+There are 13 types. Any other type is a protocol error.
 
 ### 6.1 TUN_CONFIG payload
 
 | Order | Size | Field | Present |
 |---|---|---|---|
 | 1 | 4 | tun_ip (IPv4) | always |
-| 2 | 1 | prefix_len | always |
+| 2 | 1 | prefix_len (always 24, see `09` §4) | always |
 | 3 | 4 | session_id | always |
-| 4 | 1 | features: bit0 = IPv6 assigned, bit1 = DNS pushed, bits 2–7 = 0 | always |
-| 5 | 16 | tun_ip6 | only if bit0 |
-| 6 | 1 | prefix6_len | only if bit0 |
-| 7 | 1 | dns_count (1–3) | only if bit1 |
-| 8 | 4 × dns_count | DNS server IPv4 addresses | only if bit1 |
+| 4 | 2 | mtu: the tun0 MTU the client must use (576–1500) | always |
+| 5 | 1 | features: bit0 = IPv6 assigned, bit1 = DNS pushed, bits 2–7 = 0 | always |
+| 6 | 16 | tun_ip6 | only if bit0 |
+| 7 | 1 | prefix6_len | only if bit0 |
+| 8 | 1 | dns_count (1–3) | only if bit1 |
+| 9 | 4 × dns_count | DNS server IPv4 addresses | only if bit1 |
 
-Payload length is `10 + (bit0 ? 17 : 0) + (bit1 ? 1 + 4 × dns_count : 0)`, so the range is 10–40 bytes. Any mismatch is a protocol error.
+Payload length is `12 + (bit0 ? 17 : 0) + (bit1 ? 1 + 4 × dns_count : 0)`, so the range is 12–42 bytes. Any mismatch is a protocol error.
 
 **Client use of pushed DNS:** if the client's own `tunnel.dns_servers` is empty, it uses the pushed list. If it's set, the client's list wins. If neither exists, system DNS is left unchanged.
+
+**MTU:** the server decides it (`server.conf` `mtu`). The client has no MTU setting.
 
 An unknown type, or a payload of the wrong size, is a protocol error: send `ERROR PROTOCOL_ERROR`, then `CLOSE`, then reconnect.
 
 ## 7. Rekey
 
 1. The client generates a new ephemeral pair and sends `REKEY(new_key_id = key_id + 1, eph_pub_c)` under the old key. Only one rekey can be in flight.
-2. The server computes the new keys, sends `REKEY_ACK(new_key_id, eph_pub_s)` under the **old** key, switches its send key to the new one and keeps the old receive key for `KEY_GRACE`.
+2. The server computes the new keys and sends `REKEY_ACK(new_key_id, eph_pub_s)` under the **old** key. From now on it accepts both keys for receiving, but **keeps sending with the old key until the first valid packet from the client arrives under new_key_id**. Then it switches its send key and starts the `KEY_GRACE` timer for the old receive key. This prevents a race where UDP data under the new key overtakes the REKEY_ACK sent over TCP.
 3. The client receives REKEY_ACK, computes the new keys, switches its send key and keeps the old receive key for `KEY_GRACE`.
 4. New keys:
    ```
@@ -207,28 +209,21 @@ An unknown type, or a payload of the wrong size, is a protocol error: send `ERRO
    ```
    Counters for the new key start at 0. Zeroize the old keys when the grace window ends.
 5. If no REKEY_ACK arrives within `REKEY_TIMEOUT`, the connection is lost and the client reconnects.
+6. The client chooses its rekey interval locally (`tunnel.rekey_interval_s`). The server never needs to know it.
 
-## 8. Heartbeat, UDP and settings rules
+## 8. Liveness and UDP rules
 
-- **Heartbeat:** every `heartbeat_interval_s` (default 10) the client sends HEARTBEAT over TCP. After 3 consecutive missing PONGs, the connection is lost.
-- **UDP mode:** at every heartbeat tick, the client also sends UDP_PROBE. After 3 consecutive missing UDP_PROBE_PONGs, it falls back to TCP and sends FALLBACK_NOTICE.
-- **UDP switch:**
-  1. SETTINGS_CHANGE `tunnel.udp_enabled=true`, then SETTINGS_ACK.
-  2. UDP_REGISTER, then UDP_REGISTER_ACK.
-  3. UDP_PROBE, then a pong within `UDP_PROBE_TIMEOUT`.
-  4. The client switches its data to UDP. Any failure means TCP plus FALLBACK_NOTICE.
-- **The server sends data** on the transport it last received data on from that client, so it follows the client's switch automatically.
-- **Server idle timeout:** a session with no valid packet for `3 × heartbeat_interval_s + 10` seconds (40 s at the default) is ended with `CLOSE TIMEOUT` (best effort). The interval is the one negotiated for that session.
-- **Settings the server accepts:**
-
-  | Setting | Accepted values |
-  |---|---|
-  | `tunnel.udp_enabled` | `true`, `false` |
-  | `tunnel.mtu` | 576–1500 |
-  | `tunnel.heartbeat_interval_s` | 5–60 |
-  | `tunnel.rekey_interval_s` | 60–3600 |
-
-  Anything else gets SETTINGS_NACK with `SETTING_UNKNOWN` or `SETTING_REJECTED`.
+- **Passive liveness, per channel.** Any valid packet received on a channel proves that channel is alive.
+  - **TCP channel:** if the client has received nothing valid on TCP for `QUIET` (10 s), it sends HEARTBEAT. If nothing arrives for `DEAD` (30 s), the connection is lost and the client reconnects.
+  - **UDP channel (UDP mode only):** if the client has received nothing valid on UDP for `QUIET`, it sends UDP_PROBE. If nothing arrives for `DEAD`, it falls back to TCP and sends FALLBACK_NOTICE.
+  - While traffic flows in both directions, no HEARTBEAT or UDP_PROBE is sent at all.
+- **The server** answers HEARTBEAT with PONG and UDP_PROBE with UDP_PROBE_PONG. It ends a session after `SERVER_IDLE` (40 s) without any valid packet, with `CLOSE TIMEOUT` sent as best effort.
+- **Turning UDP on** (at connect when `tunnel.udp_enabled = true`, or later with `set tunnel.udp_enabled true`). This is the server confirmation for the only setting that affects the server:
+  1. UDP_REGISTER over TCP. The server answers UDP_REGISTER_ACK, or `ERROR UDP_UNAVAILABLE` with the same request_id.
+  2. UDP_PROBE over UDP, then a pong within `UDP_PROBE_TIMEOUT`.
+  3. The client switches its data to UDP. Any failure means TCP plus FALLBACK_NOTICE, and the setting is reported as rejected.
+- **Turning UDP off:** the client sends FALLBACK_NOTICE(reason 0) and moves data to TCP.
+- **The server sends data** on the transport it last received data on from that client, so it follows every switch automatically.
 
 ## 9. Error and close codes (u16)
 
@@ -237,18 +232,16 @@ An unknown type, or a payload of the wrong size, is a protocol error: send `ERRO
 | 0x0000 | NORMAL (CLOSE only) |
 | 0x0001 | VERSION_UNSUPPORTED |
 | 0x0002 | CLOCK_SKEW |
-| 0x0003 | REPLAYED_HELLO |
-| 0x0004 | AUTH_FAILED |
-| 0x0005 | NO_ADDRESS |
-| 0x0006 | PROTOCOL_ERROR |
-| 0x0007 | SETTING_REJECTED |
-| 0x0008 | SETTING_UNKNOWN |
-| 0x0009 | REKEY_FAILED |
-| 0x000A | SHUTDOWN |
-| 0x000B | TIMEOUT |
-| 0x000C | SERVER_BUSY |
-| 0x000D | INTERNAL |
-| 0x000E | REVOKED: the key was removed or the session was kicked by the server admin (sent as ERROR request_id 0, then CLOSE) |
+| 0x0003 | AUTH_FAILED |
+| 0x0004 | NO_ADDRESS |
+| 0x0005 | PROTOCOL_ERROR |
+| 0x0006 | UDP_UNAVAILABLE (non-fatal reply to UDP_REGISTER) |
+| 0x0007 | REKEY_FAILED |
+| 0x0008 | SHUTDOWN |
+| 0x0009 | TIMEOUT |
+| 0x000A | SERVER_BUSY |
+| 0x000B | INTERNAL |
+| 0x000C | REVOKED: the key was removed or the session was kicked by the server admin (sent as ERROR request_id 0, then CLOSE) |
 
 ## 10. Constants
 
@@ -257,21 +250,19 @@ An unknown type, or a payload of the wrong size, is a protocol error: send `ERRO
 | PROTOCOL_VERSION | 1 |
 | DEFAULT_TCP_PORT / DEFAULT_UDP_PORT | 443 / 52550 |
 | MAX_FRAME_BODY | 4096 |
-| HEADER_SIZE / TAG_SIZE / UDP_PREFIX_SIZE | 18 / 16 / 4 |
-| DEFAULT_MTU | 1400 |
+| HEADER_SIZE / TAG_SIZE / UDP_PREFIX_SIZE | 10 / 16 / 4 |
+| DEFAULT_MTU (server config) | 1400 |
 | CLOCK_SKEW_MAX | 10 s |
-| HELLO_NONCE_CACHE_TTL | 30 s |
 | CONNECT_TIMEOUT / HANDSHAKE_TIMEOUT / TUN_CONFIG_TIMEOUT | 10 s / 10 s / 10 s |
-| HEARTBEAT_INTERVAL (default) / HEARTBEAT_MISS_LIMIT | 10 s / 3 |
-| UDP_PROBE_TIMEOUT / UDP_PROBE_MISS_LIMIT | 3 s / 3 |
-| REKEY_INTERVAL (default) / REKEY_TIMEOUT / KEY_GRACE | 300 s / 10 s / 10 s |
+| QUIET / DEAD (client, per channel) | 10 s / 30 s |
+| SERVER_IDLE | 40 s |
+| UDP_PROBE_TIMEOUT / UDP_SWITCH_TIMEOUT | 3 s / 5 s |
+| REKEY_INTERVAL (client default) / REKEY_TIMEOUT / KEY_GRACE | 300 s / 10 s / 10 s |
 | REKEY_COUNTER_THRESHOLD / COUNTER_HARD_LIMIT | 2^32 / 2^48 |
-| SETTINGS_ACK_TIMEOUT | 5 s |
-| SERVER_IDLE_TIMEOUT | 3 × heartbeat + 10 s |
 | IP_LEASE | 5 min (server config `lease_minutes`) |
 | HANDSHAKES_IN_PROGRESS / HANDSHAKES_PER_IP | 16 / 5 per 10 s (server config) |
 | REPLAY_WINDOW | 2048 packets |
 | TCP_FAIL_LIMIT | 10 failed decrypts within 10 s |
 | BACKOFF_INITIAL / BACKOFF_MAX | 1 s / 60 s (doubling) |
 | TCP_HIGH_WATER | 1 MiB of queued TCP writes, above which data frames are dropped |
-| SEND_BATCH | up to 64 packets read from tun0 per readable event |
+| IO_BATCH | up to 64 packets per TUN read burst, per TCP `uv_write` (writev) and per UDP `recvmmsg`/`sendmmsg` |

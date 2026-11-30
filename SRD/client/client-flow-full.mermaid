@@ -14,12 +14,12 @@ flowchart TD
     subgraph Connect["2. Connect (network thread)"]
         C1["Main sends CONNECT. Open TCP to server_ip:tcp_port, connect timeout"] --> C2{"Connected?"}
         C2 -- Yes --> C3["Handshake: key exchange"] --> C4{"Success?"}
-        C4 -- Yes --> C5{"Post FINGERPRINT_REQUEST. Main: server in known_hosts?"}
-        C5 -- Yes --> C17{"Main: server_pub matches saved key?"}
-        C17 -- No --> C18("HOST KEY CHANGED")
-        C5 -- No --> C19["Main: prompt on TTY, or EVENT fingerprint to CLI/GUI; save on accept"]
+        C4 -- Yes --> C5{"Server in the known_hosts entry passed with CONNECT?"}
+        C5 -- Yes --> C17{"server_pub matches that entry?"}
+        C17 -- No --> C18("Post FATAL: HOST KEY CHANGED")
+        C5 -- No --> C19["Post FINGERPRINT_REQUEST. Main: prompt on TTY or CLI/GUI, save on accept"]
         C19 --> C20{"Accepted?"}
-        C17 -- Yes --> C21["FINGERPRINT_ANSWER accepted. Send CLIENT_AUTH"]
+        C17 -- Yes --> C21["Send CLIENT_AUTH"]
         C20 -- Yes --> C21
         C21 --> C6{"Authorized?"}
         C6 -- Yes --> C15["Wait for TUN_CONFIG: tun0 IPv4, optional IPv6, session_id, optional DNS"]
@@ -57,27 +57,27 @@ flowchart TD
         subgraph Out["Outgoing module"]
             O1["uv_poll: tun0 readable, read packets until EAGAIN"] --> O2{"Read error?"}
             O2 -- Yes --> O9("Post FATAL: TUN error")
-            O2 -- No --> O3["Header: flags bit0=1, key_id, counter++, UTC time"]
-            O3 --> O4["AEAD encrypt, header as AAD"]
-            O4 --> O5["Hand frame to Sender"] --> O1
+            O2 -- No --> O3["Header: flags bit0=1, key_id, counter++"]
+            O3 --> O4["AEAD encrypt in place, header as AAD"]
+            O4 --> O5["Hand the batch (up to 64) to Sender"] --> O1
         end
 
         subgraph Snd["Sender module"]
             S1["Frame from Outgoing or Control"] --> S2{"Control frame, or transport TCP?"}
             S2 -- Yes --> S9{"Data frame and TCP write queue above high-water mark?"}
             S9 -- Yes --> S10["Drop data frame, count it"]
-            S9 -- No --> S3["TCP encapsulate: u16 length + frame"] --> S4["uv_write on TCP"]
-            S2 -- No --> S5["UDP encapsulate: session_id + frame"] --> S6["uv_udp_try_send, drop on EAGAIN"]
+            S9 -- No --> S3["TCP encapsulate: u16 length + frame"] --> S4["One uv_write per batch on TCP (writev)"]
+            S2 -- No --> S5["UDP encapsulate: session_id + frame"] --> S6["One sendmmsg per batch, drop unsent"]
             S4 --> S7{"Write error?"}
             S6 --> S7
             S7 -- Yes --> S8("Post CONNECTION_LOST")
         end
 
         subgraph In["Incoming module"]
-            I1["uv_read on TCP or uv_udp_recv"] --> I2["Decapsulate: TCP unframe or UDP session_id check"]
+            I1["uv_read on TCP, or batched uv_udp_recv (recvmmsg)"] --> I2["Decapsulate: TCP unframe or UDP session_id check"]
             I1 -- "Socket error or EOF" --> I8("Post CONNECTION_LOST")
             I2 --> I3["Replay window check, no update yet"]
-            I3 --> I4["AEAD decrypt and verify"] --> I5{"Valid?"}
+            I3 --> I4["AEAD decrypt in place and verify"] --> I5{"Valid?"}
             I5 -- No --> I6{"From UDP and udp_silent_drop on?"}
             I6 -- "Yes: drop silently" --> I1
             I6 -- No --> I7{"Too many TCP failures?"}
@@ -91,25 +91,28 @@ flowchart TD
         end
 
         subgraph Ctl["Control module"]
-            K1["uv_timer every 10s: HEARTBEAT on TCP, UDP_PROBE if UDP mode"] --> K2{"3 TCP heartbeats missed?"}
+            K1["1s tick: time since last valid packet, per channel"] --> K2{"TCP quiet 30s?"}
             K2 -- Yes --> K15("Post CONNECTION_LOST")
-            K2 -- No --> K24{"UDP mode and 3 UDP probes missed?"}
-            K24 -- No --> K1
+            K2 -- No --> K25{"TCP quiet 10s?"}
+            K25 -- Yes --> K26["Send HEARTBEAT"] --> K24
+            K25 -- No --> K24{"UDP mode and UDP quiet 30s?"}
             K24 -- Yes --> K22["Fall back to TCP, log failure, send FALLBACK_NOTICE"]
+            K24 -- No --> K27{"UDP mode and UDP quiet 10s?"}
+            K27 -- Yes --> K28["Send UDP_PROBE"] --> K1
+            K27 -- No --> K1
 
-            K3["uv_timer every 300s or counter near limit: send REKEY"] --> K16{"REKEY_ACK?"}
+            K3["Rekey interval (local) or counter near limit: send REKEY"] --> K16{"REKEY_ACK?"}
             K16 -- Yes --> K17["Switch to new key_id, counter = 0, keep old key for grace window"]
             K16 -- "No or timeout" --> K15
 
-            K4["APPLY_SETTING command from main"] --> K6["Send SETTINGS_CHANGE, one pending at a time"]
-            K6 --> K7{"Server ACK within timeout?"}
-            K7 -- "NACK or timeout" --> K8["Post SETTING_RESULT rejected"]
-            K7 -- ACK --> K19{"Switching to UDP?"}
-            K19 -- Yes --> K9["Open UDP socket, UDP_REGISTER"] --> K20["UDP probe: ping, wait for pong"]
-            K20 --> K21{"Register and probe OK?"}
-            K21 -- No --> K22
-            K21 -- Yes --> K10["Apply setting or transport, Sender uses it from next frame"]
-            K19 -- No --> K10
+            K4["APPLY_SETTING udp_enabled from main"] --> K19{"Turning UDP on?"}
+            K19 -- Yes --> K9["Open UDP socket, UDP_REGISTER over TCP"] --> K7{"UDP_REGISTER_ACK in time?"}
+            K7 -- "ERROR UDP_UNAVAILABLE or timeout" --> K8["Post SETTING_RESULT rejected"]
+            K7 -- Yes --> K20["UDP probe: UDP_PROBE, wait for pong"]
+            K20 --> K21{"Pong in time?"}
+            K21 -- No --> K30["Close UDP, stay on TCP, send FALLBACK_NOTICE"] --> K8
+            K21 -- Yes --> K10["Active transport = UDP, Sender uses it from next frame"]
+            K19 -- "No: turning off" --> K29["Send FALLBACK_NOTICE, active transport = TCP"] --> K11
             K10 --> K11["Post SETTING_RESULT applied"]
         end
     end
@@ -117,12 +120,12 @@ flowchart TD
     subgraph Settings["Settings change (main thread)"]
         M1["CLI or GUI: set key value"] --> M2{"Valid locally? Not IP, port or path"}
         M2 -- No --> M9["Reply ERR invalid, change nothing"]
-        M2 -- Yes --> M3{"Affects server or connection?"}
-        M3 -- "No: local only" --> M4["Apply live, forward net-side local settings to network thread"]
-        M3 -- Yes --> M5["Send APPLY_SETTING to network thread"]
+        M2 -- Yes --> M3{"tunnel.udp_enabled?"}
+        M3 -- "No: local" --> M4["Apply live; forward udp_silent_drop and rekey_interval_s to network thread"]
+        M3 -- Yes --> M5["Send APPLY_SETTING udp_enabled to network thread"]
         M6["SETTING_RESULT from network thread"] --> M7{"Applied?"}
         M7 -- Yes --> M8["Save config atomically: temp file + rename, reply OK"]
-        M7 -- No --> M10["Keep current settings, reply ERR"]
+        M7 -- No --> M10["Keep current settings, reply ERR rejected"]
         M4 --> M8
     end
 

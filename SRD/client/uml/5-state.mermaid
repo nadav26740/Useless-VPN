@@ -33,7 +33,7 @@ stateDiagram-v2
         TcpMode --> SwitchingToUdp : CLI set udp on
         SwitchingToUdp --> UdpMode : server ACK and probe OK
         SwitchingToUdp --> TcpMode : NACK, timeout or probe failed
-        UdpMode --> TcpMode : UDP probes missed, or CLI set udp off and ACK
+        UdpMode --> TcpMode : nothing on UDP for 30 s, or CLI set udp off
     }
 
     Running --> Reconnecting : connection lost

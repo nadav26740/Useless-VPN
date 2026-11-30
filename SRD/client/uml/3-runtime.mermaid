@@ -57,7 +57,7 @@ classDiagram
         -on_tun_readable() void
         +stop() void
     }
-    note for OutgoingModule "Reads tun0 until EAGAIN (batch up to 64), seals with flags bit0=1, hands frames to Sender"
+    note for OutgoingModule "Reads tun0 until EAGAIN (batch up to 64), seals in place with flags bit0=1, hands the batch to Sender"
 
     class IncomingModule {
         -PacketCodec codec
@@ -71,12 +71,12 @@ classDiagram
     note for IncomingModule "Bad UDP: dropped silently if udp_silent_drop. Bad TCP: counted, limit posts CONNECTION_LOST"
 
     class ControlModule {
-        -uv_timer_t heartbeat_timer
+        -uv_timer_t tick_timer
         -uv_timer_t rekey_timer
-        -uv_timer_t pending_timer
-        -HeartbeatMonitor heartbeat
+        -uv_timer_t udp_switch_timer
+        -LivenessMonitor liveness
         -RekeyManager rekey
-        -PendingSetting pending
+        -UdpSwitch udp_switch
         -Sender sender
         +handle(ControlMessage msg) void
         +apply_setting(key, value) void
@@ -89,10 +89,10 @@ classDiagram
         -BufferPool pool
         -size_t tcp_high_water
         -uint64 dropped_frames
-        +send_data(PacketBuffer frame) bool
+        +send_data_batch(PacketBuffer frames, size_t n) size_t
         +send_control(PacketBuffer frame) int
     }
-    note for Sender "Data frame dropped when the TCP write queue is above high-water or UDP send returns EAGAIN. Control frames are never dropped"
+    note for Sender "One uv_write (writev) per batch on TCP, one sendmmsg per batch on UDP. Data dropped above the TCP high-water mark or on UDP EAGAIN. Control frames are never dropped"
 
     class TransportKind {
         <<enumeration>>
@@ -129,13 +129,13 @@ classDiagram
     TcpTransport ..|> ITransport
     UdpTransport ..|> ITransport
 
-    class HeartbeatMonitor {
-        -uint8 missed_tcp
-        -uint8 missed_udp
-        +tick(bool udp_mode) HeartbeatStatus
-        +on_pong() void
-        +on_udp_pong() void
+    class LivenessMonitor {
+        -uint64 last_rx_tcp
+        -uint64 last_rx_udp
+        +on_rx(TransportKind ch, uint64 now) void
+        +tick(bool udp_mode, uint64 now) LivenessAction
     }
+    note for LivenessMonitor "Any valid packet counts. Quiet 10 s: HEARTBEAT / UDP_PROBE. Dead 30 s: CONNECTION_LOST / fall back to TCP"
     class RekeyManager {
         -ICrypto crypto
         -SessionKeys keys
@@ -167,7 +167,7 @@ classDiagram
     IncomingModule --> PacketCodec
     IncomingModule --> ControlModule
     ControlModule --> Sender
-    ControlModule *-- HeartbeatMonitor
+    ControlModule *-- LivenessMonitor
     ControlModule *-- RekeyManager
     Sender --> TransportManager
     TransportManager o-- ITransport

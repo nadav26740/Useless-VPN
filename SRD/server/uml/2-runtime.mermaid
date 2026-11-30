@@ -26,7 +26,6 @@ classDiagram
     class Acceptor {
         -uv_tcp_t listener
         -RateLimiter rate
-        -NonceCache nonces
         -PendingList pending
         -uint16 max_in_progress
         -on_connection() void
@@ -37,11 +36,6 @@ classDiagram
         +prune(uint64 now) void
     }
     note for RateLimiter "Max handshakes_per_ip new handshakes per source IP per 10 s"
-    class NonceCache {
-        -NonceSet seen
-        +check_and_add(Nonce32 n, uint64 now) bool
-        +prune(uint64 now) void
-    }
 
     class PendingConnection {
         -uv_tcp_t tcp
@@ -52,7 +46,7 @@ classDiagram
         -SessionKeys keys
         +on_frame(PacketBuffer f) void
     }
-    note for PendingConnection "AWAIT_HELLO, AWAIT_AUTH. 10 s timeout per stage. On success becomes a Session"
+    note for PendingConnection "AWAIT_HELLO (version and skew, no nonce cache), AWAIT_AUTH. 10 s per stage. On success becomes a Session"
     class ServerHandshake {
         -ICrypto crypto
         -HandshakeCodec codec
@@ -72,15 +66,12 @@ classDiagram
         +bool udp_allowed
         +TransportKind data_transport
         +uv_timer_t idle_timer
-        +uint32 heartbeat_s
         +SessionStats stats
     }
 
+    note for SessionTable "Indexed by the IPv4 host number. session_id = random 24 bits << 8 | slot. Lookup by key is a linear scan, used only at auth, kick and revoke"
     class SessionTable {
-        -HashMap by_id
-        -HashMap by_key
-        -HashMap by_ipv4
-        -HashMap by_ipv6
+        -Session slots[256]
         +add(Session s) int
         +remove(Session s) void
         +find_by_id(uint32 id) Session
@@ -90,10 +81,11 @@ classDiagram
     }
 
     class AddressPool {
-        -CIDR subnet
+        -IPv4Net24 subnet
         -CIDR6 subnet6
-        -Bitmap used
-        -LeaseTable leases
+        -Bitmap256 used
+        -Lease leases[256]
+        -PubKey32 pinned[256]
         +assign(AuthorizedEntry user) TunConfig
         +release(Session s, uint64 now) void
         +expire(uint64 now) void
@@ -105,7 +97,7 @@ classDiagram
         -int tun_fd
         -on_tun_readable() void
     }
-    note for TunRouter "Reads vpns0 until EAGAIN (batch 64), looks up the session by destination IP, seals, hands to ServerSender. No session: drop"
+    note for TunRouter "Reads vpns0 until EAGAIN (batch 64), slots[last octet] lookup, seals in place, queues to ServerSender, flushes at the end of the burst. No session: drop"
 
     class ClientReceiver {
         +on_tcp_frame(Session s, PacketBuffer f) void
@@ -119,10 +111,12 @@ classDiagram
         -check_setting(key, value) bool
     }
 
+    note for ServerSender "Per burst: one uv_write (writev) per session on TCP, one sendmmsg for all UDP frames"
     class ServerSender {
         -uv_udp_t udp
         -size_t tcp_high_water
-        +send_data(Session s, PacketBuffer f) bool
+        +queue_data(Session s, PacketBuffer f) bool
+        +flush_burst() void
         +send_control(Session s, ControlMessage m) int
     }
 
@@ -130,7 +124,7 @@ classDiagram
         -uv_timer_t sweep_timer
         +on_tick() void
     }
-    note for Sweeper "Every 30 s: expire leases, prune nonce cache and rate counters"
+    note for Sweeper "Every 30 s: expire leases, prune rate counters"
 
     class AuthorizedSet {
         <<snapshot from main>>
@@ -147,7 +141,6 @@ classDiagram
     ServerEngine *-- Sweeper
     ServerEngine --> AuthorizedSet
     Acceptor *-- RateLimiter
-    Acceptor *-- NonceCache
     Acceptor o-- PendingConnection
     PendingConnection --> ServerHandshake
     PendingConnection ..> Session : becomes
@@ -160,3 +153,4 @@ classDiagram
     SessionControl --> ServerSender
     Sweeper --> AddressPool
     Sweeper --> Acceptor
+    Sweeper --> RateLimiter

@@ -48,7 +48,7 @@ classDiagram
         +drain_commands(NetCommand out) bool
         +drain_events(NetEvent out) bool
     }
-    note for ThreadBridge "The only shared object between the threads. Mutex-protected rings plus uv_async_send to wake the other loop"
+    note for ThreadBridge "The shared Bridge from vpn_common, with the client message types below"
 
     class NetCommandType {
         <<enumeration>>
@@ -77,7 +77,7 @@ classDiagram
         +broadcast_event(string line) void
         +close() void
     }
-    note for ControlServer "Unix socket, text lines. Serves vpnctl and GUI clients. Protocol: docs/04-config-and-control.md"
+    note for ControlServer "Command table on the shared LineServer. Serves vpnctl and GUI clients. Protocol: SRD/docs/04-config-and-control.md"
     class ControlCommand {
         +ControlCommandType type
         +string key

@@ -25,18 +25,17 @@ classDiagram
         +uint8 flags
         +uint8 key_id
         +uint64 counter
-        +uint64 utc_time
         +encode(out) void
         +decode(in) int
         +is_tunnel() bool
     }
-    note for PacketHeader "18 bytes. flags bit0: 1 = tunnel, 0 = control. Bits 1-7 reserved = 0. Whole header is AEAD AAD"
+    note for PacketHeader "10 bytes. flags bit0: 1 = tunnel, 0 = control. Bits 1-7 reserved = 0. Whole header is AEAD AAD. key_id selects the key"
 
     class SessionKeys {
         -uint8 key_id
         -Key32 c2s_key
         -Key32 s2c_key
-        -atomic_uint64 send_counter
+        -uint64 send_counter
         -Key32 prev_s2c_key
         -uint64 prev_expires_at
         +next_counter() uint64
@@ -61,7 +60,7 @@ classDiagram
         +seal(PacketBuffer buf, uint8 flags) int
         +open(PacketBuffer buf, PacketHeader hdr) int
     }
-    note for PacketCodec "open(): replay check, AEAD verify, then window update only on success"
+    note for PacketCodec "Encrypts and decrypts in place in pool buffers. open(): replay check, AEAD verify, then window update only on success"
     PacketCodec --> ICrypto
     PacketCodec *-- SessionKeys
     PacketCodec *-- ReplayWindow
@@ -74,9 +73,6 @@ classDiagram
         CLIENT_AUTH
         REKEY
         REKEY_ACK
-        SETTINGS_CHANGE
-        SETTINGS_ACK
-        SETTINGS_NACK
         UDP_REGISTER
         UDP_REGISTER_ACK
         UDP_PROBE
@@ -93,13 +89,14 @@ classDiagram
         +encode(PacketBuffer out) int
         +decode(PacketBuffer in) int
     }
-    note for ControlMessage "ERROR payload: uint16 code + reason text, sent before CLOSE. Wire codes and payloads: docs/02-protocol.md. TUN_CONFIG carries tun_ip, prefix_len and session_id"
+    note for ControlMessage "ERROR payload: uint16 code + reason text, sent before CLOSE. Wire codes and payloads: SRD/docs/02-protocol.md. TUN_CONFIG carries tun_ip, prefix_len and session_id"
     ControlMessage --> ControlType
 
     class TunConfig {
         +IPv4 tun_ip
         +uint8 prefix_len
         +uint32 session_id
+        +uint16 mtu
         +uint8 features
         +IPv6 tun_ip6
         +uint8 prefix6_len
@@ -139,7 +136,6 @@ classDiagram
     }
     note for PacketBuffer "Headroom lets headers and framing be prepended without copying"
     class BufferPool {
-        -mutex lock
         -FreeList free_list
         +create(count, size) BufferPool
         +acquire() PacketBuffer
@@ -172,3 +168,29 @@ classDiagram
     note for ILogger "Implementations are thread safe: both threads log"
     FileLogger ..|> ILogger
     StderrLogger ..|> ILogger
+
+    class Bridge {
+        -mutex lock
+        -MessageRing to_worker
+        -MessageRing to_main
+        -uv_async_t worker_wakeup
+        -uv_async_t main_wakeup
+        +send(BridgeMsg m) void
+        +post(BridgeMsg m) void
+        +drain_to_worker(BridgeMsg out) bool
+        +drain_to_main(BridgeMsg out) bool
+    }
+    note for Bridge "Shared by client and server: generic {type, payload} messages between the main loop and the network loop"
+
+    class LineServer {
+        -uv_pipe_t listener
+        -CommandTable commands
+        -LineClient clients
+        +open(path, mode) int
+        +reply(LineClient c, string line) void
+        +reply_rows(LineClient c, StringList rows) void
+        +broadcast(string line) void
+        +close() void
+    }
+    note for LineServer "Shared text-line Unix-socket server. ControlServer (client) and AdminServer (server) only provide command tables"
+

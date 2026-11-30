@@ -12,7 +12,7 @@ A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-
 | Server admin tool | `vpnserverctl` | Designed |
 | GUI | | Deferred |
 
-Start with `docs/00-overview.md`. The implementation plan is in `TODO.md`.
+Start with `SRD/docs/00-overview.md`. The implementation plan is in `SRD/TODO.md`.
 
 ## Quick build
 

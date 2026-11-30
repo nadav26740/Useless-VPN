@@ -18,7 +18,7 @@ flowchart TD
         B1["New TCP connection"] --> B2{"Source IP under 5 handshakes / 10s, under 16 in progress, under max_clients?"}
         B2 -- No --> B3["HandshakeReject SERVER_BUSY, close"]
         B2 -- Yes --> B4["Wait for ClientHello, 10s timeout"]
-        B4 --> B5{"Version OK, skew ≤ 10s, nonce_c unseen in 30s?"}
+        B4 --> B5{"Version OK and skew ≤ 10s?"}
         B5 -- No --> B6["HandshakeReject with code, close"]
         B5 -- Yes --> B7["ServerHello signed with host key, derive keys"]
     end
@@ -35,20 +35,20 @@ flowchart TD
         C8 -- Yes --> C10["Allocate next free IP (+ IPv6 if enabled)"]
         C5 --> C11
         C7 --> C11
-        C10 --> C11["Register session: by session_id, by key, by tunnel IP(s)"]
-        C11 --> C12["Send TUN_CONFIG: IPv4, session_id, features, optional IPv6, DNS servers"]
+        C10 --> C11["Register: slots[host octet], session_id = random 24 bits << 8 | slot"]
+        C11 --> C12["Send TUN_CONFIG: IPv4 /24, session_id, MTU, optional IPv6, optional DNS"]
     end
 
     subgraph Runtime["4. Runtime: modules on the network thread loop"]
         subgraph TunRx["TUN reader / router"]
-            D1["uv_poll: vpns0 readable, read packets until EAGAIN"] --> D2["Destination IP → session lookup"]
+            D1["uv_poll: vpns0 readable, read packets until EAGAIN"] --> D2["Destination IP → slots[last octet]"]
             D2 --> D3{"Session found?"}
             D3 -- No --> D4["Drop"]
-            D3 -- Yes --> D5["Seal as data frame, hand to Sender"]
+            D3 -- Yes --> D5["Seal in place, queue for the session; flush the burst"]
         end
 
         subgraph CliRx["Client receiver"]
-            E1["TCP frame from a session, or UDP datagram → session by session_id"] --> E2["Replay check, AEAD decrypt"]
+            E1["TCP frame from a session, or batched UDP datagrams → slots[session_id & 0xFF]"] --> E2["Replay check, AEAD decrypt in place"]
             E2 --> E3{"Valid?"}
             E3 -- No --> E4["Drop; TCP failures counted per session"]
             E3 -- Yes --> E5["Update replay window, idle timer, UDP address if UDP"]
@@ -65,8 +65,7 @@ flowchart TD
 
         subgraph Ctl["Session control handler"]
             F1["HEARTBEAT → PONG"]
-            F2["REKEY → derive new keys, REKEY_ACK, switch send key, keep old for grace"]
-            F3["SETTINGS_CHANGE → check server limits → ACK or NACK, apply per session"]
+            F2["REKEY → derive new keys, REKEY_ACK; switch send key at first client packet under new key; old key kept 10s"]
             F4["UDP_REGISTER → ACK, allow UDP. UDP_PROBE → UDP_PROBE_PONG"]
             F5["FALLBACK_NOTICE → send data on TCP. CLOSE → end session"]
         end
@@ -75,13 +74,13 @@ flowchart TD
             G1["Frame for a session"] --> G2{"Control frame, or session last sent data on TCP?"}
             G2 -- Yes --> G3{"Data and session TCP queue above high-water?"}
             G3 -- Yes --> G4["Drop data frame"]
-            G3 -- No --> G5["TCP encapsulate, uv_write on session socket"]
-            G2 -- No --> G6["UDP encapsulate with session_id, send to session's last UDP address"]
+            G3 -- No --> G5["TCP encapsulate; one uv_write (writev) per session per burst"]
+            G2 -- No --> G6["UDP encapsulate with session_id; one sendmmsg per burst to the sessions' last UDP addresses"]
         end
 
         subgraph Tmr["Timers"]
-            H1["Per session: no valid packet for 3 × heartbeat + 10s (40s default)"] --> H2["End session: CLOSE TIMEOUT best effort"]
-            H3["Every 30s: expire IP leases older than 5 min, prune hello nonce cache and rate counters"]
+            H1["Per session: no valid packet for 40s"] --> H2["End session: CLOSE TIMEOUT best effort"]
+            H3["Every 30s: expire IP leases older than 5 min, prune rate counters"]
         end
     end
 
