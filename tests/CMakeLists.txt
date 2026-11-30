@@ -24,3 +24,8 @@ vpn_add_unit_test(line_proto)
 vpn_add_unit_test(bundle)
 vpn_add_unit_test(bridge)
 vpn_add_unit_test(line_server)
+
+# vpnctl keygen is tested by running the real binary.
+vpn_add_unit_test(vpnctl_keygen)
+target_compile_definitions(test_vpnctl_keygen PRIVATE VPNCTL_PATH="$<TARGET_FILE:vpnctl>")
+add_dependencies(test_vpnctl_keygen vpnctl)

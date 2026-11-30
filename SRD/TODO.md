@@ -34,7 +34,7 @@ The server core (phase 3) comes before the client, so the client can be tested a
 
 ## Phase 2: vpnctl keygen
 
-- [ ] `vpnctl keygen <out>` (`SRD/docs/04` §3, §5). **Done when:** it writes a 0600 seed file, prints `ed25519 <b64>`, and the printed key matches the one derived from the file.
+- [x] `vpnctl keygen <out>` (`SRD/docs/04` §3, §5). **Done when:** it writes a 0600 seed file, prints `ed25519 <b64>`, and the printed key matches the one derived from the file.
 
 ## Phase 3: server core (`SRD/docs/09`, `SRD/docs/07`). Enough to test the client against it
 
