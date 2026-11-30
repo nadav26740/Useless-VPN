@@ -8,7 +8,7 @@ All of this lives behind interfaces (`client/uml/4-os.mermaid`): `ITunDevice`, `
 2. Add a host route: `server_ip/32` via the original gateway on the original interface.
 3. Create tun0 (§2) with the assigned IPv4 address, prefix and MTU, plus the IPv6 address when TUN_CONFIG has one, and bring it up.
 4. Add the "def1" routes `0.0.0.0/1` and `128.0.0.0/1` via tun0. The original default route stays untouched, so restoring means deleting two routes.
-5. Set DNS if `tunnel.dns_servers` isn't empty (§4).
+5. Set DNS (§4) from the effective list: `tunnel.dns_servers` if set, otherwise the list pushed in TUN_CONFIG. If both are empty, DNS is left alone.
 6. IPv6 (§5).
 7. Kill switch if `tunnel.kill_switch = true` (§3).
 

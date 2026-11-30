@@ -1,0 +1,135 @@
+flowchart TD
+    subgraph Startup["1. Startup (main thread, as root)"]
+        A1["Init logger"] --> A2{"Running as root?"}
+        A2 -- Yes --> A3["Load server.conf, host key, authorized_clients"]
+        A3 --> A4{"All valid?"}
+        A4 -- Yes --> A5{"Stale state file from a crash?"}
+        A5 -- Yes --> A6["Undo recorded changes: nft table, ip_forward, TUN"]
+        A5 -- No --> A7
+        A6 --> A7["Create TUN vpns0: 10.8.0.1/24 (+ fd00:8::1/64 if IPv6 on), MTU, up"]
+        A7 --> A8["Save old ip_forward values, enable IPv4 (and IPv6) forwarding"]
+        A8 --> A9["nftables table useless_vpn_nat: masquerade VPN subnet(s) out of egress interface"]
+        A9 --> A10["Bind TCP 443, UDP 52550 and the admin socket"]
+        A10 --> A11["Drop to user vpnserver, keep CAP_NET_ADMIN + CAP_NET_BIND_SERVICE"]
+        A11 --> A12["Main loop: uv_signal, admin socket. Start network thread with TUN fd, sockets, authorized set"]
+    end
+
+    subgraph Accept["2. Accept and handshake (network thread)"]
+        B1["New TCP connection"] --> B2{"Source IP under 5 handshakes / 10s, under 16 in progress, under max_clients?"}
+        B2 -- No --> B3["HandshakeReject SERVER_BUSY, close"]
+        B2 -- Yes --> B4["Wait for ClientHello, 10s timeout"]
+        B4 --> B5{"Version OK, skew ≤ 10s, nonce_c unseen in 30s?"}
+        B5 -- No --> B6["HandshakeReject with code, close"]
+        B5 -- Yes --> B7["ServerHello signed with host key, derive keys"]
+    end
+
+    subgraph Auth["3. Authenticate and assign (network thread)"]
+        C1["Wait for CLIENT_AUTH, 10s timeout"] --> C2{"client_pub authorized and signature valid?"}
+        C2 -- No --> C3["ERROR AUTH_FAILED + CLOSE"]
+        C2 -- Yes --> C4{"Key already has a live session?"}
+        C4 -- Yes --> C5["Close old session: CLOSE SHUTDOWN, take over its IP"]
+        C4 -- No --> C6{"Pinned IP, or lease still held for this key?"}
+        C6 -- Yes --> C7["Reuse that IP"]
+        C6 -- No --> C8{"Free IP in pool?"}
+        C8 -- No --> C9["ERROR NO_ADDRESS + CLOSE"]
+        C8 -- Yes --> C10["Allocate next free IP (+ IPv6 if enabled)"]
+        C5 --> C11
+        C7 --> C11
+        C10 --> C11["Register session: by session_id, by key, by tunnel IP(s)"]
+        C11 --> C12["Send TUN_CONFIG: IPv4, session_id, features, optional IPv6, DNS servers"]
+    end
+
+    subgraph Runtime["4. Runtime: modules on the network thread loop"]
+        subgraph TunRx["TUN reader / router"]
+            D1["uv_poll: vpns0 readable, read packets until EAGAIN"] --> D2["Destination IP → session lookup"]
+            D2 --> D3{"Session found?"}
+            D3 -- No --> D4["Drop"]
+            D3 -- Yes --> D5["Seal as data frame, hand to Sender"]
+        end
+
+        subgraph CliRx["Client receiver"]
+            E1["TCP frame from a session, or UDP datagram → session by session_id"] --> E2["Replay check, AEAD decrypt"]
+            E2 --> E3{"Valid?"}
+            E3 -- No --> E4["Drop; TCP failures counted per session"]
+            E3 -- Yes --> E5["Update replay window, idle timer, UDP address if UDP"]
+            E5 --> E6{"flags bit0?"}
+            E6 -- "0: control" --> E7["Session control handler"]
+            E6 -- "1: data" --> E8{"Source IP = session's assigned IP?"}
+            E8 -- No --> E9["Drop: spoofed source"]
+            E8 -- Yes --> E10{"Destination is another client?"}
+            E10 -- No --> E11["Write packet to vpns0, kernel routes and NATs it"]
+            E10 -- Yes --> E12{"allow_client_to_client?"}
+            E12 -- No --> E13["Drop"]
+            E12 -- Yes --> E14["Seal for destination session, hand to Sender"]
+        end
+
+        subgraph Ctl["Session control handler"]
+            F1["HEARTBEAT → PONG"]
+            F2["REKEY → derive new keys, REKEY_ACK, switch send key, keep old for grace"]
+            F3["SETTINGS_CHANGE → check server limits → ACK or NACK, apply per session"]
+            F4["UDP_REGISTER → ACK, allow UDP. UDP_PROBE → UDP_PROBE_PONG"]
+            F5["FALLBACK_NOTICE → send data on TCP. CLOSE → end session"]
+        end
+
+        subgraph Snd["Sender"]
+            G1["Frame for a session"] --> G2{"Control frame, or session last sent data on TCP?"}
+            G2 -- Yes --> G3{"Data and session TCP queue above high-water?"}
+            G3 -- Yes --> G4["Drop data frame"]
+            G3 -- No --> G5["TCP encapsulate, uv_write on session socket"]
+            G2 -- No --> G6["UDP encapsulate with session_id, send to session's last UDP address"]
+        end
+
+        subgraph Tmr["Timers"]
+            H1["Per session: no valid packet for 3 × heartbeat + 10s (40s default)"] --> H2["End session: CLOSE TIMEOUT best effort"]
+            H3["Every 30s: expire IP leases older than 5 min, prune hello nonce cache and rate counters"]
+        end
+    end
+
+    subgraph EndS["5. Session end (network thread)"]
+        S1["Unregister session, zeroize keys, close TCP"] --> S2["Keep IP leased to this key for 5 min"]
+        S2 --> S3["Post SESSION_DOWN to main for logs and status"]
+    end
+
+    subgraph Admin["6. Admin (main thread)"]
+        M1["vpnserverctl over admin socket"] --> M2{"Command"}
+        M2 -- "status / sessions" --> M3["Query network thread, reply"]
+        M2 -- "kick key" --> M4["Send KICK to network thread → CLOSE SHUTDOWN"]
+        M2 -- "reload" --> M5["Re-read authorized_clients"]
+        M5 --> M6{"Valid?"}
+        M6 -- No --> M7["Keep old list, reply ERR"]
+        M6 -- Yes --> M8["Send new authorized set to network thread; sessions of removed keys get ERROR REVOKED + CLOSE"]
+        M2 -- "create_user name" --> U1{"Name valid and unused?"}
+        U1 -- No --> U2["Reply ERR"]
+        U1 -- Yes --> U3["Generate Ed25519 key pair"]
+        U3 --> U4["Write clients/bundles/name.bundle (0600): client_key, known_hosts line, client.conf"]
+        U4 --> U5["Append 'ed25519 pub name=name' to authorized_clients (atomic), zeroize private key"]
+        U5 --> M8
+        M2 -- "delete_user name" --> U6{"User exists?"}
+        U6 -- No --> U2
+        U6 -- Yes --> U7["Remove line from authorized_clients (atomic), delete bundle if still there"]
+        U7 --> M8
+        M2 -- "list_users" --> U8["Reply: name, fingerprint, pinned IP, online/offline, tunnel IP"]
+    end
+
+    subgraph Term["7. Termination (main thread, runs once)"]
+        T1["SIGINT / SIGTERM or admin 'shutdown'"] --> T2["STOP to network thread: CLOSE SHUTDOWN to every session, close handles, zeroize"]
+        T2 --> T3["Join network thread"]
+        T3 --> T4["Remove nft table, restore ip_forward, delete vpns0"]
+        T4 --> T5["Empty the state file, log, exit"]
+    end
+
+    A12 --> B1
+    B7 --> C1
+    C12 --> E1
+    C12 --> D1
+    C12 --> F1
+    C12 --> G1
+    C12 --> H1
+    E7 --> F1
+    E14 --> G1
+    D5 --> G1
+    H2 --> S1
+    C3 --> S1
+    F5 --> S1
+    A2 -- No --> T5
+    A4 -- No --> T5

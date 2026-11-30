@@ -49,7 +49,7 @@ Each side has a ring protected by a mutex, plus a `uv_async_t` that wakes the re
 | Event | Fields | Main thread action |
 |---|---|---|
 | FINGERPRINT_REQUEST | server_ip, server_pub | Look up the host key, or prompt (§1) |
-| SESSION_ESTABLISHED | tun_ip, prefix_len, features, tun_ip6, prefix6_len (if features bit0), transport | Run NetworkSetup, then send START_DATA |
+| SESSION_ESTABLISHED | the whole TUN_CONFIG (IPv4, optional IPv6, optional pushed DNS list), transport | Run NetworkSetup, then send START_DATA |
 | SETTING_RESULT | key, applied: bool, reason | Save the config on success, reply to the CLI or GUI client, broadcast `EVENT setting` |
 | CONNECTION_LOST | reason | Reconnect (§4.4) |
 | FATAL | reason | Terminate (§4.5) |

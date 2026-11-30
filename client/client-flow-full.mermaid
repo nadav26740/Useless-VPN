@@ -22,7 +22,7 @@ flowchart TD
         C17 -- Yes --> C21["FINGERPRINT_ANSWER accepted. Send CLIENT_AUTH"]
         C20 -- Yes --> C21
         C21 --> C6{"Authorized?"}
-        C6 -- Yes --> C15["Wait for TUN_CONFIG: assigned tun0 IPv4 (+ IPv6 if offered), session_id"]
+        C6 -- Yes --> C15["Wait for TUN_CONFIG: tun0 IPv4, optional IPv6, session_id, optional DNS"]
         C15 --> C16{"TUN_CONFIG received in time?"}
         C16 -- Yes --> C7{"UDP enabled in config?"}
         C7 -- Yes --> C8["Open UDP socket, send UDP_REGISTER over TCP"] --> C9{"Server ACK?"}
@@ -42,7 +42,7 @@ flowchart TD
         N1 --> N2["Add route: server_ip via original gateway"]
         N2 --> N3["Create tun0 via /dev/net/tun, set server-assigned IPv4 (+ IPv6) and MTU"]
         N3 --> N4["Set default route via tun0, netlink"]
-        N4 --> N5["Set DNS through tunnel"]
+        N4 --> N5["DNS: own dns_servers, else server-pushed list, else unchanged"]
         N5 --> N6["IPv6: ::/1 and 8000::/1 via tun0 if IPv6 assigned, else unreachable routes"]
         N6 --> N7{"kill_switch on?"}
         N7 -- Yes --> N8["nftables: allow only server_ip and tun0"] --> N9{"Setup OK?"}

@@ -103,7 +103,9 @@ classDiagram
         +uint8 features
         +IPv6 tun_ip6
         +uint8 prefix6_len
+        +DnsList dns_servers
         +has_ipv6() bool
+        +has_dns() bool
     }
     ControlMessage ..> TunConfig : TUN_CONFIG payload
 

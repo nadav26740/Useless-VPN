@@ -1,0 +1,46 @@
+flowchart TD
+    subgraph Startup["1. Startup (main thread, as root)"]
+        A1["Load config, host key, authorized_clients; undo a crashed run"] --> A2["Create vpns0, enable forwarding, NAT table, bind ports"]
+        A2 --> A3["Drop to user vpnserver, keep CAP_NET_ADMIN + CAP_NET_BIND_SERVICE"]
+        A3 --> A4["Start network thread, open admin socket"]
+    end
+
+    subgraph Conn["2. Per connection (network thread)"]
+        B1["Rate limits, then handshake: ClientHello → signed ServerHello"] --> B2["CLIENT_AUTH against authorized set"]
+        B2 --> B3["Same key live? Replace old session"]
+        B3 --> B4["Assign IP: pinned, held lease, or pool (+ IPv6)"]
+        B4 --> B5["TUN_CONFIG with IPs, session_id, DNS"]
+    end
+
+    subgraph Runtime["3. Runtime (network thread loop)"]
+        R1["TUN router: vpns0 → session by destination IP"]
+        R2["Client receiver: decrypt, anti-spoof, to vpns0 or to another client"]
+        R3["Control: pong, rekey, settings, UDP register/probe"]
+        R4["Sender: per session, TCP or UDP"]
+        R5["Timers: idle 3×heartbeat+10s, leases 5 min"]
+    end
+
+    subgraph End["4. Session end"]
+        E1["Unregister, zeroize, hold IP lease 5 min"]
+    end
+
+    subgraph Admin["5. Admin (main thread)"]
+        M1["vpnserverctl: status, sessions, kick, reload, create_user, delete_user, list_users, shutdown"]
+    end
+
+    subgraph Term["6. Termination"]
+        T1["CLOSE SHUTDOWN to all, join thread"] --> T2["Remove NAT, restore forwarding, delete vpns0, exit"]
+    end
+
+    A4 --> B1
+    B5 --> R1
+    B5 --> R2
+    B5 --> R3
+    B5 --> R4
+    B5 --> R5
+    B2 -->|"Not authorized"| E1
+    R2 -->|"CLOSE or errors"| E1
+    R5 -->|"Idle"| E1
+    M1 -->|"kick, delete_user, revoked by reload"| E1
+    M1 -->|"shutdown"| T1
+    S["SIGINT / SIGTERM"] --> T1

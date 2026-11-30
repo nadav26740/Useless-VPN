@@ -9,23 +9,29 @@ final-project/
 ├── systemflow.mermaid             # protocol flow
 ├── docs/                          # specifications (this folder)
 ├── config/
-│   ├── client.conf.example
-│   └── vpn-client.service
-├── common/                        # static lib vpn_common (shared with the servers)
+│   ├── client.conf.example   vpn-client.service
+│   └── server.conf.example   vpn-server.service
+├── common/                        # static lib vpn_common: protocol, crypto, codecs, INI, key files, logger
 │   ├── CMakeLists.txt
 │   ├── include/vpn/*.h            # public headers
+│   └── src/*.c
+├── os/                            # static lib vpn_os: TUN, netlink (libmnl), nftables (libnftnl), sysctl helpers
+│   ├── CMakeLists.txt
+│   ├── include/vpn/os/*.h
 │   └── src/*.c
 ├── client/                        # executable vpn-client
 │   ├── CMakeLists.txt
 │   ├── src/{main,supervisor,bridge,control_server,...}.c / .h
 │   ├── client-flow-full.mermaid   client-flow-summary.mermaid
 │   └── uml/*.mermaid
-├── cli/                           # executable vpnctl
+├── server/                        # executable vpn-server
 │   ├── CMakeLists.txt
-│   └── src/vpnctl.c
-├── test-server/                   # executable vpn-test-server
+│   ├── src/*.c / .h
+│   ├── server-flow-full.mermaid   server-flow-summary.mermaid
+│   └── uml/*.mermaid
+├── cli/                           # executables vpnctl and vpnserverctl
 │   ├── CMakeLists.txt
-│   └── src/*.c
+│   └── src/{vpnctl,vpnserverctl,line_client}.c
 └── tests/
     ├── CMakeLists.txt
     ├── test_main.h                # tiny assert harness, no external framework
@@ -44,7 +50,7 @@ final-project/
 | pthreads | | (libc) | (libc) |
 | Tools | | `build-essential cmake pkg-config` | `gcc cmake pkgconf` |
 
-`vpn_common` links libsodium and libuv. `vpn-client` adds libmnl, libnftnl and pthreads. `vpnctl` links `vpn_common` (for keygen) and no libuv calls. `vpn-test-server` links `vpn_common`, libuv and libmnl (to set up its own tun0).
+`vpn_common` links libsodium and libuv. `vpn_os` links libmnl and libnftnl. `vpn-client` and `vpn-server` link both libraries plus pthreads. `vpnctl` links `vpn_common` (keygen, bundle import) with plain blocking sockets. `vpnserverctl` links only `vpn_common` (line protocol helpers).
 
 ## 3. CMake
 
@@ -62,6 +68,9 @@ add_compile_options(-pedantic -Wall -Wextra -Wshadow -Wconversion -Wstrict-proto
 
 option(VPN_BUILD_TESTS "Build unit tests" ON)
 option(VPN_SANITIZERS  "Enable ASan and UBSan in Debug builds" ON)
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_definitions(VPN_TEST_MODE)     # server test flags, docs/07-test-server.md
+endif()
 if (VPN_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
@@ -75,9 +84,10 @@ pkg_check_modules(LIBNFTNL REQUIRED IMPORTED_TARGET libnftnl)
 find_package(Threads REQUIRED)
 
 add_subdirectory(common)
+add_subdirectory(os)
 add_subdirectory(client)
+add_subdirectory(server)
 add_subdirectory(cli)
-add_subdirectory(test-server)
 if (VPN_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
@@ -91,7 +101,8 @@ endif()
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # or Release (-O2 -DNDEBUG)
 cmake --build build -j
 ctest --test-dir build --output-on-failure
-sudo tests/e2e/run.sh build                      # end to end, root needed
+sudo tests/e2e/run.sh build                      # client end to end, root needed
+sudo tests/e2e/run_server.sh build               # multi-client server end to end, root needed
 ```
 
 ## 4. Coding conventions
@@ -140,7 +151,6 @@ These follow the style of the owner's existing networking libraries.
 | KnownHostsStore | `KNOWN_` | `known_hosts.c` | client |
 | BackoffPolicy | `BACKOFF_` | `backoff.c` | client |
 | NetworkSetup | `NETSETUP_` | `network_setup.c` | client |
-| ITunDevice, LinuxTun | `TUN_` | `tun.c` | client |
 | IRouteManager, NetlinkRouteManager | `ROUTE_` | `route.c` | client |
 | IDnsManager, ResolvConfDns | `DNS_` | `dns.c` | client |
 | IKillSwitch, NftKillSwitch | `KILLSW_` | `killswitch.c` | client |
@@ -154,3 +164,31 @@ These follow the style of the owner's existing networking libraries.
 | ITransport, TransportManager | `TRANS_` | `transport.c` | client |
 | TcpTransport | `TCPT_` | `tcp_transport.c` | client |
 | UdpTransport | `UDPT_` | `udp_transport.c` | client |
+| TunConfig | `TUNCFG_` | `vpn/tun_config.h` | common |
+| Bundle reader/writer | `BUNDLE_` | `vpn/bundle.h` | common |
+| Line protocol helpers (control and admin sockets) | `LINE_` | `vpn/line_proto.h` | common |
+| LinuxTun (ITunDevice) | `TUN_` | `vpn/os/tun.h` | os |
+| Netlink helpers (links, addresses, routes) | `NL_` | `vpn/os/netlink.h` | os |
+| nftables batch helpers | `NFT_` | `vpn/os/nft.h` | os |
+| Sysctl read/write | `SYSCTL_` | `vpn/os/sysctl.h` | os |
+| ServerSupervisor, ServerState | `SSUP_` | `server_supervisor.c` | server |
+| ServerBridge | `SBRIDGE_` | `server_bridge.c` | server |
+| AdminServer | `ADMIN_` | `admin_server.c` | server |
+| UserManager | `USERS_` | `user_manager.c` | server |
+| AuthorizedClients, AuthorizedEntry, AuthorizedSet | `AUTHZ_` | `authorized.c` | server |
+| BundleWriter | uses `BUNDLE_` | `user_manager.c` | server |
+| ServerSettings | `SSET_` | `server_settings.c` | server |
+| ServerNetworkSetup, ServerStateFile | `SNETSETUP_` | `server_network_setup.c` | server |
+| SysctlForwarding (IForwarding) | `FWD_` | `forwarding.c` | server |
+| NftNatTable (INatTable) | `NAT_` | `nat_table.c` | server |
+| PrivilegeDropper | `PRIV_` | `privilege.c` | server |
+| ServerNetworkThread, ServerEngine | `SENGINE_` | `server_engine.c` | server |
+| Acceptor, RateLimiter, NonceCache, PendingConnection | `ACCEPT_` | `acceptor.c` | server |
+| ServerHandshake | `SHS_` | `server_handshake.c` | server |
+| Session, SessionTable | `SESS_` | `session_table.c` | server |
+| AddressPool, leases | `POOL_` | `address_pool.c` | server |
+| TunRouter | `ROUTER_` | `tun_router.c` | server |
+| ClientReceiver | `RECV_` | `client_receiver.c` | server |
+| SessionControl | `SCTL_` | `session_control.c` | server |
+| ServerSender | `SSEND_` | `server_sender.c` | server |
+| Sweeper | `SWEEP_` | `sweeper.c` | server |

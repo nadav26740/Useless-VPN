@@ -26,7 +26,7 @@ flowchart TD
         Match -- Yes --> CAuth
         CAuth["Client sends encrypted: client_pub, Sign(client_priv, 'client' || H)"] --> Allow
         Allow{"client_pub in authorized_clients and signature valid?"}
-        Allow -- Yes --> Assign["Server allocates tun0 IP from its pool, sends encrypted TUN_CONFIG: tun_ip + prefix, session_id, optional IPv6"]
+        Allow -- Yes --> Replace["Server: same key already online? Close old session, reuse its IP"] --> Assign["Server allocates tun0 IP from its pool, sends encrypted TUN_CONFIG: tun_ip + prefix, session_id, optional IPv6, optional DNS"]
         Assign --> Apply["Client creates tun0 with the assigned IP as its source address"]
     end
 

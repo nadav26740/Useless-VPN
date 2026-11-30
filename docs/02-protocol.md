@@ -159,7 +159,7 @@ The client picks `request_id` (incrementing, never 0) for requests. Replies echo
 | 0x01 | HEARTBEAT | C→S | TCP | none |
 | 0x02 | PONG | S→C | TCP | none |
 | 0x03 | CLIENT_AUTH | C→S | TCP | client_pub 32, sig 64 |
-| 0x04 | TUN_CONFIG | S→C | TCP | tun_ip u32, prefix_len u8, session_id u32, features u8 (bit0 = IPv6 assigned), then **only if bit0**: tun_ip6 16 B, prefix6_len u8. Payload is 10 B, or 27 B with IPv6 |
+| 0x04 | TUN_CONFIG | S→C | TCP | See §6.1 |
 | 0x05 | REKEY | C→S | TCP | new_key_id u8, eph_pub 32 |
 | 0x06 | REKEY_ACK | S→C | TCP | new_key_id u8, eph_pub 32 |
 | 0x07 | SETTINGS_CHANGE | C→S | TCP | key_len u8, key (ASCII, `section.key`), value_len u8, value (ASCII) |
@@ -172,6 +172,23 @@ The client picks `request_id` (incrementing, never 0) for requests. Replies echo
 | 0x0E | FALLBACK_NOTICE | C→S | TCP | reason u16 |
 | 0x0F | ERROR | either | TCP | code u16, text_len u8, text |
 | 0x10 | CLOSE | either | TCP | reason u16 |
+
+### 6.1 TUN_CONFIG payload
+
+| Order | Size | Field | Present |
+|---|---|---|---|
+| 1 | 4 | tun_ip (IPv4) | always |
+| 2 | 1 | prefix_len | always |
+| 3 | 4 | session_id | always |
+| 4 | 1 | features: bit0 = IPv6 assigned, bit1 = DNS pushed, bits 2–7 = 0 | always |
+| 5 | 16 | tun_ip6 | only if bit0 |
+| 6 | 1 | prefix6_len | only if bit0 |
+| 7 | 1 | dns_count (1–3) | only if bit1 |
+| 8 | 4 × dns_count | DNS server IPv4 addresses | only if bit1 |
+
+Payload length is `10 + (bit0 ? 17 : 0) + (bit1 ? 1 + 4 × dns_count : 0)`, so the range is 10–40 bytes. Any mismatch is a protocol error.
+
+**Client use of pushed DNS:** if the client's own `tunnel.dns_servers` is empty, it uses the pushed list. If it's set, the client's list wins. If neither exists, system DNS is left unchanged.
 
 An unknown type, or a payload of the wrong size, is a protocol error: send `ERROR PROTOCOL_ERROR`, then `CLOSE`, then reconnect.
 
@@ -201,7 +218,8 @@ An unknown type, or a payload of the wrong size, is a protocol error: send `ERRO
   3. UDP_PROBE, then a pong within `UDP_PROBE_TIMEOUT`.
   4. The client switches its data to UDP. Any failure means TCP plus FALLBACK_NOTICE.
 - **The server sends data** on the transport it last received data on from that client, so it follows the client's switch automatically.
-- **Settings the server accepts (test server and future server):**
+- **Server idle timeout:** a session with no valid packet for `3 × heartbeat_interval_s + 10` seconds (40 s at the default) is ended with `CLOSE TIMEOUT` (best effort). The interval is the one negotiated for that session.
+- **Settings the server accepts:**
 
   | Setting | Accepted values |
   |---|---|
@@ -230,6 +248,7 @@ An unknown type, or a payload of the wrong size, is a protocol error: send `ERRO
 | 0x000B | TIMEOUT |
 | 0x000C | SERVER_BUSY |
 | 0x000D | INTERNAL |
+| 0x000E | REVOKED: the key was removed or the session was kicked by the server admin (sent as ERROR request_id 0, then CLOSE) |
 
 ## 10. Constants
 
@@ -248,6 +267,9 @@ An unknown type, or a payload of the wrong size, is a protocol error: send `ERRO
 | REKEY_INTERVAL (default) / REKEY_TIMEOUT / KEY_GRACE | 300 s / 10 s / 10 s |
 | REKEY_COUNTER_THRESHOLD / COUNTER_HARD_LIMIT | 2^32 / 2^48 |
 | SETTINGS_ACK_TIMEOUT | 5 s |
+| SERVER_IDLE_TIMEOUT | 3 × heartbeat + 10 s |
+| IP_LEASE | 5 min (server config `lease_minutes`) |
+| HANDSHAKES_IN_PROGRESS / HANDSHAKES_PER_IP | 16 / 5 per 10 s (server config) |
 | REPLAY_WINDOW | 2048 packets |
 | TCP_FAIL_LIMIT | 10 failed decrypts within 10 s |
 | BACKOFF_INITIAL / BACKOFF_MAX | 1 s / 60 s (doubling) |

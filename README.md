@@ -1,14 +1,16 @@
-# final-project: Linux VPN in C11
+# final-project: useless-vpn, a Linux VPN in C11
 
-A VPN client for Linux with a custom authenticated protocol: an SSH-style host key and client key, an X25519 handshake, and ChaCha20-Poly1305 for traffic. It runs over TCP, or over UDP when that's enabled and reachable.
+A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-user client keys, an X25519 handshake, and ChaCha20-Poly1305 for traffic. It runs over TCP, or over UDP when that's enabled and reachable. The server assigns addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet.
 
 | Part | Binary | Status |
 |---|---|---|
 | Shared protocol library | `vpn_common` (static) | Designed |
+| Shared OS library | `vpn_os` (static) | Designed |
 | Client | `vpn-client` | Designed |
-| Control tool (CLI, also the protocol a GUI uses) | `vpnctl` | Designed |
-| Minimal test server | `vpn-test-server` | Designed, for testing only |
-| Real server | | Not designed yet |
+| Client control tool (also the protocol a GUI uses) | `vpnctl` | Designed |
+| Server (about 50 clients, max 250) | `vpn-server` | Designed |
+| Server admin tool | `vpnserverctl` | Designed |
+| GUI | | Deferred |
 
 Start with `docs/00-overview.md`. The implementation plan is in `TODO.md`.
 
@@ -19,4 +21,18 @@ sudo apt install build-essential cmake pkg-config libuv1-dev libsodium-dev libmn
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+```
+
+## Quick start (after building)
+
+```sh
+# server (root)
+vpnctl keygen /etc/vpnserver/host_key
+vpn-server -c /etc/vpnserver/server.conf &
+vpnserverctl create_user alice           # writes /etc/vpnserver/clients/bundles/alice.bundle
+# copy the bundle to the client machine securely, then delete it on the server
+
+# client (root)
+vpnctl import alice.bundle
+vpn-client -c /etc/vpnclient/client.conf
 ```

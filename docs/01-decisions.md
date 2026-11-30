@@ -51,9 +51,37 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | I6 | OS networking | Routes via netlink (libmnl), DNS via /etc/resolv.conf, kill switch via libnftnl |
 | I7 | Config | INI `key = value`, saved atomically. Saving keeps comments, blank lines and order |
 | I8 | Build | CMake ≥ 3.20, dependencies found through pkg-config |
-| I9 | Scope | Client + shared `common` module + minimal test server. The real server comes later |
+| I9 | Scope | Client, server, shared `common` and `os` libraries, `vpnctl`, `vpnserverctl`. The GUI is deferred |
 | I10 | Diagrams | Mermaid: class diagrams and a state diagram |
 | I11 | Control socket format | Text lines |
 | I12 | Full-tunnel routing | Two /1 routes (`0.0.0.0/1`, `128.0.0.0/1`) via tun0. The original default route is never touched |
 | I13 | File locations | Config and keys in `/etc/vpnclient`, socket `/run/vpnclient/control.sock`, state in `/var/lib/vpnclient` |
 | I14 | Coding style | The style of the owner's networking libs (`06-build-and-conventions.md` §4) |
+
+## Server
+
+| # | Topic | Decision |
+|---|---|---|
+| S1 | Scale | Designed for about 50 concurrent clients, hard maximum `max_clients` = 250 |
+| S2 | Threads | Main (admin socket, signals, config, users, OS setup) + one network thread (one libuv loop for every session, vpns0, TCP, UDP) |
+| S3 | Internet egress | NAT managed by the server: it enables forwarding and installs its own nftables table `useless_vpn_nat` (masquerade + forward rules), removed on exit |
+| S4 | Client-to-client | Blocked by default. `allow_client_to_client = true` lets the server forward between sessions internally |
+| S5 | IPv4 assignment | Pool from `subnet` (default 10.8.0.0/24, server .1), optional per-user pin `ip=` in authorized_clients, and a reconnecting key gets its leased IP back |
+| S6 | IPv6 | Optional (`ipv6_enabled`): ULA `subnet6` (default fd00:8::/64) with NAT66 masquerade. A client's IPv6 host part is its IPv4 host number |
+| S7 | Same key reconnects | The new session replaces the old one (CLOSE SHUTDOWN to the old) and takes over its IP |
+| S8 | Idle and lease | A session is ended after 3 × heartbeat + 10 s (40 s at the default) without a valid packet. Its IP stays leased to the key for 5 min |
+| S9 | Administration | Admin Unix socket (text lines) + `vpnserverctl`: status, sessions, kick, reload, create_user, delete_user, list_users, shutdown |
+| S10 | Abuse limits | `max_clients`, at most 16 handshakes in progress, 5 new handshakes per source IP per 10 s, 10 s per handshake stage |
+| S11 | Privileges | Start as root for setup, then drop to user `vpnserver` keeping only CAP_NET_ADMIN + CAP_NET_BIND_SERVICE |
+| S12 | Test server | No separate test server. `vpn-server` Debug builds have the test flags (`07-test-server.md`) |
+| S13 | DNS | The server pushes up to 3 DNS servers in TUN_CONFIG. A client's own `dns_servers` setting overrides them |
+| S14 | Users | `create_user <name>` generates the key pair on the server and writes a client bundle (key + known_hosts line + client.conf), imported with `vpnctl import`. `delete_user` revokes. `list_users` shows them all |
+| S15 | Anti-spoofing | Data from a client must have that session's assigned source IP, otherwise it's dropped |
+| S16 | Revocation | Removing a user or kicking sends `ERROR REVOKED` (new code 0x000E) + CLOSE |
+| S17 | Shared OS layer | TUN, netlink and nftables helpers live in a shared static library `vpn_os`, used by the client and the server |
+
+## Deferred
+
+| Item | Status |
+|---|---|
+| GUI | Deferred. It will use the client control socket protocol (`04` §4) |

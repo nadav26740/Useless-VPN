@@ -14,7 +14,7 @@ udp_port = 52550
 [tunnel]
 udp_enabled = true
 mtu = 1400
-dns_servers = 10.8.0.1          ; comma separated IPv4 list, empty = keep system DNS
+dns_servers =                   ; comma separated IPv4 list; empty = use DNS pushed by the server, or keep system DNS
 kill_switch = false
 udp_silent_drop = true
 heartbeat_interval_s = 10
@@ -49,7 +49,7 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `re
 | server.udp_port | 1–65535 | 52550 | no | |
 | tunnel.udp_enabled | bool | true | yes | **yes** |
 | tunnel.mtu | 576–1500 | 1400 | yes | **yes** (main also updates the tun0 MTU) |
-| tunnel.dns_servers | IPv4 list, ≤ 3 | empty | yes | no (main re-applies DNS) |
+| tunnel.dns_servers | IPv4 list, ≤ 3 | empty (use server-pushed DNS) | yes | no (main re-applies DNS) |
 | tunnel.kill_switch | bool | false | yes | no (main enables or disables the nftables table) |
 | tunnel.udp_silent_drop | bool | true | yes | no (forwarded to the network thread) |
 | tunnel.heartbeat_interval_s | 5–60 | 10 | yes | **yes** |
@@ -68,7 +68,7 @@ All of these are text files, one entry per line. Lines starting with `#` are ign
 |---|---|---|
 | `client_key` | One line: base64 (standard, padded) of the 32-byte Ed25519 **seed**. The public key comes from `crypto_sign_seed_keypair` | Must be `0600` and owned by root. Refuse to start otherwise |
 | `known_hosts` | `<server_ip> ed25519 <base64 32-byte pub>` | 0644 |
-| Server `authorized_clients` | `ed25519 <base64 32-byte pub> [comment]` | 0644 |
+| Server `authorized_clients` | `ed25519 <base64 32-byte pub> name=<name> [ip=<IPv4>]` (see `10-server-config-and-admin.md`) | 0640, owner vpnserver |
 | Server host key | Same format as `client_key` | 0600 |
 
 **Fingerprint** shown to users: `SHA256:` + base64 (no padding) of `SHA256(server_pub)`, the same style as OpenSSH.
@@ -81,7 +81,7 @@ All of these are text files, one entry per line. Lines starting with `#` are ign
 | IP present, key equal | Continue |
 | IP present, key different | Log `HOST KEY CHANGED for <ip>` with both fingerprints and terminate. There's no override flag: the user has to edit known_hosts by hand |
 
-**Key generation:** `vpnctl keygen <out_path>` writes a new seed file (0600) and prints `ed25519 <base64 pub>`, the line for the server's authorized_clients. The test server uses the same command for its host key.
+**Key generation:** `vpnctl keygen <out_path>` writes a new seed file (0600) and prints `ed25519 <base64 pub>`, the key part of a server authorized_clients line. The server uses the same command for its host key. Normally, though, users are created on the server with `vpnserverctl create_user` (`10` §4).
 
 ## 4. Control socket protocol (vpnctl and GUI)
 
@@ -123,7 +123,15 @@ vpnctl [-s <socket_path>] status | get <key> | set <key> <value> | disconnect
 vpnctl [-s <socket_path>] fingerprint accept|reject
 vpnctl [-s <socket_path>] watch          # sends subscribe, prints events until Ctrl+C
 vpnctl keygen <out_path>                 # offline, needs no running client
+vpnctl import <bundle> [--dir /etc/vpnclient] [--force]   # offline, installs a server-made user bundle
 ```
+
+`vpnctl import` reads the bundle format in `10-server-config-and-admin.md` §5 and writes three things:
+- `client_key` (0600).
+- The known_hosts line, replacing an existing line for the same IP.
+- `client.conf`. An existing one is overwritten only with `--force`.
+
+Because the server key arrives in the bundle, the first connect needs no fingerprint prompt.
 
 Exit codes: 0 when the reply starts with `OK`, 1 on `ERR`, 2 when it can't connect to the socket or the usage is wrong. vpnctl uses plain blocking sockets, not libuv.
 

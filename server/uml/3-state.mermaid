@@ -1,0 +1,36 @@
+---
+title: Server connection and session states (network thread)
+---
+stateDiagram-v2
+    [*] --> Accepted
+    Accepted --> Rejected : rate limit, handshakes in progress, max_clients
+    Accepted --> AwaitHello : limits OK
+    AwaitHello --> Rejected : bad version, skew, replayed nonce, 10 s timeout
+    AwaitHello --> AwaitAuth : ServerHello sent, keys derived
+    AwaitAuth --> Rejected : not authorized, bad signature, 10 s timeout
+    AwaitAuth --> Assigning : CLIENT_AUTH valid
+
+    state Assigning {
+        state replace_check <<choice>>
+        [*] --> replace_check
+        replace_check --> ReplaceOld : key has a live session
+        replace_check --> PickAddress : no live session
+        ReplaceOld --> PickAddress : old session closed, its IP reused
+        PickAddress --> [*] : pinned, lease or pool
+    }
+
+    Assigning --> Rejected : pool exhausted (ERROR NO_ADDRESS)
+    Assigning --> Established : TUN_CONFIG sent
+
+    state Established {
+        state transport_choice <<choice>>
+        [*] --> TcpData
+        TcpData --> transport_choice : UDP_REGISTER and data seen on UDP
+        transport_choice --> UdpData
+        UdpData --> TcpData : FALLBACK_NOTICE or data seen on TCP
+    }
+
+    Established --> Ended : CLOSE, idle timeout, socket error, TCP failure limit
+    Established --> Ended : kick, delete_user, reload revoked (ERROR REVOKED), replaced, shutdown
+    Rejected --> [*]
+    Ended --> [*] : IP leased to key for 5 min

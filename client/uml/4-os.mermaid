@@ -31,7 +31,7 @@ classDiagram
         -int fd
         -string ifname
     }
-    note for LinuxTun "/dev/net/tun, IFF_TUN | IFF_NO_PI, non-blocking"
+    note for LinuxTun "Lives in the shared vpn_os library. /dev/net/tun, IFF_TUN | IFF_NO_PI, non-blocking"
     LinuxTun ..|> ITunDevice
 
     class IRouteManager {
