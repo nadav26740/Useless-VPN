@@ -19,7 +19,7 @@ The server core (phase 3) comes before the client, so the client can be tested a
 
 - [x] Logger (`LOG_`): thread safe, with levels, stderr and file sinks. **Test:** concurrent logging from 2 threads produces whole lines.
 - [x] BufferPool (`BUF_`), with headroom and no lock (single-threaded). **Test:** `test_buffer.c`.
-- [ ] Crypto wrapper (`CRYPTO_`) and HKDF on top of HMAC-SHA256. **Test:** `test_hkdf.c` (RFC 5869 vectors), `test_crypto.c`.
+- [x] Crypto wrapper (`CRYPTO_`) and HKDF on top of HMAC-SHA256. **Test:** `test_hkdf.c` (RFC 5869 vectors), `test_crypto.c`.
 - [ ] PacketHeader (10 bytes) and PacketCodec (`PKT_`): §5 layout, nonce, AAD, in-place seal and open. **Test:** `test_packet.c`.
 - [ ] ReplayWindow (`REPLAY_`), 2048 bits. **Test:** `test_replay.c`.
 - [ ] SessionKeys (`KEYS_`): initial and rekey derivation (§4.6, §7), selection by key_id, grace window, server send-switch on the first new-key packet, counter thresholds. **Test:** `test_keys.c`.

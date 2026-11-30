@@ -114,4 +114,33 @@ static inline int TU_WriteFile(const char* path, const char* text, mode_t mode)
 	return chmod(path, mode);
 }
 
+/**
+ * @brief Decodes a hex string into bytes.
+ * @param hex Hex digits (even count).
+ * @param out Output buffer.
+ * @param cap Size of out.
+ * @return Number of bytes written, or 0 on a bad string or a too-small buffer.
+ */
+static inline size_t TU_Hex(const char* hex, unsigned char* out, size_t cap)
+{
+	size_t n = strlen(hex) / 2;
+	size_t i = 0;
+
+	if (n > cap || 0 != strlen(hex) % 2)
+	{
+		return 0;
+	}
+	for (i = 0; n > i; ++i)
+	{
+		unsigned int v = 0;
+
+		if (1 != sscanf(hex + 2 * i, "%2x", &v))
+		{
+			return 0;
+		}
+		out[i] = (unsigned char)v;
+	}
+	return n;
+}
+
 #endif /* VPN_TEST_UTIL_H */
