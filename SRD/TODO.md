@@ -24,8 +24,8 @@ The server core (phase 3) comes before the client, so the client can be tested a
 - [x] ReplayWindow (`REPLAY_`), 2048 bits. **Test:** `test_replay.c`.
 - [x] SessionKeys (`KEYS_`): initial and rekey derivation (§4.6, §7), selection by key_id, grace window, server send-switch on the first new-key packet, counter thresholds. **Test:** `test_keys.c`.
 - [x] Control messages (`CTRL_`): all 13 types (§6), with `TunConfig` (`TUNCFG_`) in all four feature combinations (§6.1). **Test:** `test_control_msg.c`.
-- [ ] Handshake codec (`HS_`): ClientHello, ServerHello, HandshakeReject, H, signatures. **Test:** `test_handshake.c`.
-- [ ] Framers (`FRAME_`): TCP u16 length and UDP session_id. **Test:** `test_framing.c`.
+- [x] Handshake codec (`HS_`): ClientHello, ServerHello, HandshakeReject, H, signatures. **Test:** `test_handshake.c`.
+- [x] Framers (`FRAME_`): TCP u16 length and UDP session_id. **Test:** `test_framing.c`.
 - [ ] INI parser and writer (`INI_`): line-preserving save (comments kept) and atomic write. **Test:** `test_ini.c`.
 - [ ] Key files (`KEYFILE_`): base64 seed, permission check, known_hosts parsing, fingerprint. **Test:** `test_keyfile.c`.
 - [ ] Line protocol helpers (`LINE_`): line reader with the 1024-byte limit, `OK`/`ERR`/`ROW`/`EVENT` formatting. **Test:** used by `test_ctlproto.c` and `test_admin_proto.c`.
