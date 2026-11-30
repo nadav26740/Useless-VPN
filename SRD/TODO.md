@@ -28,8 +28,8 @@ The server core (phase 3) comes before the client, so the client can be tested a
 - [x] Framers (`FRAME_`): TCP u16 length and UDP session_id. **Test:** `test_framing.c`.
 - [x] INI parser and writer (`INI_`): line-preserving save (comments kept) and atomic write. **Test:** `test_ini.c`.
 - [x] Key files (`KEYFILE_`): base64 seed, permission check, known_hosts parsing, fingerprint. **Test:** `test_keyfile.c`.
-- [ ] Line protocol helpers (`LINE_`): line reader with the 1024-byte limit, `OK`/`ERR`/`ROW`/`EVENT` formatting. **Test:** used by `test_ctlproto.c` and `test_admin_proto.c`.
-- [ ] Bundle reader and writer (`BUNDLE_`, `SRD/docs/10` §5). **Test:** `test_bundle.c` (format part).
+- [x] Line protocol helpers (`LINE_`): line reader with the 1024-byte limit, `OK`/`ERR`/`ROW`/`EVENT` formatting. **Test:** used by `test_ctlproto.c` and `test_admin_proto.c`.
+- [x] Bundle reader and writer (`BUNDLE_`, `SRD/docs/10` §5). **Test:** `test_bundle.c` (format part).
 - [ ] Shared `Bridge` (`BRIDGE_`) and `LineServer` (`LINESRV_`). **Test:** `test_bridge.c`, `test_line_server.c`.
 
 ## Phase 2: vpnctl keygen

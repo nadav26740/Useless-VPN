@@ -13,6 +13,8 @@ add_library(vpn_common STATIC
     src/atomic_file.c
     src/ini.c
     src/keyfile.c
+    src/line_proto.c
+    src/bundle.c
 )
 target_include_directories(vpn_common PUBLIC include)
 target_link_libraries(vpn_common PUBLIC PkgConfig::SODIUM PkgConfig::LIBUV Threads::Threads)
