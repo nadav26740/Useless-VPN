@@ -23,7 +23,7 @@ The server core (phase 3) comes before the client, so the client can be tested a
 - [x] PacketHeader (10 bytes) and PacketCodec (`PKT_`): §5 layout, nonce, AAD, in-place seal and open. **Test:** `test_packet.c`.
 - [x] ReplayWindow (`REPLAY_`), 2048 bits. **Test:** `test_replay.c`.
 - [x] SessionKeys (`KEYS_`): initial and rekey derivation (§4.6, §7), selection by key_id, grace window, server send-switch on the first new-key packet, counter thresholds. **Test:** `test_keys.c`.
-- [ ] Control messages (`CTRL_`): all 13 types (§6), with `TunConfig` (`TUNCFG_`) in all four feature combinations (§6.1). **Test:** `test_control_msg.c`.
+- [x] Control messages (`CTRL_`): all 13 types (§6), with `TunConfig` (`TUNCFG_`) in all four feature combinations (§6.1). **Test:** `test_control_msg.c`.
 - [ ] Handshake codec (`HS_`): ClientHello, ServerHello, HandshakeReject, H, signatures. **Test:** `test_handshake.c`.
 - [ ] Framers (`FRAME_`): TCP u16 length and UDP session_id. **Test:** `test_framing.c`.
 - [ ] INI parser and writer (`INI_`): line-preserving save (comments kept) and atomic write. **Test:** `test_ini.c`.

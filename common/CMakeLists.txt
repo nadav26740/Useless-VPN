@@ -6,6 +6,8 @@ add_library(vpn_common STATIC
     src/replay.c
     src/keys.c
     src/packet.c
+    src/tun_config.c
+    src/control_msg.c
 )
 target_include_directories(vpn_common PUBLIC include)
 target_link_libraries(vpn_common PUBLIC PkgConfig::SODIUM PkgConfig::LIBUV Threads::Threads)
