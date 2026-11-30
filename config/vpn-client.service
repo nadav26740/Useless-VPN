@@ -1,0 +1,14 @@
+[Unit]
+Description=VPN client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf
+Restart=on-failure
+RuntimeDirectory=vpnclient
+StateDirectory=vpnclient
+
+[Install]
+WantedBy=multi-user.target

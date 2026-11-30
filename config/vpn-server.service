@@ -1,0 +1,16 @@
+[Unit]
+Description=useless-vpn server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/vpn-server -c /etc/vpnserver/server.conf
+ExecStopPost=+/usr/local/bin/vpn-server --cleanup -c /etc/vpnserver/server.conf
+Restart=on-failure
+RuntimeDirectory=vpnserver
+RuntimeDirectoryMode=0750
+StateDirectory=vpnserver
+
+[Install]
+WantedBy=multi-user.target

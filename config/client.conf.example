@@ -1,0 +1,22 @@
+; vpn-client configuration
+[server]
+ip = 203.0.113.10
+tcp_port = 443
+udp_port = 52550
+
+[tunnel]
+udp_enabled = true
+dns_servers =                   ; comma separated IPv4 list; empty = use DNS pushed by the server, or keep system DNS
+kill_switch = false
+udp_silent_drop = true
+rekey_interval_s = 300            ; client-only, the server never needs it
+
+[logging]
+level = info                    ; error | warn | info | debug
+file =                          ; empty = stderr
+
+[paths]
+client_key = /etc/vpnclient/client_key
+known_hosts = /etc/vpnclient/known_hosts
+control_socket = /run/vpnclient/control.sock
+state_file = /var/lib/vpnclient/state
