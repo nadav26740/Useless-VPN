@@ -1,0 +1,5 @@
+build/
+build-*/
+
+# The repo-wide .gitignore is an allowlist; the build files must be tracked.
+!CMakeLists.txt

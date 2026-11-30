@@ -14,10 +14,41 @@ A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-
 
 Start with `SRD/docs/00-overview.md`. The implementation plan is in `SRD/TODO.md`.
 
-## Quick build
+## Installation prerequisites
+
+| Requirement | Minimum | Debian / Ubuntu | Fedora |
+|---|---|---|---|
+| C compiler, make | C11 | `build-essential` | `gcc make` |
+| CMake | 3.20 | `cmake` | `cmake` |
+| pkg-config | | `pkg-config` | `pkgconf` |
+| libuv | 1.44 | `libuv1-dev` | `libuv-devel` |
+| libsodium | 1.0.18 | `libsodium-dev` | `libsodium-devel` |
+| libmnl | 1.0.4 | `libmnl-dev` | `libmnl-devel` |
+| libnftnl | 1.1.5 | `libnftnl-dev` | `libnftnl-devel` |
+
+Debian / Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake pkg-config libuv1-dev libsodium-dev libmnl-dev libnftnl-dev
+```
+
+Fedora:
+
+```sh
+sudo dnf install gcc make cmake pkgconf libuv-devel libsodium-devel libmnl-devel libnftnl-devel
+```
+
+Install the `-dev` / `-devel` packages, not just the runtime libraries. Many systems already ship `libsodium.so`, `libmnl.so` and `libnftnl.so`, but the build also needs the headers and the `.pc` files. Check that pkg-config finds all four:
+
+```sh
+for p in libuv libsodium libmnl libnftnl; do echo -n "$p: "; pkg-config --modversion $p; done
+```
+
+If one of them is missing, `cmake` stops at configure time with `Package '<name>' not found`.
+
+## Quick build
+
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j
 ctest --test-dir build --output-on-failure

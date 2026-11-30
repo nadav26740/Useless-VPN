@@ -10,10 +10,10 @@ The server core (phase 3) comes before the client, so the client can be tested a
 
 ## Phase 0: skeleton and build
 
-- [ ] Create the layout in `SRD/docs/06-build-and-conventions.md` §1: libraries `vpn_common` and `vpn_os`, and executables `vpn-client`, `vpn-server`, `vpnctl` and `vpnserverctl` with empty `main()`s. **Done when:** `cmake -S . -B build && cmake --build build` succeeds with zero warnings.
-- [ ] Top-level and per-directory `CMakeLists.txt`, exactly as in `06` §3, including `VPN_TEST_MODE` in Debug. **Done when:** a missing dependency fails at configure time with a clear pkg-config message.
-- [ ] `tests/test_main.h` harness, plus one passing sample test registered in CTest. **Done when:** `ctest` runs it.
-- [ ] `vpn/error.h` with `vpn_err_t` and `VPN_StrError`.
+- [x] Create the layout in `SRD/docs/06-build-and-conventions.md` §1: libraries `vpn_common` and `vpn_os`, and executables `vpn-client`, `vpn-server`, `vpnctl` and `vpnserverctl` with empty `main()`s. **Done when:** `cmake -S . -B build && cmake --build build` succeeds with zero warnings.
+- [x] Top-level and per-directory `CMakeLists.txt`, exactly as in `06` §3, including `VPN_TEST_MODE` in Debug. **Done when:** a missing dependency fails at configure time with a clear pkg-config message.
+- [x] `tests/test_main.h` harness, plus one passing sample test registered in CTest. **Done when:** `ctest` runs it.
+- [x] `vpn/error.h` with `vpn_err_t` and `VPN_StrError`.
 
 ## Phase 1: common library (`SRD/docs/02-protocol.md`)
 
