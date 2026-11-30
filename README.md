@@ -4,7 +4,7 @@ A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-
 
 | Part | Binary | Status |
 |---|---|---|
-| Shared protocol library | `vpn_common` (static) | Designed |
+| Shared protocol library | `vpn_common` (static) | Implemented (phase 1) |
 | Shared OS library | `vpn_os` (static) | Designed |
 | Client | `vpn-client` | Designed |
 | Client control tool (also the protocol a GUI uses) | `vpnctl` | Designed |

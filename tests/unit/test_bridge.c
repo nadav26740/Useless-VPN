@@ -3,6 +3,7 @@
 #include "vpn/error.h"
 
 #include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 
 #define N_MESSAGES 5000
@@ -45,7 +46,7 @@ static void worker_handler(void* ctx, bridge_msg_t* msg)
 	/* echo it back to main, reusing the payload */
 	while (VPN_EBUSY == BRIDGE_Post(w->bridge, T_DATA, msg->payload, msg->len))
 	{
-		/* main drains concurrently */
+		sched_yield(); /* main drains concurrently */
 	}
 }
 
@@ -111,6 +112,7 @@ TEST(messages_cross_both_ways_in_order)
 		{
 			free(p);
 			uv_run(&m.loop, UV_RUN_NOWAIT);
+			sched_yield();
 		}
 	}
 	uv_run(&m.loop, UV_RUN_DEFAULT);
