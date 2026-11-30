@@ -1,0 +1,82 @@
+flowchart TD
+    subgraph Startup["1. Startup"]
+        A1["Init logger with defaults"] --> A2["Load config file"]
+        A2 --> A3{"Config valid?"}
+        A3 -- Yes --> A4["Apply settings: log level, ports, UDP mode, MTU"]
+    end
+
+    subgraph Connect["2. Connect"]
+        C1["Open TCP connection to server_ip:tcp_port"] --> C2{"Connected?"}
+        C2 -- Yes --> C3["Handshake: key exchange"] --> C4{"Success?"}
+        C4 -- Yes --> C5["Authentication: host key + client key"] --> C6{"Success?"}
+        C6 -- Yes --> C7{"UDP enabled in config?"}
+        C7 -- Yes --> C8["Open UDP socket, register session_id over TCP"] --> C9{"Server confirmed UDP?"}
+        C9 -- No --> C10["Fall back to TCP, log warning"]
+    end
+
+    subgraph Net["3. Network setup"]
+        N1["Save original routes and DNS"] --> N2["Add route: server_ip via original gateway"]
+        N2 --> N3["Create TUN, set IP and MTU"] --> N4["Set default route via TUN"]
+        N4 --> N5["Set DNS through tunnel"] --> N6{"Setup OK?"}
+    end
+
+    subgraph Runtime["4. Runtime (parallel threads)"]
+        subgraph Out["Outgoing thread"]
+            O1["Read packet from TUN"] --> O2["Build header: flags bit0=1, key_id, counter, UTC time"]
+            O2 --> O3["AEAD encrypt, header as AAD"] --> O4{"Active transport?"}
+            O4 -- TCP --> O5["TCP encapsulate: length prefix + encrypted packet"] --> O6["Send on TCP (Default 443)"] --> O1
+            O4 -- UDP --> O7["UDP encapsulate: session_id + encrypted packet"] --> O8["Send on UDP (Default 52550)"] --> O1
+        end
+
+        subgraph In["Incoming thread"]
+            I1["Receive from TCP connection or UDP socket"] --> I2["Decapsulate: TCP unframe or UDP session_id"]
+            I2 --> I3["Check replay window, AEAD decrypt"] --> I4{"Valid?"}
+            I4 -- No --> I5{"Too many failures?"}
+            I5 -- No --> I1
+            I5 -- Yes --> I9("Signal shutdown")
+            I4 -- Yes --> I6{"flags bit0?"}
+            I6 -- "1: tunnel" --> I7["Write packet to TUN"] --> I1
+            I6 -- "0: control" --> I8{"Control message type"}
+            I8 -- "Pong, rekey, settings ACK/NACK" --> I10["Pass to Control thread"] --> I1
+            I8 -- Close --> I9
+        end
+
+        subgraph Ctl["Control thread"]
+            K1["Every 10s: send heartbeat"] --> K2{"3 heartbeats missed?"}
+            K2 -- No --> K1
+            K2 -- Yes --> K14("Signal shutdown")
+            K3["Every 300s: rekey over control channel"]
+            K4["Settings change requested, not IP or port"] --> K5["Validate locally"]
+            K5 --> K12{"Affects server or connection?"}
+            K12 -- "No: local only" --> K13["Apply live"] --> K11
+            K12 -- Yes --> K6["Send SettingsChange request to server, bit0=0"]
+            K6 --> K7{"Server ACK within timeout? (delivered by Incoming thread)"}
+            K7 -- "NACK or timeout" --> K8["Keep current settings, log reason"]
+            K7 -- ACK --> K9["Prepare: e.g. open UDP socket, register session_id"]
+            K9 --> K10["Switch live: atomically set active transport/setting, Outgoing uses it from next packet"]
+            K10 --> K11["Save to config file"]
+        end
+    end
+
+    subgraph Term["5. Termination"]
+        T1["Stop threads"] --> T2["Send encrypted Close if session exists"]
+        T2 --> T3["Close sockets"] --> T4["Remove TUN, restore routes and DNS"]
+        T4 --> T5["Zeroize keys"] --> T6["Log reason and exit"]
+    end
+
+    A4 --> C1
+    C6 -- Yes --> N1
+    C7 -- No --> N1
+    C9 -- Yes --> N1
+    C10 --> N1
+    N6 -- Yes --> O1
+    N6 -- Yes --> I1
+    N6 -- Yes --> K1
+    N6 -- Yes --> K4
+    I9 --> Term
+    K14 --> Term
+    A3 -- No --> T6
+    C2 -- No --> Term
+    C4 -- No --> Term
+    C6 -- No --> Term
+    N6 -- No --> Term

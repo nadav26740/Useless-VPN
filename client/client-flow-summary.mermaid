@@ -1,0 +1,52 @@
+flowchart TD
+    subgraph Startup["1. Startup (main thread)"]
+        A1["Check root, load config, start main loop: signals, control socket"] --> A2["Restore network if a previous run crashed"]
+        A2 --> A3["Start network thread"]
+    end
+
+    subgraph Connect["2. Connect (network thread)"]
+        C1["TCP connect to server"] --> C2["Handshake: key exchange"]
+        C2 --> C3["Authentication: host key + client key"]
+        C3 --> C5["Receive assigned tun0 IPv4 (+ IPv6) from server"]
+        C5 --> C4["Pick transport: UDP if enabled and probe OK, else TCP"]
+    end
+
+    subgraph Net["3. Network setup (main thread)"]
+        N1["Save routes, add server route, create tun0 with assigned IP"] --> N2["Two /1 routes, DNS, IPv6 via tun0 or blocked"]
+        N2 --> N3["Kill switch rules if enabled, hand tun0 to network thread"]
+    end
+
+    subgraph Runtime["4. Runtime (network thread loop)"]
+        O["Outgoing: read tun0, encrypt, hand to Sender"]
+        S["Sender: TCP/UDP encapsulate, send"]
+        I["Incoming: receive, decrypt, write to tun0 or pass to Control"]
+        K["Control: heartbeat, rekey, server-confirmed settings changes"]
+    end
+
+    subgraph Recon["5. Reconnect (main thread)"]
+        R1["Stop network session, drop session keys"] --> R2["Kill switch on: keep tun0, block traffic. Off: restore routes"]
+        R2 --> R3["Backoff wait 1s to 60s"]
+    end
+
+    subgraph Term["6. Termination (main thread)"]
+        T1["Stop network thread, send CLOSE"] --> T2["Restore network, zeroize keys, log and exit"]
+    end
+
+    G["SIGINT / SIGTERM, CLI or GUI disconnect"]
+
+    A3 --> C1
+    C4 --> N1
+    N3 --> O
+    N3 --> S
+    N3 --> I
+    N3 --> K
+    I -->|"Connection lost"| R1
+    S -->|"Send error"| R1
+    K -->|"Heartbeats missed"| R1
+    R3 --> C1
+    C1 -->|"Connect failed"| R3
+    C2 -->|"Failed"| T1
+    C3 -->|"Failed"| T1
+    N3 -->|"Setup failed"| T1
+    O -->|"TUN error"| T1
+    G --> T1

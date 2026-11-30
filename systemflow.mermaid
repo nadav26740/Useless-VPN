@@ -1,0 +1,55 @@
+flowchart TD
+    subgraph Setup["1. Setup (one-time, offline, like ssh-keygen)"]
+        S1["Server generates host key pair"]
+        S2["Client generates client_priv / client_pub"]
+        S3["Admin adds client_pub to server authorized_clients"]
+        S1 --> S2 --> S3
+    end
+
+    subgraph Handshake["2. Handshake (key exchange)"]
+        CH["ClientHello: version, unix_time, nonce_c, eph_pub_c"] --> SCheck
+        SCheck{"Server: skew ≤ 10s and nonce_c unseen?"}
+        SCheck -- Yes --> SH
+        SH["ServerHello: version, unix_time, nonce_s, eph_pub_s, server_pub, sig_s = Sign(server_priv, 'server' || H)"] --> Verify
+        Verify{"Client: H = SHA256(ClientHello || ServerHello without sig_s). sig_s valid and skew ≤ 10s?"}
+        Verify -- Yes --> Keys["HKDF(DH(eph_c, eph_s), salt = H) → c2s and s2c keys"]
+        Keys --> Wipe1["Zeroize eph_priv and DH secret"]
+    end
+
+    subgraph Auth["3. Authentication"]
+        Known{"Server in known_hosts?"}
+        Known -- No --> Show["Show server_pub fingerprint"]
+        Show --> OK{"User confirms?"}
+        OK -- Yes --> Save["Save to known_hosts"] --> CAuth
+        Known -- Yes --> Match{"server_pub matches saved key?"}
+        Match -- No --> Changed("HOST KEY CHANGED: terminate, no override")
+        Match -- Yes --> CAuth
+        CAuth["Client sends encrypted: client_pub, Sign(client_priv, 'client' || H)"] --> Allow
+        Allow{"client_pub in authorized_clients and signature valid?"}
+        Allow -- Yes --> Assign["Server allocates tun0 IP from its pool, sends encrypted TUN_CONFIG: tun_ip + prefix, session_id, optional IPv6"]
+        Assign --> Apply["Client creates tun0 with the assigned IP as its source address"]
+    end
+
+    subgraph Runtime["4. Runtime"]
+        Run["Tunnel traffic"] --> Epoch{"300s epoch passed?"}
+        Epoch -- No --> Run
+        Epoch -- Yes --> Rekey["Rekey inside tunnel: new ephemeral DH, no re-auth"]
+        Rekey --> Wipe2["Zeroize old epoch keys after grace window"] --> Run
+    end
+
+    subgraph term["Termination"]
+        T1["If session keys exist: send encrypted Close"] --> T2
+        T2["Zeroize session keys, ephemeral keys, DH secret"] --> T3
+        T3["Close socket"] --> T4
+        T4["Client: remove TUN, restore routes and DNS. Server: free tunnel IP, drop session state"]
+    end
+
+    S3 --> CH
+    Wipe1 --> Known
+    Apply --> Run
+    SCheck -- No --> term
+    Verify -- No --> term
+    OK -- No --> term
+    Changed --> term
+    Allow -- No --> term
+    Run -->|"Disconnect, idle timeout or repeated decrypt failures"| term

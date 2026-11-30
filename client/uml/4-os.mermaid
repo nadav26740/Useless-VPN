@@ -1,0 +1,93 @@
+---
+title: Client OS layer - used by the main thread only
+---
+classDiagram
+    direction TB
+
+    class NetworkSetup {
+        -ITunDevice tun
+        -IRouteManager routes
+        -IDnsManager dns
+        -IKillSwitch kill_switch
+        -StateFile state
+        +recover_stale() int
+        +setup(Settings s, TunConfig cfg) int
+        +update_address(TunConfig cfg) int
+        +is_up() bool
+        +teardown(bool keep_for_kill_switch) void
+    }
+    note for NetworkSetup "Facade used by Supervisor. setup order: snapshot, server route, tun0, def1 routes, DNS, IPv6 routed or blocked, kill switch. Spec: docs/05-os-integration.md"
+
+    class ITunDevice {
+        <<interface>>
+        +open(name, CIDR address, uint16 mtu) int
+        +read(PacketBuffer out) int
+        +write(PacketBuffer buf) int
+        +set_address(CIDR address) int
+        +fd() int
+        +close() void
+    }
+    class LinuxTun {
+        -int fd
+        -string ifname
+    }
+    note for LinuxTun "/dev/net/tun, IFF_TUN | IFF_NO_PI, non-blocking"
+    LinuxTun ..|> ITunDevice
+
+    class IRouteManager {
+        <<interface>>
+        +snapshot(RouteState out) int
+        +add_host_route(IPv4 server_ip, Gateway gw) int
+        +add_def1_routes(ifname) int
+        +route_ipv6_via(ifname) int
+        +block_ipv6() int
+        +restore(RouteState state) int
+    }
+    class NetlinkRouteManager {
+        -mnl_socket nl
+    }
+    NetlinkRouteManager ..|> IRouteManager
+
+    class IDnsManager {
+        <<interface>>
+        +apply(DnsList servers) int
+        +restore() int
+    }
+    class ResolvConfDns {
+        -string backup_path
+    }
+    note for ResolvConfDns "Backs up /etc/resolv.conf, writes tunnel DNS, restores on teardown"
+    ResolvConfDns ..|> IDnsManager
+
+    class IKillSwitch {
+        <<interface>>
+        +enable(IPv4 server_ip, ifname) int
+        +disable() int
+        +is_enabled() bool
+    }
+    class NftKillSwitch {
+        -string table_name
+    }
+    note for NftKillSwitch "libnftnl: own table, allow only server_ip and TUN"
+    NftKillSwitch ..|> IKillSwitch
+
+    class StateFile {
+        -string path
+        +save(RouteState routes, string dns_backup) int
+        +load(RouteState out) bool
+        +exists() bool
+        +remove() int
+    }
+    class RouteState {
+        +Gateway default_gw
+        +string default_ifname
+        +RouteList saved_routes
+    }
+
+    NetworkSetup --> ITunDevice
+    NetworkSetup --> IRouteManager
+    NetworkSetup --> IDnsManager
+    NetworkSetup --> IKillSwitch
+    NetworkSetup *-- StateFile
+    StateFile ..> RouteState
+    IRouteManager ..> RouteState

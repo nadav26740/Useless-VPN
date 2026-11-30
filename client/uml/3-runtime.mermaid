@@ -1,0 +1,174 @@
+---
+title: Client network thread - one libuv loop running the session and the four modules
+---
+classDiagram
+    direction TB
+
+    class NetEngine {
+        -uv_loop_t loop
+        -uv_async_t command_wakeup
+        -Session session
+        -SessionEstablisher establisher
+        -OutgoingModule outgoing
+        -IncomingModule incoming
+        -ControlModule control
+        -Sender sender
+        -TransportManager transports
+        -BufferPool pool
+        +run() int
+        -on_command(NetCommand cmd) void
+        -stop(bool send_close) void
+    }
+    note for NetEngine "Network thread. Every handle here belongs to this loop only. stop(): send CLOSE if asked, uv_close all handles, zeroize keys, post STOPPED"
+
+    class SessionEstablisher {
+        -ICrypto crypto
+        -HandshakeCodec codec
+        -ClientKeyPair client_keys
+        +start(Settings s) void
+        +on_frame(PacketBuffer frame) void
+        +on_fingerprint_answer(bool accepted) void
+    }
+    note for SessionEstablisher "Async state machine: TcpConnect, Handshake, HostKeyCheck, AwaitFingerprint, ClientAuth, AwaitTunConfig, TransportSelect"
+
+    class Session {
+        +SessionKeys keys
+        +uint32 session_id
+        +Hash32 transcript
+        +TunConfig tun_config
+        +TransportKind transport
+        +PubKey32 server_pub
+    }
+
+    class ClientKeyPair {
+        -PubKey32 pub
+        -SecretKey64 secret
+        +load(path) int
+        +wipe() void
+    }
+
+    class OutgoingModule {
+        -uv_poll_t tun_poll
+        -int tun_fd
+        -PacketCodec codec
+        -BufferPool pool
+        -Sender sender
+        +start(int tun_fd) int
+        -on_tun_readable() void
+        +stop() void
+    }
+    note for OutgoingModule "Reads tun0 until EAGAIN (batch up to 64), seals with flags bit0=1, hands frames to Sender"
+
+    class IncomingModule {
+        -PacketCodec codec
+        -int tun_fd
+        -ControlModule control
+        -FailureWindow tcp_failures
+        -bool udp_silent_drop
+        +on_tcp_frame(PacketBuffer frame) void
+        +on_udp_datagram(PacketBuffer dgram) void
+    }
+    note for IncomingModule "Bad UDP: dropped silently if udp_silent_drop. Bad TCP: counted, limit posts CONNECTION_LOST"
+
+    class ControlModule {
+        -uv_timer_t heartbeat_timer
+        -uv_timer_t rekey_timer
+        -uv_timer_t pending_timer
+        -HeartbeatMonitor heartbeat
+        -RekeyManager rekey
+        -PendingSetting pending
+        -Sender sender
+        +handle(ControlMessage msg) void
+        +apply_setting(key, value) void
+        +send(ControlMessage msg) int
+    }
+
+    class Sender {
+        -TransportManager transports
+        -PacketCodec codec
+        -BufferPool pool
+        -size_t tcp_high_water
+        -uint64 dropped_frames
+        +send_data(PacketBuffer frame) bool
+        +send_control(PacketBuffer frame) int
+    }
+    note for Sender "Data frame dropped when the TCP write queue is above high-water or UDP send returns EAGAIN. Control frames are never dropped"
+
+    class TransportKind {
+        <<enumeration>>
+        TCP
+        UDP
+    }
+    class TransportManager {
+        -ITransport tcp
+        -ITransport udp
+        -TransportKind active
+        +for_frame(bool is_control) ITransport
+        +set_active(TransportKind kind) void
+        +active() TransportKind
+        +close_all() void
+    }
+    note for TransportManager "Control frames use TCP, except UDP_PROBE and its pong. Data frames use the active transport"
+    class ITransport {
+        <<interface>>
+        +open(ip, port, timeout_ms, callbacks) int
+        +send_frame(PacketBuffer frame) int
+        +write_queue_size() size_t
+        +close() void
+    }
+    class TcpTransport {
+        -uv_tcp_t handle
+        -uv_timer_t connect_timer
+        -TcpFramer framer
+    }
+    class UdpTransport {
+        -uv_udp_t handle
+        -uint32 session_id
+        -UdpFramer framer
+    }
+    TcpTransport ..|> ITransport
+    UdpTransport ..|> ITransport
+
+    class HeartbeatMonitor {
+        -uint8 missed_tcp
+        -uint8 missed_udp
+        +tick(bool udp_mode) HeartbeatStatus
+        +on_pong() void
+        +on_udp_pong() void
+    }
+    class RekeyManager {
+        -ICrypto crypto
+        -SessionKeys keys
+        -EphemeralKey pending_eph
+        +due() bool
+        +start() ControlMessage
+        +on_ack(ControlMessage msg) int
+    }
+
+    class BufferPool {
+        <<see common diagram>>
+    }
+    class PacketCodec {
+        <<see common diagram>>
+    }
+
+    NetEngine *-- SessionEstablisher
+    NetEngine *-- Session
+    NetEngine *-- OutgoingModule
+    NetEngine *-- IncomingModule
+    NetEngine *-- ControlModule
+    NetEngine *-- Sender
+    NetEngine *-- TransportManager
+    NetEngine *-- BufferPool
+    SessionEstablisher ..> Session : fills
+    SessionEstablisher *-- ClientKeyPair
+    OutgoingModule --> Sender
+    OutgoingModule --> PacketCodec
+    IncomingModule --> PacketCodec
+    IncomingModule --> ControlModule
+    ControlModule --> Sender
+    ControlModule *-- HeartbeatMonitor
+    ControlModule *-- RekeyManager
+    Sender --> TransportManager
+    TransportManager o-- ITransport
+    TransportManager ..> TransportKind

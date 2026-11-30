@@ -1,0 +1,54 @@
+---
+title: Client state machine (Supervisor)
+---
+stateDiagram-v2
+    [*] --> Startup
+    Startup --> Connecting : root OK, config OK, stale state restored
+    Startup --> Terminating : no root or invalid config
+
+    state Connecting {
+        [*] --> TcpConnect
+        TcpConnect --> Handshake : connected
+        Handshake --> HostKeyCheck : signature and skew OK
+        HostKeyCheck --> AwaitFingerprint : unknown server
+        AwaitFingerprint --> ClientAuth : accepted via TTY or CLI
+        HostKeyCheck --> ClientAuth : key matches known_hosts
+        ClientAuth --> AwaitTunConfig : authorized
+        AwaitTunConfig --> TransportSelect : TUN_CONFIG received, tun0 IP assigned
+        TransportSelect --> [*] : TCP or UDP chosen
+    }
+
+    Connecting --> NetworkSetup : session established
+    Connecting --> Reconnecting : TCP connect failed or timed out
+    Connecting --> Terminating : handshake or auth failed, host key changed, fingerprint rejected, no TUN_CONFIG
+
+    NetworkSetup --> Running : setup OK, or TUN kept by kill switch
+    NetworkSetup --> Terminating : setup failed
+
+    state Running {
+        state transport_choice <<choice>>
+        [*] --> transport_choice
+        transport_choice --> TcpMode : TCP chosen
+        transport_choice --> UdpMode : UDP chosen
+        TcpMode --> SwitchingToUdp : CLI set udp on
+        SwitchingToUdp --> UdpMode : server ACK and probe OK
+        SwitchingToUdp --> TcpMode : NACK, timeout or probe failed
+        UdpMode --> TcpMode : UDP probes missed, or CLI set udp off and ACK
+    }
+
+    Running --> Reconnecting : connection lost
+    Running --> Terminating : stop request or fatal error
+
+    Reconnecting --> Connecting : backoff elapsed
+    Reconnecting --> Terminating : SIGINT or SIGTERM, CLI disconnect
+
+    Terminating --> [*]
+
+    note right of Reconnecting
+        connection lost = heartbeats missed, socket error,
+        server Close, rekey failed, too many TCP failures
+    end note
+    note left of Terminating
+        stop request or fatal error = SIGINT/SIGTERM,
+        CLI disconnect, TUN error
+    end note

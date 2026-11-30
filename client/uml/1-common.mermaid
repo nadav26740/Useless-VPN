@@ -1,0 +1,172 @@
+---
+title: Common module - shared by client, test server and future server
+---
+classDiagram
+    direction LR
+
+    class ICrypto {
+        <<interface>>
+        +kx_keypair(pub, priv) int
+        +kx_shared(shared, my_priv, peer_pub) int
+        +sign(sig, msg, priv) int
+        +verify(sig, msg, pub) bool
+        +hkdf(out, secret, salt, info) int
+        +aead_seal(out, in, aad, key, nonce) int
+        +aead_open(out, in, aad, key, nonce) int
+        +zeroize(ptr, len) void
+    }
+    class SodiumCrypto {
+        +create() ICrypto
+    }
+    SodiumCrypto ..|> ICrypto
+    note for SodiumCrypto "libsodium: X25519, Ed25519, SHA-256, HKDF-SHA256, ChaCha20-Poly1305-IETF, sodium_memzero"
+
+    class PacketHeader {
+        +uint8 flags
+        +uint8 key_id
+        +uint64 counter
+        +uint64 utc_time
+        +encode(out) void
+        +decode(in) int
+        +is_tunnel() bool
+    }
+    note for PacketHeader "18 bytes. flags bit0: 1 = tunnel, 0 = control. Bits 1-7 reserved = 0. Whole header is AEAD AAD"
+
+    class SessionKeys {
+        -uint8 key_id
+        -Key32 c2s_key
+        -Key32 s2c_key
+        -atomic_uint64 send_counter
+        -Key32 prev_s2c_key
+        -uint64 prev_expires_at
+        +next_counter() uint64
+        +rotate(new_c2s, new_s2c) void
+        +recv_key_for(key_id) Key32
+        +needs_rekey() bool
+        +wipe() void
+    }
+
+    class ReplayWindow {
+        -uint64 highest
+        -Bitmap2048 seen
+        +check(counter) bool
+        +update(counter) void
+        +reset() void
+    }
+
+    class PacketCodec {
+        -ICrypto crypto
+        -SessionKeys keys
+        -ReplayWindow window
+        +seal(PacketBuffer buf, uint8 flags) int
+        +open(PacketBuffer buf, PacketHeader hdr) int
+    }
+    note for PacketCodec "open(): replay check, AEAD verify, then window update only on success"
+    PacketCodec --> ICrypto
+    PacketCodec *-- SessionKeys
+    PacketCodec *-- ReplayWindow
+    PacketCodec ..> PacketHeader
+
+    class ControlType {
+        <<enumeration>>
+        HEARTBEAT
+        PONG
+        CLIENT_AUTH
+        REKEY
+        REKEY_ACK
+        SETTINGS_CHANGE
+        SETTINGS_ACK
+        SETTINGS_NACK
+        UDP_REGISTER
+        UDP_REGISTER_ACK
+        UDP_PROBE
+        UDP_PROBE_PONG
+        FALLBACK_NOTICE
+        TUN_CONFIG
+        ERROR
+        CLOSE
+    }
+    class ControlMessage {
+        +ControlType type
+        +uint32 request_id
+        +Bytes payload
+        +encode(PacketBuffer out) int
+        +decode(PacketBuffer in) int
+    }
+    note for ControlMessage "ERROR payload: uint16 code + reason text, sent before CLOSE. Wire codes and payloads: docs/02-protocol.md. TUN_CONFIG carries tun_ip, prefix_len and session_id"
+    ControlMessage --> ControlType
+
+    class TunConfig {
+        +IPv4 tun_ip
+        +uint8 prefix_len
+        +uint32 session_id
+        +uint8 features
+        +IPv6 tun_ip6
+        +uint8 prefix6_len
+        +has_ipv6() bool
+    }
+    ControlMessage ..> TunConfig : TUN_CONFIG payload
+
+    class ClientHello {
+        +uint16 version
+        +uint64 unix_time
+        +Nonce32 nonce_c
+        +PubKey32 eph_pub_c
+    }
+    class ServerHello {
+        +uint16 version
+        +uint64 unix_time
+        +Nonce32 nonce_s
+        +PubKey32 eph_pub_s
+        +PubKey32 server_pub
+        +Sig64 sig_s
+    }
+    class HandshakeCodec {
+        +encode_client_hello(ClientHello hello, out) int
+        +decode_server_hello(in, ServerHello out) int
+        +transcript_hash(ClientHello c, ServerHello s) Hash32
+    }
+    HandshakeCodec ..> ClientHello
+    HandshakeCodec ..> ServerHello
+
+    class PacketBuffer {
+        +Bytes data
+        +size_t headroom
+        +size_t len
+        +uint8 flags
+    }
+    note for PacketBuffer "Headroom lets headers and framing be prepended without copying"
+    class BufferPool {
+        -mutex lock
+        -FreeList free_list
+        +create(count, size) BufferPool
+        +acquire() PacketBuffer
+        +release(PacketBuffer buf) void
+        +available() size_t
+    }
+    BufferPool o-- PacketBuffer
+
+    class TcpFramer {
+        -Bytes partial
+        +encapsulate(PacketBuffer buf) void
+        +feed(bytes, len) void
+        +next_frame(PacketBuffer out) bool
+    }
+    class UdpFramer {
+        +encapsulate(PacketBuffer buf, uint32 session_id) void
+        +decapsulate(PacketBuffer buf, uint32 expected_id) int
+    }
+
+    class ILogger {
+        <<interface>>
+        +log(LogLevel level, fmt) void
+        +set_level(LogLevel level) void
+    }
+    class FileLogger {
+        -int fd
+        -mutex lock
+    }
+    class StderrLogger
+    note for ILogger "Implementations are thread safe: both threads log"
+    FileLogger ..|> ILogger
+    StderrLogger ..|> ILogger

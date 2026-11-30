@@ -1,0 +1,176 @@
+flowchart TD
+    subgraph Startup["1. Startup (main thread)"]
+        A1["Init logger with defaults"] --> A0{"Running as root or CAP_NET_ADMIN?"}
+        A0 -- Yes --> A2["Load config file"]
+        A2 --> A3{"Config valid?"}
+        A3 -- Yes --> A4["Apply settings: log level, ports, UDP mode, MTU, kill_switch, udp_silent_drop"]
+        A4 --> A5["Main libuv loop: uv_signal SIGINT/SIGTERM, control socket for CLI and GUI"]
+        A5 --> A6{"Stale state file from a crash?"}
+        A6 -- Yes --> A7["Restore saved routes, DNS, IPv6, remove kill switch rules"]
+        A6 -- No --> A8["Start network thread with its own libuv loop"]
+        A7 --> A8
+    end
+
+    subgraph Connect["2. Connect (network thread)"]
+        C1["Main sends CONNECT. Open TCP to server_ip:tcp_port, connect timeout"] --> C2{"Connected?"}
+        C2 -- Yes --> C3["Handshake: key exchange"] --> C4{"Success?"}
+        C4 -- Yes --> C5{"Post FINGERPRINT_REQUEST. Main: server in known_hosts?"}
+        C5 -- Yes --> C17{"Main: server_pub matches saved key?"}
+        C17 -- No --> C18("HOST KEY CHANGED")
+        C5 -- No --> C19["Main: prompt on TTY, or EVENT fingerprint to CLI/GUI; save on accept"]
+        C19 --> C20{"Accepted?"}
+        C17 -- Yes --> C21["FINGERPRINT_ANSWER accepted. Send CLIENT_AUTH"]
+        C20 -- Yes --> C21
+        C21 --> C6{"Authorized?"}
+        C6 -- Yes --> C15["Wait for TUN_CONFIG: assigned tun0 IPv4 (+ IPv6 if offered), session_id"]
+        C15 --> C16{"TUN_CONFIG received in time?"}
+        C16 -- Yes --> C7{"UDP enabled in config?"}
+        C7 -- Yes --> C8["Open UDP socket, send UDP_REGISTER over TCP"] --> C9{"Server ACK?"}
+        C9 -- Yes --> C11["UDP probe: UDP_PROBE over UDP, wait for pong"] --> C12{"Pong received?"}
+        C12 -- Yes --> C13["Active transport = UDP"]
+        C9 -- No --> C10["Active transport = TCP, log failure, send FALLBACK_NOTICE"]
+        C12 -- No --> C10
+        C7 -- No --> C14["Active transport = TCP"]
+        C13 --> C22["Post SESSION_ESTABLISHED to main"]
+        C10 --> C22
+        C14 --> C22
+    end
+
+    subgraph Net["3. Network setup (main thread)"]
+        N0{"tun0 still up from previous session?"}
+        N0 -- No --> N1["Save original routes, DNS to state file"]
+        N1 --> N2["Add route: server_ip via original gateway"]
+        N2 --> N3["Create tun0 via /dev/net/tun, set server-assigned IPv4 (+ IPv6) and MTU"]
+        N3 --> N4["Set default route via tun0, netlink"]
+        N4 --> N5["Set DNS through tunnel"]
+        N5 --> N6["IPv6: ::/1 and 8000::/1 via tun0 if IPv6 assigned, else unreachable routes"]
+        N6 --> N7{"kill_switch on?"}
+        N7 -- Yes --> N8["nftables: allow only server_ip and tun0"] --> N9{"Setup OK?"}
+        N7 -- No --> N9
+        N9 -- Yes --> N10["Send START_DATA with tun0 fd to network thread"]
+        N0 -- Yes --> N11{"Assigned IP same as current tun0?"}
+        N11 -- Yes --> N10
+        N11 -- No --> N12["Update tun0 address to the newly assigned IP"] --> N10
+    end
+
+    subgraph Runtime["4. Runtime: modules on the network thread loop"]
+        subgraph Out["Outgoing module"]
+            O1["uv_poll: tun0 readable, read packets until EAGAIN"] --> O2{"Read error?"}
+            O2 -- Yes --> O9("Post FATAL: TUN error")
+            O2 -- No --> O3["Header: flags bit0=1, key_id, counter++, UTC time"]
+            O3 --> O4["AEAD encrypt, header as AAD"]
+            O4 --> O5["Hand frame to Sender"] --> O1
+        end
+
+        subgraph Snd["Sender module"]
+            S1["Frame from Outgoing or Control"] --> S2{"Control frame, or transport TCP?"}
+            S2 -- Yes --> S9{"Data frame and TCP write queue above high-water mark?"}
+            S9 -- Yes --> S10["Drop data frame, count it"]
+            S9 -- No --> S3["TCP encapsulate: u16 length + frame"] --> S4["uv_write on TCP"]
+            S2 -- No --> S5["UDP encapsulate: session_id + frame"] --> S6["uv_udp_try_send, drop on EAGAIN"]
+            S4 --> S7{"Write error?"}
+            S6 --> S7
+            S7 -- Yes --> S8("Post CONNECTION_LOST")
+        end
+
+        subgraph In["Incoming module"]
+            I1["uv_read on TCP or uv_udp_recv"] --> I2["Decapsulate: TCP unframe or UDP session_id check"]
+            I1 -- "Socket error or EOF" --> I8("Post CONNECTION_LOST")
+            I2 --> I3["Replay window check, no update yet"]
+            I3 --> I4["AEAD decrypt and verify"] --> I5{"Valid?"}
+            I5 -- No --> I6{"From UDP and udp_silent_drop on?"}
+            I6 -- "Yes: drop silently" --> I1
+            I6 -- No --> I7{"Too many TCP failures?"}
+            I7 -- No --> I1
+            I7 -- Yes --> I8
+            I5 -- Yes --> I9["Update replay window"] --> I10{"flags bit0?"}
+            I10 -- "1: tunnel" --> I11["Write packet to tun0"] --> I1
+            I10 -- "0: control" --> I12{"Control message type"}
+            I12 -- "Replies: pong, rekey ACK, settings ACK/NACK, UDP ACK or ERROR, UDP pong" --> I13["Call Control module"] --> I1
+            I12 -- "CLOSE, or ERROR with request_id 0" --> I8
+        end
+
+        subgraph Ctl["Control module"]
+            K1["uv_timer every 10s: HEARTBEAT on TCP, UDP_PROBE if UDP mode"] --> K2{"3 TCP heartbeats missed?"}
+            K2 -- Yes --> K15("Post CONNECTION_LOST")
+            K2 -- No --> K24{"UDP mode and 3 UDP probes missed?"}
+            K24 -- No --> K1
+            K24 -- Yes --> K22["Fall back to TCP, log failure, send FALLBACK_NOTICE"]
+
+            K3["uv_timer every 300s or counter near limit: send REKEY"] --> K16{"REKEY_ACK?"}
+            K16 -- Yes --> K17["Switch to new key_id, counter = 0, keep old key for grace window"]
+            K16 -- "No or timeout" --> K15
+
+            K4["APPLY_SETTING command from main"] --> K6["Send SETTINGS_CHANGE, one pending at a time"]
+            K6 --> K7{"Server ACK within timeout?"}
+            K7 -- "NACK or timeout" --> K8["Post SETTING_RESULT rejected"]
+            K7 -- ACK --> K19{"Switching to UDP?"}
+            K19 -- Yes --> K9["Open UDP socket, UDP_REGISTER"] --> K20["UDP probe: ping, wait for pong"]
+            K20 --> K21{"Register and probe OK?"}
+            K21 -- No --> K22
+            K21 -- Yes --> K10["Apply setting or transport, Sender uses it from next frame"]
+            K19 -- No --> K10
+            K10 --> K11["Post SETTING_RESULT applied"]
+        end
+    end
+
+    subgraph Settings["Settings change (main thread)"]
+        M1["CLI or GUI: set key value"] --> M2{"Valid locally? Not IP, port or path"}
+        M2 -- No --> M9["Reply ERR invalid, change nothing"]
+        M2 -- Yes --> M3{"Affects server or connection?"}
+        M3 -- "No: local only" --> M4["Apply live, forward net-side local settings to network thread"]
+        M3 -- Yes --> M5["Send APPLY_SETTING to network thread"]
+        M6["SETTING_RESULT from network thread"] --> M7{"Applied?"}
+        M7 -- Yes --> M8["Save config atomically: temp file + rename, reply OK"]
+        M7 -- No --> M10["Keep current settings, reply ERR"]
+        M4 --> M8
+    end
+
+    subgraph Recon["5. Reconnect (main thread)"]
+        R0{"Already reconnecting or terminating?"}
+        R0 -- Yes --> R9("Ignore")
+        R0 -- No --> R1["Send STOP to network thread, wait for STOPPED: handles closed, session keys zeroized"]
+        R1 --> R3{"kill_switch on?"}
+        R3 -- Yes --> R4["Keep tun0 and nftables rules: traffic blocked"]
+        R3 -- No --> R5["Remove tun0, restore routes, DNS, IPv6"]
+        R4 --> R6["uv_timer backoff: 1s doubling, max 60s"]
+        R5 --> R6
+    end
+
+    subgraph Term["6. Termination (main thread, runs once)"]
+        T0{"Already terminating?"}
+        T0 -- Yes --> T9("Ignore")
+        T0 -- No --> T1["Send STOP with send_close to network thread"]
+        T1 --> T2["Network thread: send encrypted CLOSE if session exists, close handles, zeroize, exit loop, post STOPPED"]
+        T2 --> T4["Join network thread"]
+        T4 --> T5["Remove nftables rules and tun0, restore routes, DNS, IPv6"]
+        T5 --> T6["Delete state file"] --> T7["Zeroize all remaining keys"]
+        T7 --> T8["Log reason and exit"]
+    end
+
+    A8 --> C1
+    C22 --> N0
+    N10 --> O1
+    N10 --> S1
+    N10 --> I1
+    N10 --> K1
+    N10 --> K3
+    M5 --> K4
+    K8 --> M6
+    K11 --> M6
+
+    C2 -- No --> R0
+    R6 --> C1
+    S8 --> R0
+    I8 --> R0
+    K15 --> R0
+
+    A0 -- No --> T8
+    A3 -- No --> T8
+    C4 -- No --> T0
+    C18 --> T0
+    C20 -- No --> T0
+    C6 -- No --> T0
+    C16 -- No --> T0
+    N9 -- No --> T0
+    O9 --> T0

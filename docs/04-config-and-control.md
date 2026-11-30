@@ -1,0 +1,136 @@
+# 04 Config, keys and control socket
+
+## 1. Config file
+
+Default path: `/etc/vpnclient/client.conf`. Override it with `vpn-client -c <path>`. An example is in `config/client.conf.example`.
+
+```ini
+; vpn-client configuration
+[server]
+ip = 203.0.113.10
+tcp_port = 443
+udp_port = 52550
+
+[tunnel]
+udp_enabled = true
+mtu = 1400
+dns_servers = 10.8.0.1          ; comma separated IPv4 list, empty = keep system DNS
+kill_switch = false
+udp_silent_drop = true
+heartbeat_interval_s = 10
+rekey_interval_s = 300
+
+[logging]
+level = info                    ; error | warn | info | debug
+file =                          ; empty = stderr
+
+[paths]
+client_key = /etc/vpnclient/client_key
+known_hosts = /etc/vpnclient/known_hosts
+control_socket = /run/vpnclient/control.sock
+state_file = /var/lib/vpnclient/state
+```
+
+**Parsing rules**
+- Sections look like `[name]`. Entries are `key = value`, with whitespace around keys and values trimmed.
+- Comments start with `;` or `#`, either on their own line or after a value preceded by whitespace.
+- Booleans: `true`/`false`, `on`/`off`, `1`/`0`. Saving always writes `true`/`false`.
+- An unknown section or key, a duplicate key, or a missing required key makes the config invalid, and the client exits 1 at startup.
+- **Saving preserves the file:** the parser keeps every line (comments, blank lines and order). Saving replaces only the value part of changed `key = value` lines and keeps a trailing comment on that line. A key missing from the file is appended at the end of its section, and a missing section is appended at the end of the file. Then: write `<path>.tmp`, `fsync`, `rename()` over the original.
+
+## 2. Settings registry
+
+Each setting has one descriptor: key, type, validator, `runtime_mutable` and `requires_server_ack`. Adding a setting means adding one descriptor.
+
+| Key | Type / range | Default | Runtime mutable | Server ACK |
+|---|---|---|---|---|
+| server.ip | IPv4 dotted quad | required | no | |
+| server.tcp_port | 1–65535 | 443 | no | |
+| server.udp_port | 1–65535 | 52550 | no | |
+| tunnel.udp_enabled | bool | true | yes | **yes** |
+| tunnel.mtu | 576–1500 | 1400 | yes | **yes** (main also updates the tun0 MTU) |
+| tunnel.dns_servers | IPv4 list, ≤ 3 | empty | yes | no (main re-applies DNS) |
+| tunnel.kill_switch | bool | false | yes | no (main enables or disables the nftables table) |
+| tunnel.udp_silent_drop | bool | true | yes | no (forwarded to the network thread) |
+| tunnel.heartbeat_interval_s | 5–60 | 10 | yes | **yes** |
+| tunnel.rekey_interval_s | 60–3600 | 300 | yes | **yes** |
+| logging.level | enum | info | yes | no |
+| logging.file | path or empty | empty | yes | no |
+| paths.* | path | as above | no | |
+
+**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
+
+## 3. Key and trust files
+
+All of these are text files, one entry per line. Lines starting with `#` are ignored.
+
+| File | Format | Permissions |
+|---|---|---|
+| `client_key` | One line: base64 (standard, padded) of the 32-byte Ed25519 **seed**. The public key comes from `crypto_sign_seed_keypair` | Must be `0600` and owned by root. Refuse to start otherwise |
+| `known_hosts` | `<server_ip> ed25519 <base64 32-byte pub>` | 0644 |
+| Server `authorized_clients` | `ed25519 <base64 32-byte pub> [comment]` | 0644 |
+| Server host key | Same format as `client_key` | 0600 |
+
+**Fingerprint** shown to users: `SHA256:` + base64 (no padding) of `SHA256(server_pub)`, the same style as OpenSSH.
+
+**Host-key check (main thread):**
+
+| Situation | Action |
+|---|---|
+| IP not in known_hosts | Prompt. On accept, append the line atomically, by writing a temp file and renaming it |
+| IP present, key equal | Continue |
+| IP present, key different | Log `HOST KEY CHANGED for <ip>` with both fingerprints and terminate. There's no override flag: the user has to edit known_hosts by hand |
+
+**Key generation:** `vpnctl keygen <out_path>` writes a new seed file (0600) and prints `ed25519 <base64 pub>`, the line for the server's authorized_clients. The test server uses the same command for its host key.
+
+## 4. Control socket protocol (vpnctl and GUI)
+
+The socket is a Unix stream socket at `paths.control_socket`. The client creates its directory if needed, removes a stale socket file first, and sets mode `0600`. Several clients can be connected at once.
+
+- **Framing:** UTF-8 text lines ending in `\n`, at most 1024 bytes. A longer line gets `ERR line_too_long` and the connection is closed.
+- **Fields** are separated by single spaces. Values can't contain spaces, except the free text at the end of `ERR` and `EVENT` lines.
+- **Order:** every command gets exactly one reply line (`OK ...` or `ERR <code> [text]`), in order. `EVENT` lines are asynchronous and go only to clients that sent `subscribe`.
+
+### Commands
+
+| Command | Reply | Notes |
+|---|---|---|
+| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n>` | `<STATE>` is one of the `ClientState` names |
+| `get <key>` | `OK <key>=<value>` / `ERR unknown_key` | `<key>` as `section.key` |
+| `set <key> <value>` | `OK` / `ERR rejected <reason>` / `ERR busy` / `ERR not_connected` / `ERR invalid <reason>` | Server-ACK settings reply only after SETTING_RESULT, so the reply can take up to `SETTINGS_ACK_TIMEOUT` plus the probe time |
+| `fingerprint accept` / `fingerprint reject` | `OK` / `ERR no_pending_fingerprint` | |
+| `subscribe` | `OK` | Then receives `EVENT` lines |
+| `disconnect` | `OK` | Then the client terminates (exit 0) |
+| `quit` | (connection closed) | Closes only this control connection |
+| anything else | `ERR bad_command` | |
+
+`ERR not_connected` is returned for server-ACK settings while the state isn't RUNNING.
+
+### Events
+
+| Event | When |
+|---|---|
+| `EVENT state <STATE>` | Every state change |
+| `EVENT fingerprint <server_ip> SHA256:<b64>` | An unknown server needs confirmation (no TTY) |
+| `EVENT transport <tcp\|udp> <reason>` | Transport switch or fallback |
+| `EVENT setting <key> applied` / `EVENT setting <key> rejected <reason>` | Settings result |
+| `EVENT reconnect <delay_ms> <reason>` | A reconnect is scheduled |
+
+## 5. vpnctl
+
+```
+vpnctl [-s <socket_path>] status | get <key> | set <key> <value> | disconnect
+vpnctl [-s <socket_path>] fingerprint accept|reject
+vpnctl [-s <socket_path>] watch          # sends subscribe, prints events until Ctrl+C
+vpnctl keygen <out_path>                 # offline, needs no running client
+```
+
+Exit codes: 0 when the reply starts with `OK`, 1 on `ERR`, 2 when it can't connect to the socket or the usage is wrong. vpnctl uses plain blocking sockets, not libuv.
+
+## 6. vpn-client command line
+
+```
+vpn-client [-c <config_path>] [-v]      # -v forces logging.level=debug
+```
+
+It runs in the foreground. Daemonizing is left to systemd (the TODO includes a unit file).

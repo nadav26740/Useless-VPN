@@ -1,0 +1,81 @@
+# 05 OS integration (Linux, main thread)
+
+All of this lives behind interfaces (`client/uml/4-os.mermaid`): `ITunDevice`, `IRouteManager`, `IDnsManager` and `IKillSwitch`, with `NetworkSetup` as the facade. Every step records itself in the state file **before** it changes anything, so teardown and crash recovery know exactly what to undo. Every undo step is idempotent: undoing something that isn't there counts as success.
+
+## 1. Setup order (`NetworkSetup.setup`)
+
+1. Snapshot the IPv4 default route (gateway and ifindex) via `RTM_GETROUTE`. With no default route, setup fails.
+2. Add a host route: `server_ip/32` via the original gateway on the original interface.
+3. Create tun0 (§2) with the assigned IPv4 address, prefix and MTU, plus the IPv6 address when TUN_CONFIG has one, and bring it up.
+4. Add the "def1" routes `0.0.0.0/1` and `128.0.0.0/1` via tun0. The original default route stays untouched, so restoring means deleting two routes.
+5. Set DNS if `tunnel.dns_servers` isn't empty (§4).
+6. IPv6 (§5).
+7. Kill switch if `tunnel.kill_switch = true` (§3).
+
+`teardown(keep_for_kill_switch)` reverses steps 7→1. With `keep = true` (a reconnect with the kill switch on), it keeps everything. `update_address()` replaces the IPv4 address, and the IPv6 address if there is one, on tun0 (`RTM_DELADDR` + `RTM_NEWADDR`). If IPv6 availability changed between sessions, it also switches between the routed and blocked IPv6 setup.
+
+## 2. tun0 (`LinuxTun`)
+
+- `open("/dev/net/tun", O_RDWR | O_NONBLOCK | O_CLOEXEC)`, then `ioctl(TUNSETIFF)` with name `tun0` and `IFF_TUN | IFF_NO_PI`.
+- Address via netlink `RTM_NEWADDR` (`IFA_LOCAL` + `IFA_ADDRESS`, prefix from TUN_CONFIG). MTU and up via `RTM_NEWLINK` (`IFLA_MTU`, `IFF_UP`).
+- Packets are raw IPv4 or IPv6 without a packet-information header. Reads and writes are one packet each. EAGAIN means stop for now: on a read, wait for the next readable event, and on a write, drop the packet.
+- The fd belongs to the main thread. The network thread only polls, reads and writes it between START_DATA and STOPPED.
+
+## 3. Kill switch (`NftKillSwitch`, libnftnl)
+
+It uses its own table, so it never touches the user's rules:
+
+```
+table inet vpnclient_killswitch {
+  chain output {
+    type filter hook output priority 0; policy drop;
+    oifname "lo" accept
+    oifname "tun0" accept
+    ip daddr <server_ip> tcp dport <tcp_port> accept
+    ip daddr <server_ip> udp dport <udp_port> accept
+  }
+}
+```
+
+`disable()` deletes the whole table. Build the rules with libnftnl batch messages (`NFT_MSG_NEWTABLE`, `NEWCHAIN`, `NEWRULE`) in a single transaction.
+
+## 4. DNS (`ResolvConfDns`)
+
+1. If `/etc/resolv.conf` is a symlink (systemd-resolved stub), record the link target in the state file. Otherwise copy the file to `/var/lib/vpnclient/resolv.conf.bak`.
+2. Write a new `/etc/resolv.conf` atomically (temp file plus `rename`) with one `nameserver <ip>` line per server.
+3. **Restore:** recreate the symlink, or rename the backup back into place.
+
+## 5. IPv6
+
+- **IPv6 assigned** (TUN_CONFIG features bit0 = 1): add `tun_ip6/prefix6_len` to tun0 (`RTM_NEWADDR`, `AF_INET6`), then the routes `::/1` and `8000::/1` via tun0. The server endpoint is IPv4, so no IPv6 host route is needed.
+- **No IPv6 assigned:** add unreachable routes `::/1` and `8000::/1` (`RTN_UNREACHABLE`) via netlink, so IPv6 traffic fails fast instead of leaking. Remove them on teardown. If the host has no IPv6, skip this and record that it was skipped.
+
+## 6. State file and crash recovery
+
+`paths.state_file` is INI. It's written atomically (temp file, `fsync`, rename) after every recorded step:
+
+```ini
+[network]
+orig_gateway = 192.168.1.1
+orig_ifindex = 2
+server_route = 203.0.113.10/32
+tun_created = tun0
+def1_routes = true
+ipv6_mode = routed                ; routed | blocked | skipped
+[dns]
+mode = file                       ; file | symlink | none
+backup = /var/lib/vpnclient/resolv.conf.bak
+symlink_target =
+[killswitch]
+enabled = true
+```
+
+At startup, if the file exists: undo the recorded entries in reverse order, log `warn "recovered from previous crash"`, and delete the file. After a clean teardown, the file is deleted.
+
+## 7. Privileges
+
+At startup: if `geteuid() == 0`, the client continues. Otherwise it checks with `capget()` that `CAP_NET_ADMIN` is in the effective set, **and** that `/etc/resolv.conf` is writable when `tunnel.dns_servers` isn't empty. If not, it logs `error "requires root or CAP_NET_ADMIN"` and exits 1.
+
+## 8. systemd unit
+
+`config/vpn-client.service` is provided, and TODO phase 9 installs it: `Type=simple`, `ExecStart=/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, `Restart=on-failure`, `RuntimeDirectory=vpnclient`, `StateDirectory=vpnclient`.

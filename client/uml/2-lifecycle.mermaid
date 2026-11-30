@@ -1,0 +1,152 @@
+---
+title: Client lifecycle - main thread, thread bridge, network thread entry points
+---
+classDiagram
+    direction TB
+
+    class App {
+        +main(argc, argv) int
+        -build() Supervisor
+    }
+    note for App "Composition root: creates every object and injects interfaces"
+
+    class ClientState {
+        <<enumeration>>
+        STARTUP
+        CONNECTING
+        NETWORK_SETUP
+        RUNNING
+        RECONNECTING
+        TERMINATING
+    }
+
+    class Supervisor {
+        -uv_loop_t loop
+        -ClientState state
+        -bool terminating
+        -uv_signal_t sigint
+        -uv_signal_t sigterm
+        -uv_timer_t backoff_timer
+        +run() int
+        -on_signal(int signo) void
+        -on_net_event(NetEvent ev) void
+        -on_control_command(ControlCommand cmd) void
+        -connect() void
+        -reconnect(reason) void
+        -terminate(reason) void
+    }
+    note for Supervisor "Main thread. Owns the main libuv loop: signals, control socket, backoff timer, events from the network thread. Runs NetworkSetup. terminate() runs once"
+
+    class ThreadBridge {
+        -mutex lock
+        -CommandRing to_net
+        -EventRing to_main
+        -uv_async_t net_wakeup
+        -uv_async_t main_wakeup
+        +send_command(NetCommand cmd) void
+        +post_event(NetEvent ev) void
+        +drain_commands(NetCommand out) bool
+        +drain_events(NetEvent out) bool
+    }
+    note for ThreadBridge "The only shared object between the threads. Mutex-protected rings plus uv_async_send to wake the other loop"
+
+    class NetCommandType {
+        <<enumeration>>
+        CONNECT
+        FINGERPRINT_ANSWER
+        START_DATA
+        APPLY_SETTING
+        STOP
+    }
+    class NetEventType {
+        <<enumeration>>
+        FINGERPRINT_REQUEST
+        SESSION_ESTABLISHED
+        SETTING_RESULT
+        CONNECTION_LOST
+        FATAL
+        STOPPED
+    }
+
+    class ControlServer {
+        -uv_pipe_t listener
+        -string socket_path
+        -ControlClient clients
+        +open() int
+        +reply(ControlClient c, string line) void
+        +broadcast_event(string line) void
+        +close() void
+    }
+    note for ControlServer "Unix socket, text lines. Serves vpnctl and GUI clients. Protocol: docs/04-config-and-control.md"
+    class ControlCommand {
+        +ControlCommandType type
+        +string key
+        +string value
+        +ControlClient origin
+    }
+
+    class IFingerprintPrompt {
+        <<interface>>
+        +ask(server_ip, fingerprint, callback) void
+    }
+    class TtyPrompt {
+        -uv_tty_t tty
+    }
+    class ControlSocketPrompt {
+        -ControlServer server
+    }
+    note for ControlSocketPrompt "No TTY: broadcasts EVENT fingerprint, waits for 'fingerprint accept|reject'"
+    TtyPrompt ..|> IFingerprintPrompt
+    ControlSocketPrompt ..|> IFingerprintPrompt
+
+    class SettingsManager {
+        -SettingsRegistry registry
+        -IConfigStore store
+        -Settings current
+        -PendingChange pending
+        +request(key, value, ControlClient origin) ChangeResult
+        +on_result(NetEvent ev) void
+    }
+
+    class BackoffPolicy {
+        -uint32 current_ms
+        -uint32 max_ms
+        +next_delay() uint32
+        +reset() void
+    }
+
+    class NetworkThread {
+        -uv_thread_t thread
+        -NetEngine engine
+        +start() int
+        +join() void
+    }
+
+    class NetEngine {
+        <<see runtime diagram>>
+    }
+    class NetworkSetup {
+        <<see OS diagram>>
+    }
+    class KnownHostsStore {
+        -string path
+        +lookup(server_ip, PubKey32 out) bool
+        +add(server_ip, PubKey32 key) int
+    }
+
+    App --> Supervisor : creates
+    Supervisor --> ClientState
+    Supervisor *-- ThreadBridge
+    Supervisor *-- ControlServer
+    Supervisor --> SettingsManager
+    Supervisor --> BackoffPolicy
+    Supervisor --> NetworkSetup
+    Supervisor --> NetworkThread
+    Supervisor --> IFingerprintPrompt
+    Supervisor --> KnownHostsStore
+    ControlServer ..> ControlCommand
+    ThreadBridge ..> NetCommandType
+    ThreadBridge ..> NetEventType
+    NetworkThread *-- NetEngine
+    NetEngine --> ThreadBridge
+    ControlSocketPrompt --> ControlServer
