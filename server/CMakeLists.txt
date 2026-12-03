@@ -1,5 +1,2 @@
-add_executable(vpn-server
-    src/main.c
-)
-target_link_libraries(vpn-server PRIVATE vpn_common vpn_os Threads::Threads)
-install(TARGETS vpn-server RUNTIME DESTINATION bin)
+vpn_add_library(vpn_server_core vpn_common vpn_loop vpn_os)
+vpn_add_program(vpn-server GLOBS src/main.cpp LIBS vpn_server_core)

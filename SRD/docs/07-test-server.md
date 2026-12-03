@@ -9,7 +9,6 @@ There is no separate test server (decision S12). The client is tested against th
 | `--no-udp` | UDP_REGISTER answered with `ERROR UDP_UNAVAILABLE` (same request_id, non-fatal) | Client TCP fallback and `ERR rejected` for `set tunnel.udp_enabled true` |
 | `--drop-heartbeats <n>` | Ignore the next n HEARTBEATs of every session | With no other traffic, the client hits `DEAD` (30 s) and reconnects |
 | `--blackhole <seconds>` | Stop sending anything to the clients for that long, including data | The client detects a dead TCP channel even while it is sending |
-| `--skew <seconds>` | Add the given seconds to the ServerHello unix_time | Client clock-skew rejection |
 | `--no-root` | Skip the root check, privilege drop, forwarding and NAT. Still creates vpns0 if allowed (CAP_NET_ADMIN) | Running in a network namespace under a test harness |
 | `--no-tun` | Don't create vpns0. Packets for the server address are echoed back as ICMP echo replies, and everything else is dropped | Loopback integration test without privileges |
 
@@ -24,6 +23,7 @@ tcp_port = 4443
 udp_port = 45550
 public_address = 10.99.0.1
 max_clients = 4
+workers = 2
 [network]
 subnet = 10.8.0.0/24
 mtu = 1400

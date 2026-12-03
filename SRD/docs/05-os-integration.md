@@ -21,7 +21,7 @@ All of this lives behind interfaces (`SRD/client/uml/4-os.mermaid`): `ITunDevice
 - Packets are raw IPv4 or IPv6 without a packet-information header. Reads and writes are one packet each. EAGAIN means stop for now: on a read, wait for the next readable event, and on a write, drop the packet.
 - The fd belongs to the main thread. The network thread only polls, reads and writes it between START_DATA and STOPPED.
 
-## 3. Kill switch (`NftKillSwitch`, libnftnl)
+## 3. Kill switch (`NftKillSwitch`, libnftables)
 
 It uses its own table, so it never touches the user's rules:
 
@@ -37,7 +37,7 @@ table inet vpnclient_killswitch {
 }
 ```
 
-`disable()` deletes the whole table. Build the rules with libnftnl batch messages (`NFT_MSG_NEWTABLE`, `NEWCHAIN`, `NEWRULE`) in a single transaction.
+`disable()` deletes the whole table. Write the rules as text and apply them with one `nft_run_cmd_from_buffer` call, so they take effect together.
 
 ## 4. DNS (`ResolvConfDns`)
 

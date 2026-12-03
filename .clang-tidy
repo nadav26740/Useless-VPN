@@ -1,0 +1,16 @@
+# Run with: cmake --build build --target tidy
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  clang-analyzer-*,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-virtual-class-destructor,
+  misc-unused-parameters,
+  modernize-make-unique,
+  modernize-use-override,
+  performance-*,
+  -performance-enum-size
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(common|loop|os|client|server|cli)/.*\.hpp$'

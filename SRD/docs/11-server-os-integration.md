@@ -5,13 +5,13 @@ These are the server-side implementations of the shared `vpn_os` helpers (TUN, n
 ## 1. Setup order (`ServerNetworkSetup.setup`, as root)
 
 1. Find the egress interface: `egress_interface`, or the output interface of the IPv4 default route (`RTM_GETROUTE`). If neither exists, setup fails.
-2. Create TUN `vpns0` (`IFF_TUN | IFF_NO_PI`, `O_NONBLOCK | O_CLOEXEC`). Add `<subnet .1>/<prefix>`, plus `<subnet6>::1/64` if `ipv6_enabled`. Set the MTU and bring the link up. The kernel adds the connected routes for the VPN subnets.
+2. Create TUN `vpns0` (`IFF_TUN | IFF_NO_PI | IFF_MULTI_QUEUE`, the first queue also `IFF_TUN_EXCL`, one queue per worker, `O_NONBLOCK | O_CLOEXEC`). Add `<subnet .1>/<prefix>`, plus `<subnet6>::1/64` if `ipv6_enabled`. Set the MTU and bring the link up. The kernel adds the connected routes for the VPN subnets.
 3. Forwarding: record the old values, then write `1` to `/proc/sys/net/ipv4/ip_forward`, and to `/proc/sys/net/ipv6/conf/all/forwarding` if `ipv6_enabled`.
 4. Install the NAT table (§2).
 
 `teardown()` runs 4 → 1: remove the table, restore the old forwarding values, delete vpns0. Then it truncates the state file to zero length. An empty state file means a clean shutdown.
 
-## 2. NAT and forward table (`NftNatTable`, libnftnl, one batch transaction)
+## 2. NAT and forward table (`NftNatTable`, libnftables, one transaction)
 
 ```
 table inet useless_vpn_nat {
@@ -41,7 +41,7 @@ Restoring the forwarding values happens after the drop. Linux gives `CAP_NET_ADM
 
 ## 4. Privilege drop (`PrivilegeDropper`, before any other thread exists)
 
-This must run in the main thread **before** the network thread starts, and before anything that starts libuv's thread pool (no `uv_fs_*`, `uv_queue_work` or `uv_getaddrinfo` before it). Capabilities are per thread, and threads created afterwards inherit the dropped set.
+This must run in the main thread **before** the workers start, and before anything that starts libuv's thread pool (no `uv_fs_*`, `uv_queue_work` or `uv_getaddrinfo` before it). Capabilities are per thread, and threads created afterwards inherit the dropped set.
 
 1. Look up `process.user` (`getpwnam_r`). If it doesn't exist, exit 1.
 2. `prctl(PR_SET_KEEPCAPS, 1)`.

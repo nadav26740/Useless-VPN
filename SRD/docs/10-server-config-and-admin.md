@@ -12,6 +12,7 @@ tcp_port = 443
 udp_port = 52550
 public_address = 203.0.113.10     ; IPv4 that clients connect to; written into user bundles
 max_clients = 250
+workers =                         ; network threads, 1-16. Empty = min(4, CPU cores)
 
 [network]
 subnet = 10.8.0.0/24              ; always a /24, server takes .1
@@ -47,6 +48,7 @@ Validation:
 - `subnet6` must be a /64.
 - `mtu` must be 576–1500.
 - `max_clients` must be 1–253.
+- `workers` must be 1–16.
 - `public_address` is required, because `create_user` needs it.
 - `process.user` must exist.
 - If `listen = 0.0.0.0` and the host has more than one IPv4 address, the server logs `warn`. UDP replies could leave from an address the client doesn't expect, and the client would then fall back to TCP.
@@ -87,7 +89,7 @@ Any violation makes the file invalid: at startup the server exits 1, and on `rel
 
 | Command | Effect |
 |---|---|
-| `create_user <name>` | 1. Validate the name and check it's unused<br>2. Generate an Ed25519 seed with `randombytes_buf` and derive the public key<br>3. Write `bundles/<name>.bundle` (0600, §5) atomically<br>4. Append `ed25519 <pub> name=<name>` to authorized_clients atomically<br>5. Zeroize the seed<br>6. Send SET_AUTHORIZED<br>7. Reply `OK bundle=<path> fingerprint=SHA256:<b64>` and log `warn "copy the bundle to the client securely, then delete it"` |
+| `create_user <name>` | 1. Validate the name and check it's unused<br>2. Generate an Ed25519 seed with `crypto::random_bytes` and derive the public key<br>3. Write `bundles/<name>.bundle` (0600, §5) atomically<br>4. Append `ed25519 <pub> name=<name>` to authorized_clients atomically<br>5. Zeroize the seed<br>6. Send SET_AUTHORIZED<br>7. Reply `OK bundle=<path> fingerprint=SHA256:<b64>` and log `warn "copy the bundle to the client securely, then delete it"` |
 | `delete_user <name>` | Remove the line atomically, delete `bundles/<name>.bundle` if it exists, send SET_AUTHORIZED (the live session gets REVOKED), reply `OK` |
 | `list_users` | One row per authorized_clients line, plus its live session if online |
 

@@ -1,40 +1,39 @@
 # 08 Testing
 
-## 1. Unit tests (`tests/unit`, run by `ctest`, no root)
+## 1. Unit tests (`tests/unit/<library>`, run by `ctest`, no root)
 
-Each file is one executable using `tests/test_main.h`. That header provides `TEST(name)`, `ASSERT_TRUE`, `ASSERT_EQ_INT`, `ASSERT_MEM_EQ` and a `main` that runs every registered test and returns non-zero on failure.
+Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, `ASSERT_*`, `EXPECT_*` (for callbacks and other threads) and `SKIP`. New files are found automatically.
 
 | Test file | Covers | Must include |
 |---|---|---|
-| `test_hkdf.c` | HKDF-SHA256 | RFC 5869 test cases 1–3 |
-| `test_crypto.c` | Wrapper round trips | AEAD seal/open, tamper with each of header, ciphertext and tag → open fails; sign/verify; reject an all-zero X25519 output |
-| `test_packet.c` | Header encode/decode, PacketCodec | 10-byte layout big-endian, nonce = 4 zero bytes + counter, reserved flag bits → reject, in-place seal/open gives the same bytes as out-of-place |
-| `test_replay.c` | ReplayWindow | In order, duplicate, out of order within 2048, too old, large jump, update only on success |
-| `test_keys.c` | SessionKeys | Counter increments, rekey derivation, old key accepted only during the grace window, threshold flags, server send-key switch only after the first packet under the new key_id |
-| `test_control_msg.c` | All 13 control message types | Encode/decode round trip, TUN_CONFIG in all four feature combinations (12, 29, 12+1+4n, 29+1+4n bytes), wrong payload_len → error, type 0x0E and above → error |
-| `test_handshake.c` | HandshakeCodec + derivation | Sizes 75/171/3, H computed over the right bytes, client and server derive identical keys, a bad signature fails |
-| `test_framing.c` | TcpFramer, UdpFramer | A frame split byte by byte, two frames in one read, len 0 and len > 4096 → error, session_id prefix |
-| `test_buffer.c` | BufferPool | Exhaustion returns NULL, release/acquire reuse, headroom respected |
-| `test_ini.c` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
-| `test_settings.c` | Registry | Ranges, the `runtime_mutable` and `needs_server` flags for every key in `04` §2 |
-| `test_liveness.c` | LivenessMonitor with an injected clock | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback) |
-| `test_keyfile.c` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
-| `test_backoff.c` | BackoffPolicy | 1, 2, 4 … 60, 60, then reset |
-| `test_ctlproto.c` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
-| `test_bridge.c` | Shared Bridge | Messages cross threads in order in both directions (two threads, two loops), coalesced wakeups drain everything |
-| `test_line_server.c` | Shared LineServer | Command table dispatch, several clients, reply order, `ROW` lists, 1024-byte limit |
-| `test_state_file.c` | Shared StateFile | Record, reload, undo in reverse order, clear, rewrite through a kept fd |
-| `test_bundle.c` | Bundle writer and reader | Round trip, marker order, unknown header, `vpnctl import` writes 0600 key, replaces the known_hosts line, refuses to overwrite client.conf without `--force` |
-| `test_authorized.c` | authorized_clients | Names (rule, unique), keys unique, `ip=` pin inside subnet / not server / unique, comment-preserving save, add and remove |
-| `test_address_pool.c` | AddressPool | Order pin → lease → lowest free; pinned addresses never given to others; lease expiry after 5 min; IPv6 host mapping (10.8.0.23 → fd00:8::17); exhaustion |
-| `test_session_table.c` | SessionTable (256 slots) | Lookups by session_id (slot + full-id check, stale id rejected), by IPv4, by IPv6 (prefix check), by key (scan); replace-on-same-key; removal clears the slot |
-| `test_rate_limit.c` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
-| `test_admin_proto.c` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
-| `test_privilege.c` | PrivilegeDropper (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
+| `test_crypto.cpp` | `vpn/crypto.hpp` | RFC 5869, RFC 7748, RFC 8032 and AES-256-GCM known answers, tampering, all-zero X25519 output (done in stage 0) |
+| `test_packet.cpp` | Header encode/decode, PacketCodec | 10-byte layout big-endian, nonce = 4 zero bytes + counter, reserved flag bits → reject, in-place seal/open gives the same bytes as out-of-place |
+| `test_replay.cpp` | ReplayWindow | In order, duplicate, out of order within 2048, too old, large jump, update only on success |
+| `test_keys.cpp` | SessionKeys | Counters, rekey derivation, server send switch only after the first packet under the new key, old key dropped `KEY_GRACE` after that, threshold on sent and received counters, keys never derived twice |
+| `test_tls_session.cpp` | TLS login over in-memory pairs | Both keys seen, unknown and changed host key fail before the client sends its certificate, missing or non-Ed25519 certificate fails, expired dates accepted, wrong ALPN fails, exporter equal on both sides |
+| `test_control_msg.cpp` | All 12 control message types | Encode/decode round trip, TUN_CONFIG in all four feature combinations, wrong payload_len → error, types 0x03 and 0x0E and above → error |
+| `test_framing.cpp` | TcpFramer, UdpFramer | A frame split byte by byte, two frames in one read, len 0 and len > 4096 → error, session_id prefix |
+| `test_buffer.cpp` | BufferPool | Exhaustion returns NULL, release/acquire reuse, headroom respected |
+| `test_ini.cpp` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
+| `test_settings.cpp` | Registry | Ranges, the `runtime_mutable` and `needs_server` flags for every key in `04` §2 |
+| `test_liveness.cpp` | LivenessMonitor with an injected clock | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback) |
+| `test_keyfile.cpp` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
+| `test_backoff.cpp` | BackoffPolicy with injected randomness | 1, 2, 4 … 60, 60, each delay 50–100% of that, then reset |
+| `test_ctlproto.cpp` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
+| `test_bridge.cpp` | Shared Bridge | Messages cross threads in order in both directions (two threads, two loops), coalesced wakeups drain everything |
+| `test_line_server.cpp` | Shared LineServer | Command table dispatch, several clients, reply order, `ROW` lists, 1024-byte limit |
+| `test_state_file.cpp` | Shared StateFile | Record, reload, undo in reverse order, clear, rewrite through a kept fd |
+| `test_bundle.cpp` | Bundle writer and reader | Round trip, marker order, unknown header, `vpnctl import` writes 0600 key, replaces the known_hosts line, refuses to overwrite client.conf without `--force` |
+| `test_authorized.cpp` | authorized_clients | Names (rule, unique), keys unique, `ip=` pin inside subnet / not server / unique, comment-preserving save, add and remove |
+| `test_address_pool.cpp` | AddressPool | Order pin → lease → lowest free; pinned addresses never given to others; lease expiry after 5 min; IPv6 host mapping (10.8.0.23 → fd00:8::17); exhaustion |
+| `test_session_registry.cpp` | SessionRegistry | Same-key replacement across workers, `release` with an old generation is ignored, owner array follows, limits |
+| `test_rate_limit.cpp` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
+| `test_admin_proto.cpp` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
+| `test_privilege.cpp` | PrivilegeDropper (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
 
 ## 2. Integration test (no root): client network thread vs server engine on loopback
 
-`tests/unit/test_session_loopback.c` starts a `ServerEngine` (test mode, `--no-tun` behaviour) and a client `NetEngine` in one process on 127.0.0.1. The client gets a fake `ITunDevice` backed by a socketpair. The test checks:
+`tests/integration/test_session_loopback.cpp` starts a `ServerEngine` (test mode, `--no-tun` behaviour) and a client `NetEngine` in one process on 127.0.0.1. The client gets a fake `ITunDevice` backed by a socketpair. The test checks:
 - The handshake completes and TUN_CONFIG arrives.
 - A packet written to the fake TUN on one side comes out of the other side.
 - With no traffic, the client sends HEARTBEAT after `QUIET` and gets PONG. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD` (the test shortens QUIET and DEAD through a test-only hook).
@@ -60,7 +59,6 @@ This works because tun0 sits behind `ITunDevice` and the server's side is behind
    - With `kill_switch = true`: while the server is down, traffic to 10.99.0.1:80 is blocked.
    - Send SIGTERM to the client: `ip route`, `/etc/resolv.conf` (inside the netns, via `ip netns exec` with a bind-mounted resolv.conf) and `nft list ruleset` are identical to the snapshot taken before the start.
    - Crash recovery: `kill -9` the client and start it again. The state file is replayed and the routes are restored.
-   - Run the server with `--skew 30` → the client exits 1 with a clock-skew log line.
    - Change the host key on the server → the client exits 1 with `HOST KEY CHANGED`.
 5. Delete the namespaces on exit (with a `trap`).
 
@@ -79,7 +77,7 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 
 ## 4. Quality gates (every phase)
 
-- The build has zero warnings with the flags in `06` §3.
+- The build has zero warnings with the flags in `CMakeLists.txt`, and `clang-tidy` is clean.
 - `ctest` passes in a Debug build with ASan and UBSan.
 - `valgrind --leak-check=full` shows no leaks for the unit tests (Release build, sanitizers off).
-- Optional (phase 10): a libFuzzer target for `FRAME_`, `HS_` and `CTRL_` decoding.
+- Fuzz targets in `tests/fuzz` cover every parser of untrusted input.

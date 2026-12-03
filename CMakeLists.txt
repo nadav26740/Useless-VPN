@@ -1,14 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
-project(vpn VERSION 0.1.0 LANGUAGES C)
+project(vpn VERSION 0.2.0 LANGUAGES CXX)
 
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
-add_compile_definitions(_GNU_SOURCE)
-add_compile_options(-pedantic -Wall -Wextra -Wshadow -Wconversion -Wstrict-prototypes)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(VPN_BUILD_TESTS "Build unit tests" ON)
+option(VPN_BUILD_TESTS "Build the tests" ON)
 option(VPN_SANITIZERS  "Enable ASan and UBSan in Debug builds" ON)
+option(VPN_WERROR      "Treat compiler warnings as errors" ON)
+option(VPN_FUZZ        "Build the libFuzzer targets (needs clang++)" OFF)
+
+add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+                    -Wnon-virtual-dtor -Woverloaded-virtual)
+if (VPN_WERROR)
+    add_compile_options(-Werror)
+endif()
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_definitions(VPN_TEST_MODE)     # server test flags, SRD/docs/07-test-server.md
 endif()
@@ -18,13 +25,16 @@ if (VPN_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(LIBUV    REQUIRED IMPORTED_TARGET libuv>=1.44)
-pkg_check_modules(SODIUM   REQUIRED IMPORTED_TARGET libsodium>=1.0.18)
-pkg_check_modules(LIBMNL   REQUIRED IMPORTED_TARGET libmnl)
-pkg_check_modules(LIBNFTNL REQUIRED IMPORTED_TARGET libnftnl)
+pkg_check_modules(OPENSSL    REQUIRED IMPORTED_TARGET openssl>=3.0)
+pkg_check_modules(LIBUV      REQUIRED IMPORTED_TARGET libuv>=1.44)
+pkg_check_modules(LIBMNL     REQUIRED IMPORTED_TARGET libmnl)
+pkg_check_modules(LIBNFTABLES REQUIRED IMPORTED_TARGET libnftables)
 find_package(Threads REQUIRED)
 
+include(cmake/VpnTargets.cmake)
+
 add_subdirectory(common)
+add_subdirectory(loop)
 add_subdirectory(os)
 add_subdirectory(client)
 add_subdirectory(server)
@@ -32,4 +42,16 @@ add_subdirectory(cli)
 if (VPN_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+if (VPN_FUZZ AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/CMakeLists.txt)
+    add_subdirectory(tests/fuzz)
+endif()
+
+# Static analysis of every project source: cmake --build build --target tidy
+find_program(RUN_CLANG_TIDY run-clang-tidy)
+if (RUN_CLANG_TIDY)
+    add_custom_target(tidy
+        COMMAND ${RUN_CLANG_TIDY} -p ${CMAKE_BINARY_DIR} -quiet -j 4
+                "${CMAKE_SOURCE_DIR}/(common|loop|os|client|server|cli)/.*"
+        USES_TERMINAL VERBATIM)
 endif()

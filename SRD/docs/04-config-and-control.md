@@ -62,9 +62,9 @@ All of these are text files, one entry per line. Lines starting with `#` are ign
 
 | File | Format | Permissions |
 |---|---|---|
-| `client_key` | One line: base64 (standard, padded) of the 32-byte Ed25519 **seed**. The public key comes from `crypto_sign_seed_keypair` | Must be `0600` and owned by root. Refuse to start otherwise |
+| `client_key` | One line: base64 (standard, padded) of the 32-byte Ed25519 **seed**. The public key comes from `crypto::ed25519_public` | Must be `0600` and owned by root. Refuse to start otherwise |
 | `known_hosts` | `<server_ip> ed25519 <base64 32-byte pub>` | 0644 |
-| Server `authorized_clients` | `ed25519 <base64 32-byte pub> name=<name> [ip=<IPv4>]` (see `10-server-config-and-admin.md`) | 0640, owner vpnserver |
+| Server `authorized_clients` | `ed25519 <base64 32-byte pub> name=<name> [ip=<IPv4>]` (see `10-server-config-and-admin.md`) | 0600, owner vpnserver |
 | Server host key | Same format as `client_key` | 0600 |
 
 **Fingerprint** shown to users: `SHA256:` + base64 (no padding) of `SHA256(server_pub)`, the same style as OpenSSH.

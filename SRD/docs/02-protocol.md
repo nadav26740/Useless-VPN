@@ -1,35 +1,36 @@
 # 02 Protocol (normative)
 
-Protocol version **1**. Every multi-byte integer is **big-endian**. Every size is in bytes. ASCII labels are written without a terminating NUL.
+Protocol version **2**. Every multi-byte integer is **big-endian**. Every size is in bytes. ASCII labels are written without a terminating NUL.
 
-## 1. Primitives (libsodium)
+There are two channels:
+- **TCP** carries one TLS 1.3 connection: login, control messages and, in TCP mode, IP packets.
+- **UDP** carries IP packets in our own encrypted packet format (§5). Its keys come from the TLS connection.
 
-| Purpose | Algorithm | libsodium API |
-|---|---|---|
-| Ephemeral DH | X25519 | `crypto_scalarmult_curve25519`, `crypto_scalarmult_curve25519_base` (random 32-byte secret from `randombytes_buf`) |
-| Signatures (host and client keys) | Ed25519 | `crypto_sign_seed_keypair`, `crypto_sign_detached`, `crypto_sign_verify_detached` |
-| Hash | SHA-256 | `crypto_hash_sha256` |
-| KDF | HKDF-SHA256 (RFC 5869) | Implemented in `common` with `crypto_auth_hmacsha256` (works with libsodium 1.0.18 and later) |
-| AEAD | ChaCha20-Poly1305-IETF | `crypto_aead_chacha20poly1305_ietf_encrypt/decrypt` (12-byte nonce, 16-byte tag) |
-| Zeroize | | `sodium_memzero` |
+## 1. Primitives (OpenSSL ≥ 3.0, `vpn/crypto.hpp`)
 
-Reject an all-zero X25519 shared secret (`crypto_scalarmult` returns -1): treat it as a handshake failure.
+| Purpose | Algorithm |
+|---|---|
+| Host and client keys | Ed25519, stored as 32-byte seeds |
+| Login and TCP encryption | TLS 1.3 |
+| UDP packet encryption | AES-256-GCM (12-byte nonce, 16-byte tag) |
+| UDP rekey | X25519, fresh keys every time. An all-zero shared secret is a failure |
+| Key derivation | HKDF-SHA256 (RFC 5869) |
+| Wiping secrets | `SecretBytes`, `wipe()` (`vpn/secret.hpp`) |
 
-## 2. TCP framing
-
-Every TCP frame is a 2-byte length followed by the body:
+## 2. Frames inside TLS
 
 ```
-+-----------+----------------------+
-| len: u16  | body: len bytes      |
-+-----------+----------------------+
++-----------+----------+------------------------+
+| len: u16  | type: u8 | content: len - 1 bytes |
++-----------+----------+------------------------+
 ```
 
-`1 ≤ len ≤ MAX_FRAME_BODY (4096)`. Any other length is a protocol error: close the connection.
+- `1 ≤ len ≤ MAX_FRAME_BODY (4096)`. `len` counts the type byte.
+- **type 0:** control message (§6). **type 1:** one IPv4 or IPv6 packet.
+- Any other length or type is a protocol error: close the connection.
+- A frame can be split over several TLS records, and a record can hold several frames.
 
-Until the session keys exist, bodies are **handshake messages** (§4). After that, every body is an **encrypted packet** (§5).
-
-## 3. UDP framing
+## 3. UDP datagrams
 
 ```
 +-------------------+---------------------------+
@@ -37,84 +38,56 @@ Until the session keys exist, bodies are **handshake messages** (§4). After tha
 +-------------------+---------------------------+
 ```
 
-`session_id` comes from TUN_CONFIG. It isn't part of the AEAD input. A wrong value only causes a lookup miss or an AEAD failure. UDP carries only data frames, plus UDP_PROBE and UDP_PROBE_PONG control frames.
+`session_id = random 16 bits | worker 8 bits | slot 8 bits`. It comes from TUN_CONFIG. The server's kernel filter reads the worker byte (offset 2) to pick the right thread. It isn't part of the AEAD input: a wrong value only causes a lookup miss or a decryption failure.
 
-## 4. Handshake (plaintext, over TCP)
+UDP carries IP packets, UDP_PROBE and UDP_PROBE_PONG, and nothing else.
 
-### 4.1 ClientHello: body length 75
+## 4. Login
 
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 1 | type = 0x01 |
-| 1 | 2 | version = 1 |
-| 3 | 8 | unix_time (client clock, seconds) |
-| 11 | 32 | nonce_c (random) |
-| 43 | 32 | eph_pub_c (X25519) |
+### 4.1 TLS settings (both sides)
+- TLS 1.3 only. ALPN is `useless-vpn/2`, and both sides require it.
+- No session tickets, no resumption, no 0-RTT.
+- Each side presents exactly one self-signed Ed25519 certificate, made in memory at startup from its seed file. Only the key in it matters. Names and dates are ignored.
+- Normal chain checking is replaced with `SSL_CTX_set_cert_verify_callback`, which requires exactly one Ed25519 certificate. Both sides use `SSL_VERIFY_PEER`. The server adds `SSL_VERIFY_FAIL_IF_NO_PEER_CERT`. TLS itself proves that the peer owns the key.
 
-### 4.2 ServerHello: body length 171
+### 4.2 Host-key check (client, inside the verify callback)
 
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 1 | type = 0x02 |
-| 1 | 2 | version = 1 |
-| 3 | 8 | unix_time (server clock, seconds) |
-| 11 | 32 | nonce_s |
-| 43 | 32 | eph_pub_s |
-| 75 | 32 | server_pub (Ed25519 host key) |
-| 107 | 64 | sig_s |
+The client has not sent its own certificate yet, so an unverified server never learns who the client is.
 
-### 4.3 HandshakeReject: body length 3
+| known_hosts entry for the server IP | Action |
+|---|---|
+| Same key | Continue |
+| Different key | Fail: `HOST KEY CHANGED`, fatal |
+| None | Fail the handshake and disconnect, ask the user, then save the key and reconnect |
 
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 1 | type = 0x7F |
-| 1 | 2 | error code (§9) |
+### 4.3 Client check (server, after the handshake)
 
-The server sends HandshakeReject instead of a ServerHello and then closes the connection.
+The server looks the client's key up in authorized_clients. If it isn't there, it sends `ERROR AUTH_FAILED`, then `CLOSE`. Otherwise it assigns an address and sends `TUN_CONFIG`.
 
-### 4.4 Transcript and signature
+**In TLS 1.3 the client finishes its handshake before the server has checked the client. The client counts as connected only once TUN_CONFIG arrives.**
 
-```
-H     = SHA256( ClientHello body (75 B) || ServerHello body bytes 0..106 (107 B, without sig_s) )
-sig_s = Ed25519_Sign( server_secret, "useless-vpn-v1 server hello" || H )
-```
+### 4.4 Fatal or retry (client)
 
-### 4.5 Checks
+| Before TUN_CONFIG | Action |
+|---|---|
+| Wrong host key, fingerprint rejected by the user, `AUTH_FAILED` | Fatal: terminate |
+| TCP failure, EOF, reset, TLS error, timeout, any other ERROR or CLOSE | Reconnect with backoff, and keep the kill switch on |
 
-**Server, on ClientHello:**
-1. `version == 1`, else reject with `VERSION_UNSUPPORTED`.
-2. `|unix_time − server_now| ≤ 10`, else reject with `CLOCK_SKEW`.
+A busy server closes the TCP connection before TLS starts.
 
-No nonce cache is kept. A replayed ClientHello can't complete, because the server's fresh `nonce_s` and `eph_pub_s` go into H, and the client must sign H in CLIENT_AUTH.
-
-**Client, on ServerHello:**
-1. `version == 1`.
-2. `|unix_time − client_now| ≤ 10`.
-3. `sig_s` verifies with `server_pub`.
-4. Host-key check against known_hosts (`04-config-and-control.md` §3).
-
-Any failure on the client means terminate, not reconnect.
-
-### 4.6 Key derivation
+### 4.5 First UDP keys
 
 ```
-shared = X25519(eph_secret_own, eph_pub_peer)            ; 32 B, then zeroize eph_secret
-PRK    = HKDF-Extract(salt = H, IKM = shared)            ; zeroize shared after
-c2s    = HKDF-Expand(PRK, info = "useless-vpn-v1 c2s" || key_id, L = 32)
-s2c    = HKDF-Expand(PRK, info = "useless-vpn-v1 s2c" || key_id, L = 32)   ; key_id = 0x00
+PRK = TLS exporter(label "EXPORTER-useless-vpn-v2 udp", no context, 32 B)
+c2s = HKDF-Expand(PRK, "useless-vpn-v2 c2s" || key_id, 32)
+s2c = HKDF-Expand(PRK, "useless-vpn-v2 s2c" || key_id, 32)      ; key_id = 0x00
 ```
 
-The client encrypts with c2s and decrypts with s2c. The server does the reverse. Zeroize the PRK after expanding.
+**Derive these exactly once per TLS connection, at login.** The exporter always returns the same value for a connection, so deriving again would repeat nonces under the same key and break the encryption. Keys and counters survive turning UDP off and on.
 
-### 4.7 Client authentication and address assignment
+The client encrypts with c2s and decrypts with s2c. The server does the reverse.
 
-These are the first two encrypted control messages, and both go over TCP:
-
-1. **Client → server: `CLIENT_AUTH`** with `client_pub(32) || sig(64)`, where `sig = Ed25519_Sign(client_secret, "useless-vpn-v1 client auth" || H)`.
-2. **Server checks** that `client_pub` is in authorized_clients and that the signature is valid. If not, it sends `ERROR AUTH_FAILED` followed by `CLOSE`.
-3. **Server → client: `TUN_CONFIG`.** The client waits at most `TUN_CONFIG_TIMEOUT` for it.
-
-## 5. Encrypted packet
+## 5. Encrypted UDP packet
 
 ```
 +-------+--------+-------------+------------------+---------+
@@ -123,24 +96,24 @@ These are the first two encrypted control messages, and both go over TCP:
  \______ header 10 B = AAD ___/
 ```
 
-- **flags:** bit0 `0x01` means TUNNEL (the plaintext is an IPv4 or IPv6 packet, told apart by its version nibble), 0 means CONTROL (the plaintext is a control message, §6). Bits 1–7 must be 0, so drop the packet otherwise.
-- **key_id:** the key generation (0 after the handshake, then +1 mod 256 per rekey). **The receiver selects the key by key_id alone:** the current key, or the previous one while its grace window is open. No clock is involved, so latency or clock differences can't select the wrong key.
-- **counter:** per sender and key, starting at 0 and incremented by 1 for every packet, data and control alike. Each program has a single network thread, so this is a plain counter, not an atomic.
-- **nonce (12 B):** `0x00000000 || counter (u64 big-endian)`. It's unique because each direction has its own key.
-- **AEAD:** `ciphertext||tag = ChaCha20Poly1305_IETF(key, nonce, AAD = header, plaintext)`, encrypted and decrypted **in place** in the pool buffer (libsodium allows the input and output to overlap).
+- **flags:** bit0 `0x01` means TUNNEL (the plaintext is an IP packet), 0 means CONTROL (§6). Bits 1–7 must be 0, so drop the packet otherwise.
+- **key_id:** the key generation (0 after login, then +1 mod 256 per rekey). The receiver selects the key by key_id alone: the current key, or the previous one while it is still accepted.
+- **counter:** per sender and key, starting at 0 and incremented by 1 for every packet. TCP traffic doesn't use it, so a delayed TCP message can never be rejected as too old.
+- **nonce (12 B):** `0x00000000 || counter`. It's unique because each direction has its own key.
+- **AEAD:** AES-256-GCM with AAD = header, in place in the pool buffer.
 
 **Receive order:**
 1. Look up the key by key_id. If there's none, drop.
-2. Run the replay-window check. If the counter is too old or already seen, drop.
+2. Check the replay window. If the counter is too old or already seen, drop.
 3. Decrypt and verify. On failure, drop and count it.
 4. Update the replay window.
 5. Dispatch by flags.
 
-**Replay window:** 2048 bits, one per key_id per direction, reset when a key is created.
+**Replay window:** 2048 packets, one per key and direction.
 
-**Counter limits:** the sender starts a rekey when its counter reaches 2^32. If it ever reaches 2^48, it stops sending on that key and the session reconnects.
+**Counter limits (AES-GCM, RFC 9001 B.1):** rekey at 2^27 packets. At 2^28, stop sending on that key and reconnect. Only the client can start a rekey, so it also rekeys when the highest counter it has **received** reaches 2^27.
 
-## 6. Control messages (plaintext inside encrypted packets with flags = 0)
+## 6. Control messages
 
 ```
 +---------+-----------------+------------------+-------------------+
@@ -151,18 +124,17 @@ These are the first two encrypted control messages, and both go over TCP:
 The client picks `request_id` (incrementing, never 0) for requests. Replies echo it. Unsolicited messages use 0. `payload_len` must match the remaining bytes exactly.
 
 **ERROR semantics:**
-- An `ERROR` with a **non-zero** request_id is a negative reply to that request only (for example `UDP_REGISTER` refused with `UDP_UNAVAILABLE`). The session continues.
+- An `ERROR` with a **non-zero** request_id refuses only that request. The session continues.
 - An `ERROR` with request_id **0** is fatal to the session and is always followed by `CLOSE`.
 
-| Code | Name | Direction | Transport | Payload |
+| Code | Name | Direction | Channel | Payload |
 |---|---|---|---|---|
 | 0x01 | HEARTBEAT | C→S | TCP | none |
 | 0x02 | PONG | S→C | TCP | none |
-| 0x03 | CLIENT_AUTH | C→S | TCP | client_pub 32, sig 64 |
 | 0x04 | TUN_CONFIG | S→C | TCP | See §6.1 |
 | 0x05 | REKEY | C→S | TCP | new_key_id u8, eph_pub 32 |
 | 0x06 | REKEY_ACK | S→C | TCP | new_key_id u8, eph_pub 32 |
-| 0x07 | UDP_REGISTER | C→S | TCP | none (the session is known from TCP) |
+| 0x07 | UDP_REGISTER | C→S | TCP | none |
 | 0x08 | UDP_REGISTER_ACK | S→C | TCP | none |
 | 0x09 | UDP_PROBE | C→S | **UDP** | probe_nonce u64 |
 | 0x0A | UDP_PROBE_PONG | S→C | **UDP** | probe_nonce u64 (echoed) |
@@ -170,7 +142,7 @@ The client picks `request_id` (incrementing, never 0) for requests. Replies echo
 | 0x0C | ERROR | either | TCP | code u16, text_len u8, text |
 | 0x0D | CLOSE | either | TCP | reason u16 |
 
-There are 13 types. Any other type is a protocol error.
+There are 12 types. 0x03 was CLIENT_AUTH and is now invalid. An unknown type, a payload of the wrong size or a message on the wrong channel is a protocol error: over TCP, send `ERROR PROTOCOL_ERROR`, then `CLOSE`. Over UDP, drop it.
 
 ### 6.1 TUN_CONFIG payload
 
@@ -186,83 +158,83 @@ There are 13 types. Any other type is a protocol error.
 | 8 | 1 | dns_count (1–3) | only if bit1 |
 | 9 | 4 × dns_count | DNS server IPv4 addresses | only if bit1 |
 
-Payload length is `12 + (bit0 ? 17 : 0) + (bit1 ? 1 + 4 × dns_count : 0)`, so the range is 12–42 bytes. Any mismatch is a protocol error.
+Payload length is `12 + (bit0 ? 17 : 0) + (bit1 ? 1 + 4 × dns_count : 0)`. Any mismatch is a protocol error.
 
-**Client use of pushed DNS:** if the client's own `tunnel.dns_servers` is empty, it uses the pushed list. If it's set, the client's list wins. If neither exists, system DNS is left unchanged.
-
-**MTU:** the server decides it (`server.conf` `mtu`). The client has no MTU setting.
-
-An unknown type, or a payload of the wrong size, is a protocol error: send `ERROR PROTOCOL_ERROR`, then `CLOSE`, then reconnect.
+**Client use of pushed DNS:** the client's own `tunnel.dns_servers` wins. If it's empty, the pushed list is used. If both are empty, system DNS is left unchanged.
 
 ## 7. Rekey
 
-1. The client generates a new ephemeral pair and sends `REKEY(new_key_id = key_id + 1, eph_pub_c)` under the old key. Only one rekey can be in flight.
-2. The server computes the new keys and sends `REKEY_ACK(new_key_id, eph_pub_s)` under the **old** key. From now on it accepts both keys for receiving, but **keeps sending with the old key until the first valid packet from the client arrives under new_key_id**. Then it switches its send key and starts the `KEY_GRACE` timer for the old receive key. This prevents a race where UDP data under the new key overtakes the REKEY_ACK sent over TCP.
-3. The client receives REKEY_ACK, computes the new keys, switches its send key and keeps the old receive key for `KEY_GRACE`.
-4. New keys:
+The client rekeys every `tunnel.rekey_interval_s`, or earlier at the counter limits in §5. One rekey at a time.
+
+**TLS:** the client calls `SSL_key_update(SSL_KEY_UPDATE_REQUESTED)`, which renews both directions.
+
+**UDP, only while UDP is in use:**
+1. The client sends `REKEY(new_key_id = key_id + 1, eph_pub_c)`.
+2. The server derives the new keys and answers `REKEY_ACK(new_key_id, eph_pub_s)`. It accepts both keys, but **keeps sending with the old key until the first valid packet arrives under the new one**. Then it switches.
+3. On REKEY_ACK, the client derives the new keys, switches its send key and sends UDP_PROBE under the new key. It repeats the probe every second until it receives a packet under the new key.
+4. Each side drops the old receive key `KEY_GRACE` after the first valid packet it received under the new key.
+5. New keys:
    ```
-   shared = X25519(...)
-   salt   = SHA256(old_c2s || old_s2c)
-   PRK    = HKDF-Extract(salt, shared)
-   c2s    = HKDF-Expand(PRK, "useless-vpn-v1 c2s" || new_key_id, 32)
-   s2c    = HKDF-Expand(PRK, "useless-vpn-v1 s2c" || new_key_id, 32)
+   salt = SHA256(old_c2s || old_s2c)
+   PRK  = HKDF-Extract(salt, X25519 shared secret)
+   c2s, s2c = HKDF-Expand as in §4.5, with new_key_id
    ```
-   Counters for the new key start at 0. Zeroize the old keys when the grace window ends.
-5. If no REKEY_ACK arrives within `REKEY_TIMEOUT`, the connection is lost and the client reconnects.
-6. The client chooses its rekey interval locally (`tunnel.rekey_interval_s`). The server never needs to know it.
+   Counters start at 0.
+
+If the server still waits for the previous switch, it answers `ERROR REKEY_FAILED` with the same request_id, and the client tries again later. If no answer arrives within `REKEY_TIMEOUT`, the connection is lost.
 
 ## 8. Liveness and UDP rules
 
-- **Passive liveness, per channel.** Any valid packet received on a channel proves that channel is alive.
-  - **TCP channel:** if the client has received nothing valid on TCP for `QUIET` (10 s), it sends HEARTBEAT. If nothing arrives for `DEAD` (30 s), the connection is lost and the client reconnects.
-  - **UDP channel (UDP mode only):** if the client has received nothing valid on UDP for `QUIET`, it sends UDP_PROBE. If nothing arrives for `DEAD`, it falls back to TCP and sends FALLBACK_NOTICE.
-  - While traffic flows in both directions, no HEARTBEAT or UDP_PROBE is sent at all.
-- **The server** answers HEARTBEAT with PONG and UDP_PROBE with UDP_PROBE_PONG. It ends a session after `SERVER_IDLE` (40 s) without any valid packet, with `CLOSE TIMEOUT` sent as best effort.
-- **Turning UDP on** (at connect when `tunnel.udp_enabled = true`, or later with `set tunnel.udp_enabled true`). This is the server confirmation for the only setting that affects the server:
+- **Passive liveness, per channel.** Any valid packet or frame received on a channel proves that channel is alive.
+  - **TCP:** after `QUIET` (10 s) without anything, the client sends HEARTBEAT. After `DEAD` (30 s), the connection is lost.
+  - **UDP (UDP mode only):** after `QUIET`, the client sends UDP_PROBE. After `DEAD`, it falls back to TCP and sends FALLBACK_NOTICE.
+- **The server** answers HEARTBEAT with PONG and UDP_PROBE with UDP_PROBE_PONG. It ends a session after `SERVER_IDLE` (40 s) without anything valid, with a best-effort `CLOSE TIMEOUT`.
+- **Turning UDP on:**
   1. UDP_REGISTER over TCP. The server answers UDP_REGISTER_ACK, or `ERROR UDP_UNAVAILABLE` with the same request_id.
   2. UDP_PROBE over UDP, then a pong within `UDP_PROBE_TIMEOUT`.
-  3. The client switches its data to UDP. Any failure means TCP plus FALLBACK_NOTICE, and the setting is reported as rejected.
+  3. The client moves its data to UDP. Any failure means TCP plus FALLBACK_NOTICE, and the setting is reported as rejected.
 - **Turning UDP off:** the client sends FALLBACK_NOTICE(reason 0) and moves data to TCP.
-- **The server sends data** on the transport it last received data on from that client, so it follows every switch automatically.
+- **The server sends data** on the channel it last received data on from that client.
+- **Full TCP queue:** with more than `TCP_HIGH_WATER` queued, drop the IP packet **before** `SSL_write`. Never drop bytes that TLS has already produced: one missing record breaks the connection. Control messages are never dropped.
 
 ## 9. Error and close codes (u16)
 
 | Code | Name |
 |---|---|
 | 0x0000 | NORMAL (CLOSE only) |
-| 0x0001 | VERSION_UNSUPPORTED |
-| 0x0002 | CLOCK_SKEW |
 | 0x0003 | AUTH_FAILED |
 | 0x0004 | NO_ADDRESS |
 | 0x0005 | PROTOCOL_ERROR |
 | 0x0006 | UDP_UNAVAILABLE (non-fatal reply to UDP_REGISTER) |
-| 0x0007 | REKEY_FAILED |
+| 0x0007 | REKEY_FAILED (non-fatal reply to REKEY) |
 | 0x0008 | SHUTDOWN |
 | 0x0009 | TIMEOUT |
 | 0x000A | SERVER_BUSY |
 | 0x000B | INTERNAL |
-| 0x000C | REVOKED: the key was removed or the session was kicked by the server admin (sent as ERROR request_id 0, then CLOSE) |
+| 0x000C | REVOKED: the key was removed or the session was kicked (sent as ERROR request_id 0, then CLOSE) |
+
+0x0001 and 0x0002 belonged to the old handshake and stay unused.
 
 ## 10. Constants
 
+The values are in `common/include/vpn/protocol.hpp`, which must match this table.
+
 | Name | Value |
 |---|---|
-| PROTOCOL_VERSION | 1 |
 | DEFAULT_TCP_PORT / DEFAULT_UDP_PORT | 443 / 52550 |
 | MAX_FRAME_BODY | 4096 |
 | HEADER_SIZE / TAG_SIZE / UDP_PREFIX_SIZE | 10 / 16 / 4 |
 | DEFAULT_MTU (server config) | 1400 |
-| CLOCK_SKEW_MAX | 10 s |
-| CONNECT_TIMEOUT / HANDSHAKE_TIMEOUT / TUN_CONFIG_TIMEOUT | 10 s / 10 s / 10 s |
+| CONNECT_TIMEOUT / HANDSHAKE_TIMEOUT / TUN_CONFIG_TIMEOUT | 10 s each |
 | QUIET / DEAD (client, per channel) | 10 s / 30 s |
 | SERVER_IDLE | 40 s |
 | UDP_PROBE_TIMEOUT / UDP_SWITCH_TIMEOUT | 3 s / 5 s |
 | REKEY_INTERVAL (client default) / REKEY_TIMEOUT / KEY_GRACE | 300 s / 10 s / 10 s |
-| REKEY_COUNTER_THRESHOLD / COUNTER_HARD_LIMIT | 2^32 / 2^48 |
+| REKEY_COUNTER_THRESHOLD / COUNTER_HARD_LIMIT | 2^27 / 2^28 |
 | IP_LEASE | 5 min (server config `lease_minutes`) |
 | HANDSHAKES_IN_PROGRESS / HANDSHAKES_PER_IP | 16 / 5 per 10 s (server config) |
 | REPLAY_WINDOW | 2048 packets |
-| TCP_FAIL_LIMIT | 10 failed decrypts within 10 s |
-| BACKOFF_INITIAL / BACKOFF_MAX | 1 s / 60 s (doubling) |
-| TCP_HIGH_WATER | 1 MiB of queued TCP writes, above which data frames are dropped |
-| IO_BATCH | up to 64 packets per TUN read burst, per TCP `uv_write` (writev) and per UDP `recvmmsg`/`sendmmsg` |
+| BACKOFF_INITIAL / BACKOFF_MAX | 1 s / 60 s, doubling. The real delay is a random 50–100% of it |
+| TCP_HIGH_WATER | 256 KiB of queued TCP bytes per session |
+| IO_BATCH | up to 64 packets per TUN read burst, `recvmmsg` and `sendmmsg` |
+| MAX_WORKERS | 16 server network threads |

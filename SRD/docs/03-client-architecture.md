@@ -22,13 +22,13 @@ There are two threads, and each has its own `uv_loop_t`. **A libuv handle is use
 | `IncomingModule`, `ControlModule`, `Sender` | network | |
 | `BufferPool`, `PacketCodec`, `SessionKeys` | network | Single-threaded: no locks, and a plain (non-atomic) packet counter |
 
-**Known-hosts check:** CONNECT carries the known_hosts entry for the server IP (if any). After ServerHello verifies, the network thread compares:
+**Known-hosts check:** CONNECT carries the known_hosts entry for the server IP (if any). During the TLS handshake, before the client sends its own certificate, the network thread compares:
 
 | Result | Action |
 |---|---|
-| Key matches | Continue to CLIENT_AUTH at once, with no thread round trip |
+| Key matches | The handshake continues, with no thread round trip |
 | Key differs | Post FATAL `HOST KEY CHANGED`, which terminates |
-| Server unknown | Post `FINGERPRINT_REQUEST{server_ip, server_pub}`. Main prompts (TTY or control socket), saves on accept, and answers with FINGERPRINT_ANSWER |
+| Server unknown | Disconnect and post `FINGERPRINT_REQUEST{server_ip, server_pub}`. Main prompts (TTY or control socket), saves on accept, and sends CONNECT again |
 
 ## 2. Bridge messages
 
@@ -39,7 +39,6 @@ This is the generic `Bridge` from `vpn_common` (`BRIDGE_`, shared with the serve
 | Command | Fields | Effect |
 |---|---|---|
 | CONNECT | settings snapshot (server ip, ports, udp_enabled, rekey_interval_s, udp_silent_drop), client key path, the known_hosts entry for the server ip (if any) | Start the session state machine |
-| FINGERPRINT_ANSWER | accepted: bool | Continue to client auth, or fail the session (only after a FINGERPRINT_REQUEST) |
 | START_DATA | tun_fd | Start `uv_poll` on tun0 and enable data forwarding |
 | APPLY_SETTING | key, value | `tunnel.udp_enabled`: run the UDP switch (`02` §8). `tunnel.udp_silent_drop`, `tunnel.rekey_interval_s`: apply locally |
 | STOP | send_close: bool, reason code | Send CLOSE if asked, `uv_close` every handle, zeroize keys, post STOPPED. If `send_close`, the loop exits afterwards |
@@ -48,7 +47,7 @@ This is the generic `Bridge` from `vpn_common` (`BRIDGE_`, shared with the serve
 
 | Event | Fields | Main thread action |
 |---|---|---|
-| FINGERPRINT_REQUEST | server_ip, server_pub | Only for a server not in known_hosts: prompt, save on accept, answer (§1) |
+| FINGERPRINT_REQUEST | server_ip, server_pub | Only for a server not in known_hosts: prompt, then save and CONNECT again, or terminate on reject (§1) |
 | SESSION_ESTABLISHED | the whole TUN_CONFIG (IPv4, optional IPv6, optional pushed DNS list), transport | Run NetworkSetup, then send START_DATA |
 | SETTING_RESULT | key, applied: bool, reason | Save the config on success, reply to the CLI or GUI client, broadcast `EVENT setting` (only for `tunnel.udp_enabled`) |
 | CONNECTION_LOST | reason | Reconnect (§4.4) |
@@ -57,16 +56,16 @@ This is the generic `Bridge` from `vpn_common` (`BRIDGE_`, shared with the serve
 
 ## 3. Network-thread modules
 
-- **SessionEstablisher:** an async state machine: `TCP_CONNECT → HANDSHAKE → HOSTKEY_WAIT → CLIENT_AUTH → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a `uv_timer_t` timeout (`02-protocol.md` §10). On failure it posts CONNECTION_LOST if the TCP connect failed or timed out, and FATAL for anything else.
+- **SessionEstablisher:** an async state machine: `TCP_CONNECT → TLS → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG.
 - **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes to `Sender.send_data_batch`. A read error other than EAGAIN or EINTR means FATAL.
 - **Sender:** the only writer to the sockets.
-  - Data in TCP mode: dropped when `uv_stream_get_write_queue_size > TCP_HIGH_WATER`, otherwise framed and sent as **one `uv_write` with one buffer per frame** for the whole batch (a single writev). The buffers go back to the pool in the write callback.
-  - Data in UDP mode: the batch is sent with one `sendmmsg` on the UDP socket's fd (`uv_fileno`). Datagrams that aren't sent (EAGAIN) are dropped.
+  - Data in TCP mode: dropped **before** `SSL_write` when more than `TCP_HIGH_WATER` is queued. The TLS output of the whole batch goes out in one `uv_write`.
+  - Data in UDP mode: the batch is sent with one `sendmmsg`. Datagrams that aren't sent (EAGAIN) are dropped.
   - Control frames: always `uv_write` on TCP, never dropped. UDP_PROBE is the exception: it goes over UDP.
   - A write error means CONNECTION_LOST.
-- **IncomingModule:** TCP bytes go to `TcpFramer`, which yields frames. UDP is received with `UV_UDP_RECVMMSG` (libuv batches `recvmmsg` into pool buffers), and each datagram is checked for the session_id. Decryption is in place. Then: open (§5 receive order), and then tunnel data goes to `write(tun_fd)` (dropped on EAGAIN) while control goes to `ControlModule.handle`.
+- **IncomingModule:** TCP bytes go through TLS to `TcpFramer`, which yields frames. UDP is read with `uv_poll` and `recvmmsg` into pool buffers, and each datagram is checked for the session_id and opened in place (`02` §5). Tunnel data then goes to `write(tun_fd)` (dropped on EAGAIN) and control to `ControlModule.handle`.
   - Bad UDP is dropped silently when `udp_silent_drop` is on.
-  - Bad TCP is counted, and `TCP_FAIL_LIMIT` triggers CONNECTION_LOST.
+  - A TLS error triggers CONNECTION_LOST.
   - EOF, a read error, CLOSE from the server, or an ERROR with request_id 0 also triggers CONNECTION_LOST.
   - An ERROR with a non-zero request_id goes to ControlModule as a negative reply.
 - **ControlModule:**
@@ -87,7 +86,7 @@ This is the generic `Bridge` from `vpn_common` (`BRIDGE_`, shared with the serve
 7. Send CONNECT. The state becomes CONNECTING.
 
 ### 4.2 Connect → Running
-1. The network thread posts FINGERPRINT_REQUEST and main answers it.
+1. For an unknown server, the network thread posts FINGERPRINT_REQUEST, and main prompts and connects again.
 2. The network thread posts SESSION_ESTABLISHED. The state becomes NETWORK_SETUP.
 3. Main runs `NetworkSetup.setup(settings, tun_config)`. If tun0 is already up (the kill switch kept it), it calls `update_address` when the IP changed.
 4. Main sends START_DATA. The state becomes RUNNING, the backoff resets and `EVENT state RUNNING` is broadcast.
@@ -120,11 +119,11 @@ On CONNECTION_LOST, if the client isn't already reconnecting or terminating:
 | Condition | Where detected | Action |
 |---|---|---|
 | TCP connect failure or timeout | network | CONNECTION_LOST, then reconnect |
-| HandshakeReject, bad ServerHello, bad signature, clock skew | network | FATAL, then terminate |
+| TLS failure, EOF or timeout before TUN_CONFIG | network | CONNECTION_LOST, then reconnect with the kill switch kept |
 | Host key changed, fingerprint rejected | main | Terminate |
-| AUTH_FAILED, no TUN_CONFIG in time | network | FATAL, then terminate |
+| AUTH_FAILED | network | FATAL, then terminate |
 | NetworkSetup failure | main | Terminate (the teardown undoes partial steps) |
-| Nothing valid on TCP for `DEAD` (30 s), socket EOF or error, server CLOSE or fatal ERROR, REKEY timeout, TCP_FAIL_LIMIT, protocol error | network | CONNECTION_LOST, then reconnect |
+| Nothing valid on TCP for `DEAD` (30 s), socket EOF or error, server CLOSE or fatal ERROR, REKEY timeout, TLS error, protocol error | network | CONNECTION_LOST, then reconnect |
 | Nothing valid on UDP for `DEAD` in UDP mode | network | Fall back to TCP (no reconnect) |
 | tun0 read or write error other than EAGAIN | network | FATAL, then terminate |
 | Setting fails local validation | main | Reply `ERR invalid <reason>`, keep running |

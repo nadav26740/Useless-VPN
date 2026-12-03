@@ -3,195 +3,95 @@
 ## 1. Repository layout
 
 ```
-final-project/
-├── CLAUDE.md  README.md           # Claude Code instructions (must stay at the root) and project front page
-├── CMakeLists.txt                 # top level
-├── SRD/                           # requirements and design, read-only for implementation
-│   ├── TODO.md                    # implementation plan
-│   ├── systemflow.mermaid         # protocol flow
-│   ├── docs/                      # specifications (this folder)
-│   ├── client/                    # client-flow-full/summary.mermaid, uml/*.mermaid
-│   └── server/                    # server-flow-full/summary.mermaid, uml/*.mermaid
-├── config/
-│   ├── client.conf.example   vpn-client.service
-│   └── server.conf.example   vpn-server.service
-├── common/                        # static lib vpn_common: protocol, crypto, codecs, INI, key files, logger, Bridge, LineServer
-│   ├── CMakeLists.txt
-│   ├── include/vpn/*.h            # public headers
-│   └── src/*.c
-├── os/                            # static lib vpn_os: TUN, netlink (libmnl), nftables (libnftnl), sysctl, StateFile
-│   ├── CMakeLists.txt
-│   ├── include/vpn/os/*.h
-│   └── src/*.c
-├── client/                        # executable vpn-client (code only)
-│   ├── CMakeLists.txt
-│   └── src/{main,supervisor,control_server,...}.c / .h
-├── server/                        # executable vpn-server (code only)
-│   ├── CMakeLists.txt
-│   └── src/*.c / .h
-├── cli/                           # executables vpnctl and vpnserverctl
-│   ├── CMakeLists.txt
-│   └── src/{vpnctl,vpnserverctl,line_client}.c
+useless-vpn/
+├── CMakeLists.txt  cmake/VpnTargets.cmake   # build; sources and tests are found automatically
+├── SRD/                 # requirements and design
+├── config/              # example configs and systemd units
+├── common/              # vpn_common: protocol, crypto, TLS, codecs, files. No libuv
+├── loop/                # vpn_loop: libuv wrappers, Bridge, LineServer
+├── os/                  # vpn_os: TUN, netlink, libnftables, sysctl, privileges, StateFile
+├── client/              # vpn_client_core and vpn-client (src/main.cpp)
+├── server/              # vpn_server_core and vpn-server (src/main.cpp)
+├── cli/                 # vpnctl/, vpnserverctl/, and common/ (compiled into both)
 └── tests/
-    ├── CMakeLists.txt
-    ├── test_main.h                # tiny assert harness, no external framework
-    ├── unit/test_*.c
-    └── e2e/run.sh  run_server.sh  # network-namespace end-to-end tests, need root
+    ├── test_main.hpp  test_util.hpp     # own test harness
+    ├── unit/<library>/test_<name>.cpp   # one executable each, registered as <library>.<name>
+    ├── integration/     # label "integration", no root
+    ├── fuzz/            # libFuzzer targets, -DVPN_FUZZ=ON with clang++
+    ├── e2e/             # network-namespace tests, need root
+    └── bench/           # load tests, need root
 ```
+
+Each library has `include/vpn/...` for headers and `src/*.cpp` for code:
+
+| Library | Headers | Namespace |
+|---|---|---|
+| vpn_common | `vpn/<name>.hpp` | `vpn` |
+| vpn_loop | `vpn/loop/<name>.hpp` | `vpn::loop` |
+| vpn_os | `vpn/os/<name>.hpp` | `vpn::os` |
+| vpn_client_core | `vpn/client/<name>.hpp` | `vpn::client` |
+| vpn_server_core | `vpn/server/<name>.hpp` | `vpn::server` |
 
 ## 2. Dependencies
 
-| Library | Minimum | Debian / Ubuntu | Fedora |
-|---|---|---|---|
-| libuv | 1.44 | `libuv1-dev` | `libuv-devel` |
-| libsodium | 1.0.18 | `libsodium-dev` | `libsodium-devel` |
-| libmnl | 1.0.4 | `libmnl-dev` | `libmnl-devel` |
-| libnftnl | 1.1.5 | `libnftnl-dev` | `libnftnl-devel` |
-| pthreads | | (libc) | (libc) |
-| Tools | | `build-essential cmake pkg-config` | `gcc cmake pkgconf` |
+| Library | Minimum | Debian / Ubuntu |
+|---|---|---|
+| OpenSSL | 3.0 | `libssl-dev` |
+| libuv | 1.44 | `libuv1-dev` |
+| libmnl | 1.0.4 | `libmnl-dev` |
+| libnftables | 1.0 | `libnftables-dev` |
+| Tools | g++ 13 or clang 17 | `build-essential cmake pkg-config`, plus `clang clang-tidy` for analysis and fuzzing |
 
-`vpn_common` links libsodium and libuv. `vpn_os` links libmnl and libnftnl, and also contains the shared StateFile. `vpn-client` and `vpn-server` link both libraries plus pthreads. `vpnctl` links `vpn_common` (keygen, bundle import) with plain blocking sockets. `vpnserverctl` links only `vpn_common` (line protocol helpers).
+Nothing else without the owner's approval.
 
-## 3. CMake
+## 3. Build
 
-Top-level `CMakeLists.txt`:
-
-```cmake
-cmake_minimum_required(VERSION 3.20)
-project(vpn VERSION 0.1.0 LANGUAGES C)
-
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
-add_compile_definitions(_GNU_SOURCE)
-add_compile_options(-pedantic -Wall -Wextra -Wshadow -Wconversion -Wstrict-prototypes)
-
-option(VPN_BUILD_TESTS "Build unit tests" ON)
-option(VPN_SANITIZERS  "Enable ASan and UBSan in Debug builds" ON)
-if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_definitions(VPN_TEST_MODE)     # server test flags, SRD/docs/07-test-server.md
-endif()
-if (VPN_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=address,undefined)
-endif()
-
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(LIBUV    REQUIRED IMPORTED_TARGET libuv>=1.44)
-pkg_check_modules(SODIUM   REQUIRED IMPORTED_TARGET libsodium>=1.0.18)
-pkg_check_modules(LIBMNL   REQUIRED IMPORTED_TARGET libmnl)
-pkg_check_modules(LIBNFTNL REQUIRED IMPORTED_TARGET libnftnl)
-find_package(Threads REQUIRED)
-
-add_subdirectory(common)
-add_subdirectory(os)
-add_subdirectory(client)
-add_subdirectory(server)
-add_subdirectory(cli)
-if (VPN_BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests)
-endif()
-```
-
-`_GNU_SOURCE` is needed for `accept4`, `SOCK_CLOEXEC` and the netlink headers under strict C11. Each subdirectory defines its target and links with `target_link_libraries(<t> PRIVATE vpn_common PkgConfig::...)`. Unit tests register with `add_test(NAME <name> COMMAND <exe>)`.
-
-**Commands**
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # or Release (-O2 -DNDEBUG)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan, UBSan and server test flags
 cmake --build build -j
-ctest --test-dir build --output-on-failure
-sudo tests/e2e/run.sh build                      # client end to end, root needed
-sudo tests/e2e/run_server.sh build               # multi-client server end to end, root needed
+ctest --test-dir build --output-on-failure       # -L root or -L integration selects a group
+cmake --build build --target tidy                # clang-tidy, must be clean
 ```
 
-## 4. Coding conventions
+Warnings are errors. New source and test files need no CMake change. Tests named `test_<name>_root.cpp` get the label `root` and must skip themselves without root.
 
-These follow the style of the owner's existing networking libraries.
+## 4. C++ conventions
 
-- **Formatting:** tabs for indentation, Allman braces, no lines longer than 100 columns.
-- **Comparisons:** constant on the left (`NULL == ptr`, `0 > fd`, `VPN_OK != rc`).
-- **Names:**
-  - Functions: `PREFIX_PascalCase`, e.g. `PKT_Seal`, `TUN_Open`.
-  - Types: `snake_case_t`, e.g. `packet_codec_t`.
-  - Macros and enum values: `UPPER_SNAKE`.
-  - Files: `snake_case.c/.h`.
-  - Header guards: `VPN_<FILE>_H`.
-- **Opaque objects:** the struct is defined only in its `.c` file. The API is `PREFIX_Create(...) → T*` (NULL on failure) and `PREFIX_Destroy(T*)` (NULL-safe), plus methods taking `T* self` first.
-- **Interfaces:** `typedef struct { int (*open)(void* self, ...); ...; } i_transport_vtbl_t;` and `typedef struct { const i_transport_vtbl_t* vtbl; void* self; } i_transport_t;`. Concrete classes provide `TCPT_AsTransport(tcp_transport_t*) → i_transport_t`.
-- **Errors:** `typedef enum { VPN_OK = 0, VPN_EINVAL = -1, VPN_ENOMEM = -2, VPN_EIO = -3, VPN_EPROTO = -4, VPN_ETIMEOUT = -5, VPN_ECRYPTO = -6, VPN_ECLOSED = -7, VPN_EBUSY = -8, VPN_EAGAIN = -9 } vpn_err_t;` in `vpn/error.h`, with `VPN_StrError()`.
-- **Doc comments:** every public function has a doxygen header in its `.h` covering what it does, `@param` for each parameter, `@return` and failure cases. Static helpers are declared at the top of the `.c` file and get a short doxygen comment.
-- **Ownership:** a function that takes ownership says so in `@param`. Buffers from `BufferPool` go back to the pool exactly once.
-- **Memory:** no VLAs, and no `malloc` in the per-packet path (use the pool). Check every return value.
-- **Secrets:** keys live only in `SessionKeys`, `ClientKeyPair` and temporaries, and are zeroized with `sodium_memzero` on destroy and on every early return.
-- **Globals:** no mutable globals. Configuration and dependencies are passed in through `Create` functions (dependency injection from `main`).
-- **Threads:** only `ThreadBridge` and the logger are touched by both threads. Never call a `uv_*` function on a handle from the other thread's loop. `uv_async_send` is the only exception.
+**Memory**
+- All dynamic memory is owned by `std::unique_ptr` or a standard container. No raw `new`, `delete`, `malloc` or `free`. `std::shared_ptr` only for truly shared ownership.
+- OpenSSL objects use `vpn/openssl_ptr.hpp`, file descriptors `UniqueFd`, libuv handles `HandlePtr`, timers `loop::Timer`.
+- Secrets live in `SecretBytes`. Strings that held a secret go through `wipe()`. Never log keys, secrets or packet contents.
+- No allocation per packet: use the `BufferPool`.
 
-## 5. Module prefix table
+**libuv**
+- A handle is used only on its loop's thread. `uv_async_send` is the only exception.
+- The loop outlives its handles. Release them before the loop is destroyed.
+- No exception may leave a callback: mark callbacks `noexcept`.
+- A write request owns its data and never holds a raw pointer to a session, because libuv calls its callback after the session is gone.
+- Stop everything that calls `uv_async_send` on a handle before that handle is closed.
 
-| Module (UML class) | Prefix | Files | Target |
-|---|---|---|---|
-| Error codes | `VPN_` | `vpn/error.h` | common |
-| ILogger, FileLogger, StderrLogger | `LOG_` | `vpn/log.h` | common |
-| ICrypto, SodiumCrypto, HKDF | `CRYPTO_` | `vpn/crypto.h` | common |
-| PacketBuffer, BufferPool | `BUF_` | `vpn/buffer.h` | common |
-| PacketHeader, PacketCodec | `PKT_` | `vpn/packet.h` | common |
-| SessionKeys | `KEYS_` | `vpn/keys.h` | common |
-| ReplayWindow | `REPLAY_` | `vpn/replay.h` | common |
-| ControlMessage, ControlType | `CTRL_` | `vpn/control_msg.h` | common |
-| ClientHello, ServerHello, HandshakeCodec | `HS_` | `vpn/handshake.h` | common |
-| TcpFramer, UdpFramer | `FRAME_` | `vpn/framing.h` | common |
-| INI parser | `INI_` | `vpn/ini.h` | common |
-| Key files, base64, fingerprint | `KEYFILE_` | `vpn/keyfile.h` | common |
-| App (composition root) | `main()` | `main.c` | client |
-| Supervisor | `SUP_` | `supervisor.c` | client |
-| ClientKeyPair | uses `KEYFILE_` | `establisher.c` | client |
-| ControlServer (command table on LineServer), ControlCommand | `CTLSRV_` | `control_server.c` | client |
-| IFingerprintPrompt, TtyPrompt, ControlSocketPrompt | `PROMPT_` | `prompt.c` | client |
-| Settings, SettingsRegistry, SettingDescriptor, IConfigStore, IniConfigStore | `SET_` | `settings.c` | client |
-| KnownHostsStore | `KNOWN_` | `known_hosts.c` | client |
-| BackoffPolicy | `BACKOFF_` | `backoff.c` | client |
-| NetworkSetup | `NETSETUP_` | `network_setup.c` | client |
-| IRouteManager, NetlinkRouteManager | `ROUTE_` | `route.c` | client |
-| IDnsManager, ResolvConfDns | `DNS_` | `dns.c` | client |
-| IKillSwitch, NftKillSwitch | `KILLSW_` | `killswitch.c` | client |
-| NetworkThread, NetEngine | `ENGINE_` | `net_engine.c` | client |
-| SessionEstablisher, Session | `EST_` | `establisher.c` | client |
-| OutgoingModule | `OUT_` | `outgoing.c` | client |
-| IncomingModule | `IN_` | `incoming.c` | client |
-| ControlModule, LivenessMonitor, RekeyManager, UDP switch | `CTLMOD_` | `control_module.c` | client |
-| Sender | `SEND_` | `sender.c` | client |
-| ITransport, TransportManager | `TRANS_` | `transport.c` | client |
-| TcpTransport | `TCPT_` | `tcp_transport.c` | client |
-| UdpTransport | `UDPT_` | `udp_transport.c` | client |
-| TunConfig | `TUNCFG_` | `vpn/tun_config.h` | common |
-| Bundle reader/writer | `BUNDLE_` | `vpn/bundle.h` | common |
-| Line protocol helpers (control and admin sockets) | `LINE_` | `vpn/line_proto.h` | common |
-| Bridge: generic thread bridge (UML ThreadBridge on the client, ServerBridge on the server; each program only defines its message types) | `BRIDGE_` | `vpn/bridge.h` | common |
-| LineServer: Unix-socket text-line server with a command table, used by ControlServer and AdminServer | `LINESRV_` | `vpn/line_server.h` | common |
-| StateFile: record and undo network changes, used by NetworkSetup and ServerNetworkSetup | `STATE_` | `vpn/os/state_file.h` | os |
-| LinuxTun (ITunDevice) | `TUN_` | `vpn/os/tun.h` | os |
-| Netlink helpers (links, addresses, routes) | `NL_` | `vpn/os/netlink.h` | os |
-| nftables batch helpers | `NFT_` | `vpn/os/nft.h` | os |
-| Sysctl read/write | `SYSCTL_` | `vpn/os/sysctl.h` | os |
-| ServerApp (composition root, `--cleanup`) | `main()` | `main.c` | server |
-| ServerSupervisor, ServerState | `SSUP_` | `server_supervisor.c` | server |
-| AdminServer (command table on LineServer) | `ADMIN_` | `admin_server.c` | server |
-| UserManager | `USERS_` | `user_manager.c` | server |
-| AuthorizedClients, AuthorizedEntry, AuthorizedSet | `AUTHZ_` | `authorized.c` | server |
-| BundleWriter | uses `BUNDLE_` | `user_manager.c` | server |
-| ServerSettings | `SSET_` | `server_settings.c` | server |
-| ServerNetworkSetup | `SNETSETUP_` | `server_network_setup.c` | server |
-| SysctlForwarding (IForwarding) | `FWD_` | `forwarding.c` | server |
-| NftNatTable (INatTable) | `NAT_` | `nat_table.c` | server |
-| PrivilegeDropper | `PRIV_` | `privilege.c` | server |
-| ServerNetworkThread, ServerEngine | `SENGINE_` | `server_engine.c` | server |
-| Acceptor, RateLimiter, PendingConnection | `ACCEPT_` | `acceptor.c` | server |
-| ServerHandshake | `SHS_` | `server_handshake.c` | server |
-| Session, SessionTable (256-slot array) | `SESS_` | `session_table.c` | server |
-| AddressPool, leases (256-entry arrays) | `POOL_` | `address_pool.c` | server |
-| TunRouter | `ROUTER_` | `tun_router.c` | server |
-| ClientReceiver | `RECV_` | `client_receiver.c` | server |
-| SessionControl | `SCTL_` | `session_control.c` | server |
-| ServerSender | `SSEND_` | `server_sender.c` | server |
-| Sweeper | `SWEEP_` | `sweeper.c` | server |
+**Errors**
+- Functions return `vpn::Err`, which must be checked. Constructors and startup code may throw. Factories return `nullptr` or `std::optional` when failure is normal.
+- Every switch over an enum handles all values, with no `default`.
+
+**Style**
+- Tabs, Allman braces, at most 100 columns. Constants on the left in comparisons (`nullptr == p`, `0 > fd`).
+- `PascalCase` classes, `snake_case` functions and variables, trailing `_` for private members, `UPPER_SNAKE` constants. No macros, except in the test harness.
+- Every public function has a doxygen header: what it does, `@param`, `@return` and failure cases. Comments inside functions only explain *why*.
+- No mutable globals. Dependencies go in through constructors, as interfaces where tests need a fake.
+
+## 5. Modules
+
+| Stage | Library | Headers |
+|---|---|---|
+| 0 | common | `error`, `protocol`, `bytes`, `secret`, `openssl_ptr`, `unique_fd`, `crypto`, `atomic_file` |
+| 0 | loop | `uv` (EventLoop, HandlePtr, Timer) |
+| 1 | common | `log`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
+| 1 | loop | `bridge`, `line_server` |
+| 1 | os | `state_file`, `tun`, `netlink`, `sysctl`, `nft`, `privilege` |
+| 2 | server | `session_registry`, `address_pool`, `rate_limiter`, `server_settings`, `authorized`, `user_manager`, `tun_router`, `client_receiver`, `server_sender`, `udp_steering`, `handover`, `server_network_setup`, `forwarding`, `nat_table` |
+| 2 | client | `settings`, `known_hosts`, `backoff`, `prompt`, `network_setup`, `route`, `dns`, `killswitch` |
+| 3 | server | `acceptor`, `server_session`, `session_control`, `sweeper` |
+| 3 | client | `net_engine`, `establisher`, `transport`, `control_module`, `outgoing`, `incoming`, `sender` |
+| 4 | server | `server_engine`, `server_supervisor`, `admin_server` |
+| 4 | client | `supervisor`, `control_server` |
