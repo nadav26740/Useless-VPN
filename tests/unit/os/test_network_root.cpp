@@ -1,0 +1,363 @@
+// Root tests of tun, netlink, sysctl, nft and the privilege drop. Each test runs in a child process
+// with its own empty network namespace, so nothing here can touch the machine's real network.
+
+#include "test_main.hpp"
+#include "vpn/os/netlink.hpp"
+#include "vpn/os/nft.hpp"
+#include "vpn/os/privilege.hpp"
+#include "vpn/os/sysctl.hpp"
+#include "vpn/os/tun.hpp"
+
+#include <arpa/inet.h>
+#include <cstring>
+#include <fcntl.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sched.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+using namespace vpn;
+using namespace vpn::os;
+using netlink::Route;
+
+namespace
+{
+
+/** @brief Identifies the network namespace of this process. */
+ino_t network_namespace()
+{
+	struct stat info = {};
+
+	return (0 == ::stat("/proc/self/ns/net", &info)) ? info.st_ino : 0;
+}
+
+/** @brief Fails the test with the function's own message unless it succeeded. */
+void ok(Err err, const std::string& error)
+{
+	if (Err::ok != err)
+	{
+		test::report(__FILE__, __LINE__, error);
+		throw test::Failure{};
+	}
+}
+
+/** @brief Runs a test body in a child process that has its own network namespace. */
+void in_private_network(void (*body)())
+{
+	constexpr int NO_NAMESPACE = 77;
+	const ino_t real = network_namespace();
+	int status = 0;
+
+	if (0 != ::geteuid())
+	{
+		SKIP("needs root");
+	}
+	const pid_t child = ::fork();
+	ASSERT_TRUE(0 <= child);
+	if (0 == child)
+	{
+		if (0 != ::unshare(CLONE_NEWNET) || 0 == real || real == network_namespace())
+		{
+			::_exit(NO_NAMESPACE);
+		}
+		try
+		{
+			std::string error;
+			ok(netlink::set_link_up("lo", 65536, error), error);
+			body();
+		}
+		catch (const test::Failure&)
+		{
+			test::failed() = true;
+		}
+		catch (...)
+		{
+			test::report(__FILE__, __LINE__, "unexpected exception");
+		}
+		::_exit(test::failed() ? 1 : 0);
+	}
+	ASSERT_EQ(child, ::waitpid(child, &status, 0));
+	if (WIFEXITED(status) && NO_NAMESPACE == WEXITSTATUS(status))
+	{
+		SKIP("can't create a network namespace");
+	}
+	ASSERT_EQ(0, status);
+}
+
+Tun open_or_fail(const TunOptions& options)
+{
+	std::string error;
+	std::optional<Tun> tun = open_tun(options, error);
+
+	ok(tun ? Err::ok : Err::io, error);
+	return std::move(*tun);
+}
+
+/** @brief Opens a TUN device and brings it up. */
+Tun open_and_bring_up(const std::string& name)
+{
+	std::string error;
+	Tun tun = open_or_fail({ .name = name });
+
+	ok(netlink::set_link_up(name, 1400, error), error);
+	return tun;
+}
+
+/** @brief Tells whether an address belongs to this network namespace: only then can it be bound. */
+bool is_local(const char* address)
+{
+	sockaddr_in ipv4 = {};
+	sockaddr_in6 ipv6 = {};
+
+	ipv4.sin_family = AF_INET;
+	ipv6.sin6_family = AF_INET6;
+	if (1 == ::inet_pton(AF_INET, address, &ipv4.sin_addr))
+	{
+		const UniqueFd fd(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+		return 0 == ::bind(fd.get(), reinterpret_cast<const sockaddr*>(&ipv4), sizeof(ipv4));
+	}
+	ASSERT_EQ(1, ::inet_pton(AF_INET6, address, &ipv6.sin6_addr));
+	const UniqueFd fd(::socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+	return 0 == ::bind(fd.get(), reinterpret_cast<const sockaddr*>(&ipv6), sizeof(ipv6));
+}
+
+/** @brief Two routes that can't coexist: each one can only be added once the other is gone. */
+void check_route_pair(const Route& a, const Route& b)
+{
+	std::string error;
+
+	ok(netlink::add_route(a, error), error);
+	ok(netlink::add_route(a, error), error);
+	ASSERT_EQ(Err::io, netlink::add_route(b, error));
+	ok(netlink::delete_route(b, error), error);
+	ASSERT_EQ(Err::io, netlink::add_route(b, error)); // Deleting b must not have deleted a.
+	ok(netlink::delete_route(a, error), error);
+	ok(netlink::delete_route(a, error), error);
+	ok(netlink::add_route(b, error), error);
+	ok(netlink::delete_route(a, error), error);
+	ASSERT_EQ(Err::io, netlink::add_route(a, error));
+	ok(netlink::delete_route(b, error), error);
+}
+
+/** @brief Turns IPv6 on in this namespace. @return false when the kernel has no IPv6. */
+bool enable_ipv6()
+{
+	const Sysctl sysctl;
+	std::string value;
+	std::string error;
+
+	if (Err::ok != sysctl.read("net/ipv6/conf/all/disable_ipv6", value, error))
+	{
+		std::cerr << "  IPv6 part left out: " << error << "\n";
+		return false;
+	}
+	ok(sysctl.write("net/ipv6/conf/default/disable_ipv6", "0", error), error);
+	ok(sysctl.write("net/ipv6/conf/all/disable_ipv6", "0", error), error);
+	return true;
+}
+
+void tun_queues()
+{
+	std::string error;
+	const Tun first = open_or_fail({ .name = "vpnt0", .multi_queue = true, .exclusive = true });
+	const Tun second = open_or_fail({ .name = "vpnt0", .multi_queue = true });
+	const Tun numbered = open_or_fail({ .name = "other%d" });
+
+	ASSERT_EQ(std::string("vpnt0"), first.name);
+	ASSERT_EQ(std::string("vpnt0"), second.name);
+	ASSERT_EQ(std::string("other0"), numbered.name);
+	ASSERT_TRUE(0 != (::fcntl(first.fd.get(), F_GETFL) & O_NONBLOCK));
+	ASSERT_TRUE(0 != (::fcntl(first.fd.get(), F_GETFD) & FD_CLOEXEC));
+	ASSERT_TRUE(!open_tun({ .name = "vpnt0", .multi_queue = true, .exclusive = true }, error));
+	ASSERT_EQ(std::string("can't open TUN device vpnt0: Device or resource busy"), error);
+	ASSERT_TRUE(!open_tun({ .name = "vpnt0" }, error));
+}
+
+void links()
+{
+	std::string error;
+	unsigned index = 0;
+	struct ifreq request = {};
+	const Tun tun = open_and_bring_up("vpnt0");
+	const UniqueFd any_socket(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+
+	tun.name.copy(request.ifr_name, IFNAMSIZ - 1);
+	ASSERT_EQ(0, ::ioctl(any_socket.get(), SIOCGIFMTU, &request));
+	ASSERT_EQ(1400, request.ifr_mtu);
+	ASSERT_EQ(0, ::ioctl(any_socket.get(), SIOCGIFFLAGS, &request));
+	ASSERT_TRUE(0 != (request.ifr_flags & IFF_UP));
+	ok(netlink::delete_link("vpnt0", error), error);
+	ASSERT_EQ(Err::io, netlink::link_index("vpnt0", index, error));
+	ok(netlink::delete_link("vpnt0", error), error);
+}
+
+void addresses()
+{
+	std::string error;
+	const Tun tun = open_and_bring_up("vpnt0");
+	std::vector<std::pair<std::string, std::string>> cases = { { "10.8.0.2", "/24" } };
+
+	if (enable_ipv6())
+	{
+		cases.emplace_back("fd00:8::2", "/64");
+	}
+	for (const auto& [address, prefix] : cases)
+	{
+		ASSERT_TRUE(!is_local(address.c_str()));
+		ok(netlink::add_address("vpnt0", address + prefix, error), error);
+		ok(netlink::add_address("vpnt0", address + prefix, error), error);
+		ASSERT_TRUE(is_local(address.c_str()));
+		ok(netlink::delete_address("vpnt0", address + prefix, error), error);
+		ok(netlink::delete_address("vpnt0", address + prefix, error), error);
+		ASSERT_TRUE(!is_local(address.c_str()));
+	}
+}
+
+void routes()
+{
+	std::string error;
+	const Tun a = open_and_bring_up("vpnt0");
+	const Tun b = open_and_bring_up("vpnt1");
+
+	ok(netlink::add_address("vpnt0", "10.8.0.2/24", error), error);
+	check_route_pair({ .destination = "0.0.0.0/1", .interface = "vpnt0" },
+	                 { .destination = "0.0.0.0/1", .interface = "vpnt1" });
+	check_route_pair({ .destination = "128.0.0.0/1", .interface = "vpnt0" },
+	                 { .destination = "128.0.0.0/1", .unreachable = true });
+	check_route_pair(
+	    { .destination = "203.0.113.10/32", .gateway = "10.8.0.1", .interface = "vpnt0" },
+	    { .destination = "203.0.113.10/32", .gateway = "10.8.0.9" });
+	Route outside{ .destination = "203.0.113.10/32", .gateway = "198.51.100.1" };
+	ASSERT_EQ(Err::io, netlink::add_route(outside, error));
+	ASSERT_TRUE(error.ends_with("(Nexthop has invalid gateway)"));
+	outside.interface = "vpnt0";
+	ok(netlink::add_route(outside, error), error);
+	ok(netlink::add_route(outside, error), error);
+	// Not the same route, although the kernel's own matching would accept it.
+	ok(netlink::delete_route({ .destination = "203.0.113.10/32", .interface = "vpnt0" }, error),
+	   error);
+	ASSERT_EQ(Err::io, netlink::add_route(
+	                       { .destination = "203.0.113.10/32", .interface = "vpnt0" }, error));
+	if (enable_ipv6())
+	{
+		check_route_pair({ .destination = "::/1", .unreachable = true },
+		                 { .destination = "::/1", .interface = "vpnt0" });
+		check_route_pair({ .destination = "8000::/1", .interface = "vpnt0" },
+		                 { .destination = "8000::/1", .interface = "vpnt1" });
+	}
+}
+
+void default_routes()
+{
+	std::string error;
+	Route found;
+	const Tun tun = open_and_bring_up("vpnt0");
+	const Route direct{ .destination = "0.0.0.0/0", .interface = "vpnt0" };
+	const Route via_gateway{ .destination = "0.0.0.0/0", .gateway = "10.8.0.1" };
+
+	ok(netlink::add_address("vpnt0", "10.8.0.2/24", error), error);
+	ASSERT_EQ(Err::io, netlink::default_route(found, error));
+	ASSERT_EQ(std::string("no IPv4 default route"), error);
+	ok(netlink::add_route(direct, error), error);
+	ok(netlink::default_route(found, error), error);
+	ASSERT_EQ(std::string("vpnt0"), found.interface);
+	ASSERT_EQ(std::string(), found.gateway);
+	ok(netlink::delete_route(direct, error), error);
+	ok(netlink::add_route(via_gateway, error), error);
+	ok(netlink::default_route(found, error), error);
+	ASSERT_EQ(std::string("vpnt0"), found.interface);
+	ASSERT_EQ(std::string("10.8.0.1"), found.gateway);
+}
+
+void firewall()
+{
+	std::string error;
+	std::vector<std::string> chains;
+	const std::string forward_drop =
+	    " {\nchain forward {\ntype filter hook forward priority 0; policy drop;\n}\n}\n";
+
+	ok(nft::find_forward_drops("own", chains, error), error);
+	ASSERT_TRUE(chains.empty());
+	ok(nft::run("table inet own" + forward_drop + "table ip other" + forward_drop, error), error);
+	ok(nft::find_forward_drops("own", chains, error), error);
+	ASSERT_EQ(1, chains.size());
+	ASSERT_EQ(std::string("ip other forward"), chains[0]);
+	ok(nft::delete_table("own", error), error);
+	ok(nft::delete_table("own", error), error);
+	ASSERT_EQ(Err::io, nft::run("delete table inet own\n", error));
+
+	// The second command fails, so the first one must not take effect either.
+	ASSERT_EQ(Err::io, nft::run("add table inet half\ndelete table inet absent\n", error));
+	ASSERT_TRUE(!error.empty());
+	ASSERT_EQ(Err::io, nft::run("delete table inet half\n", error));
+}
+
+void privilege_drop()
+{
+	const Sysctl sysctl;
+	std::string error;
+	std::string value;
+	sockaddr_in address = {};
+	const Tun tun = open_or_fail({ .name = "vpnt0" });
+
+	ok(drop_privileges("nobody", error), error);
+	ASSERT_TRUE(0 != ::getuid() && 0 != ::geteuid() && 0 != ::getgid() && 0 != ::getegid());
+	ASSERT_EQ(1, ::getgroups(0, nullptr));
+	ASSERT_TRUE(0 != ::setuid(0));
+	ASSERT_EQ(-1, ::open("/etc/shadow", O_RDONLY | O_CLOEXEC));
+
+	// What the server still has to do after the drop.
+	ASSERT_TRUE(has_net_admin());
+	address.sin_family = AF_INET;
+	address.sin_port = htons(443);
+	const UniqueFd listener(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+	ASSERT_EQ(0,
+	          ::bind(listener.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)));
+	ok(sysctl.write("net/ipv4/ip_forward", "1", error), error);
+	ok(sysctl.read("net/ipv4/ip_forward", value, error), error);
+	ASSERT_EQ(std::string("1"), value);
+	ok(nft::run("add table inet own\n", error), error);
+	ok(nft::delete_table("own", error), error);
+	ok(netlink::delete_link("vpnt0", error), error);
+}
+
+} // namespace
+
+TEST(tun_queues)
+{
+	in_private_network(tun_queues);
+}
+
+TEST(links)
+{
+	in_private_network(links);
+}
+
+TEST(addresses)
+{
+	in_private_network(addresses);
+}
+
+TEST(routes)
+{
+	in_private_network(routes);
+}
+
+TEST(default_routes)
+{
+	in_private_network(default_routes);
+}
+
+TEST(firewall)
+{
+	in_private_network(firewall);
+}
+
+TEST(privilege_drop)
+{
+	in_private_network(privilege_drop);
+}
