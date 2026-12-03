@@ -25,7 +25,10 @@ namespace vpn::loop
 class EventLoop
 {
 public:
-	/** @brief Creates the loop. Throws std::runtime_error when libuv fails. */
+	/**
+	 * @brief Creates the loop. Makes the process ignore SIGPIPE, as libuv needs. Throws
+	 *        std::runtime_error when libuv fails.
+	 */
 	EventLoop();
 
 	/**

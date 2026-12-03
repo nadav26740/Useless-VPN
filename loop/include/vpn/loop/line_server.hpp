@@ -57,8 +57,7 @@ public:
 	static constexpr std::size_t MAX_QUEUED = std::size_t{ 1 } << 20;
 
 	/**
-	 * @brief Creates a server without a socket. Makes the process ignore SIGPIPE, as libuv needs.
-	 *        Throws std::runtime_error when libuv fails.
+	 * @brief Creates a server without a socket. Throws std::runtime_error when libuv fails.
 	 * @param loop Loop to run on.
 	 * @param commands Handler of each command.
 	 * @param on_disconnect Called once for each client that has gone, unless it's empty. A pending

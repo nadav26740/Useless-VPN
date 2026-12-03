@@ -1,5 +1,6 @@
 #include "vpn/loop/uv.hpp"
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -10,6 +11,8 @@ namespace vpn::loop
 
 EventLoop::EventLoop()
 {
+	// libuv writes without MSG_NOSIGNAL, so a peer that disconnects early would end the program.
+	(void)std::signal(SIGPIPE, SIG_IGN);
 	if (0 != uv_loop_init(&loop_))
 	{
 		throw std::runtime_error("uv_loop_init failed");

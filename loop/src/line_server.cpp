@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <csignal>
 #include <filesystem>
 #include <new>
 #include <optional>
@@ -462,8 +461,6 @@ LineServer::LineServer(EventLoop& loop, Commands commands,
 {
 	auto state = std::make_unique<State>();
 
-	// libuv writes without MSG_NOSIGNAL, so a client that leaves early would end the program.
-	(void)std::signal(SIGPIPE, SIG_IGN);
 	if (0 != uv_timer_init(loop.get(), &state->timer))
 	{
 		throw std::runtime_error("uv_timer_init failed");

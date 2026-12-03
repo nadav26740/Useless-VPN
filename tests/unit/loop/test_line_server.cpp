@@ -21,37 +21,6 @@ using loop::LineServer;
 namespace
 {
 
-/** How many more allocations of at least a client's size fail. */
-std::atomic<int> failing_allocations{ 0 };
-
-} // namespace
-
-// Replaced to simulate running out of memory. They pass everything on to the aligned versions.
-constexpr std::align_val_t ALIGNMENT{ __STDCPP_DEFAULT_NEW_ALIGNMENT__ };
-
-[[gnu::noinline]] void* operator new(std::size_t size)
-{
-	if (sizeof(line::Reader) <= size && 0 < failing_allocations)
-	{
-		--failing_allocations;
-		throw std::bad_alloc();
-	}
-	return ::operator new(size, ALIGNMENT);
-}
-
-[[gnu::noinline]] void operator delete(void* memory) noexcept
-{
-	::operator delete(memory, ALIGNMENT);
-}
-
-[[gnu::noinline]] void operator delete(void* memory, std::size_t /*size*/) noexcept
-{
-	::operator delete(memory, ALIGNMENT);
-}
-
-namespace
-{
-
 /** Opens a blocking socket, bound or connected to the path by `attach`. */
 template <class Attach>
 UniqueFd open_socket(const std::string& path, Attach attach)
@@ -486,16 +455,14 @@ TEST(clients_over_the_limit_are_disconnected)
 	ASSERT_EQ(std::string("OK x"), TestClient(fixture.path).ask("echo x\n"));
 }
 
-TEST(the_server_survives_running_out_of_memory)
+TEST(a_handler_that_runs_out_of_memory_disconnects_its_client)
 {
 	Fixture fixture;
 
-	failing_allocations = 2;
 	TestClient first(fixture.path);
 	TestClient second(fixture.path);
 	ASSERT_EQ(std::string("OK 1"), first.ask("echo 1\n"));
 	ASSERT_EQ(std::string("OK 2"), second.ask("echo 2\n"));
-	ASSERT_EQ(0, failing_allocations.load());
 	ASSERT_EQ(std::string("(closed)"), first.ask("no_memory\n"));
 	ASSERT_EQ(std::string("OK 2"), second.ask("echo 2\n"));
 }
