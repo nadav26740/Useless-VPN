@@ -65,7 +65,7 @@ inline constexpr std::uint64_t BACKOFF_INITIAL_MS = 1000;
 inline constexpr std::uint64_t BACKOFF_MAX_MS = 60000;
 
 /** Queued TCP bytes per session above which data frames are dropped before SSL_write. */
-inline constexpr std::size_t TCP_HIGH_WATER = 256 * 1024;
+inline constexpr std::size_t TCP_HIGH_WATER = std::size_t{ 256 } * 1024;
 inline constexpr std::size_t IO_BATCH = 64;
 inline constexpr std::size_t MAX_WORKERS = 16;
 
