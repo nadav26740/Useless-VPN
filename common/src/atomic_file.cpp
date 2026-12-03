@@ -18,6 +18,8 @@ namespace vpn::file
 namespace
 {
 
+constexpr int MAX_LINKS = 40; // like the kernel's limit
+
 /** Deletes a temporary file unless it was renamed into place. */
 class TempGuard
 {
@@ -124,13 +126,16 @@ Err write(const std::string& path, std::string_view data, mode_t mode)
 	std::string target = path;
 	struct stat old = {};
 
-	if (std::filesystem::is_symlink(path, error))
+	// Followed by hand, because the file that the last link names may not exist yet.
+	for (int links = 0; std::filesystem::is_symlink(target, error); ++links)
 	{
-		target = std::filesystem::canonical(path, error).string();
-		if (error)
+		const std::filesystem::path next = std::filesystem::read_symlink(target, error);
+
+		if (error || MAX_LINKS <= links)
 		{
 			return Err::io;
 		}
+		target = (std::filesystem::path(target).parent_path() / next).string();
 	}
 	const bool exists = 0 == ::stat(target.c_str(), &old);
 	std::string temp = target + ".XXXXXX";

@@ -8,7 +8,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 ## Stage 1: shared library and OS access
 - [ ] 1 Plumbing: `log`, `ini`, `bridge`, `state_file`
 - [ ] 2 Keys and bundles: `keyfile`, `bundle`, `vpnctl keygen` and `import`
-- [ ] 3 UDP packets: `buffer`, `framing`, `replay`, `keys`, `packet`
+- [x] 3 UDP packets: `buffer`, `framing`, `replay`, `keys`, `packet`
 - [ ] 4 Control protocols: `tun_config`, `control_msg`, `line_proto`, `line_server`
 - [ ] 5 TLS session: `tls_cert`, `tls_session`
 - [ ] 6 OS access: `tun`, `netlink`, `sysctl`, `nft`, `privilege`

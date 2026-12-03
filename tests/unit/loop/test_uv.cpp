@@ -54,6 +54,16 @@ TEST(released_handles_are_closed_by_the_loop)
 	handle.reset(); // ASan reports a leak here if the close callback doesn't free it
 }
 
+TEST(loop_can_be_destroyed_after_an_early_stop)
+{
+	loop::EventLoop loop;
+	std::optional<loop::Timer> timer;
+
+	timer.emplace(loop, [] {});
+	timer.reset();
+	loop.stop(); // the destructor must still run the timer's close callback
+}
+
 TEST(make_handle_reports_failure)
 {
 	ASSERT_TRUE(nullptr == loop::make_handle<uv_tcp_t>([](uv_tcp_t*) { return UV_EINVAL; }));

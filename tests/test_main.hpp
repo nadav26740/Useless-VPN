@@ -137,6 +137,7 @@ inline int run_all()
 	for (const Case& test : cases())
 	{
 		const char* result = " OK ";
+		bool skipped = false;
 
 		failed() = false;
 		try
@@ -146,7 +147,7 @@ inline int run_all()
 		catch (const Skipped&)
 		{
 			result = "SKIP";
-			++skips;
+			skipped = true;
 		}
 		catch (const Failure&)
 		{
@@ -160,6 +161,10 @@ inline int run_all()
 		{
 			result = "FAIL";
 			++failures;
+		}
+		else if (skipped)
+		{
+			++skips;
 		}
 		std::cerr << "[" << result << "] " << test.name << "\n";
 	}

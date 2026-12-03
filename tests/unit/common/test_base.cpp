@@ -82,6 +82,18 @@ TEST(file_write_keeps_symlinks_and_leaves_no_temp_files)
 	ASSERT_EQ(2, count);
 }
 
+TEST(file_write_creates_the_target_of_a_dangling_symlink)
+{
+	const test::TempDir dir;
+
+	std::filesystem::create_symlink("real", dir.file("link"));
+	ASSERT_EQ(Err::ok, file::write(dir.file("link"), "new", 0600));
+	ASSERT_TRUE(std::filesystem::is_symlink(dir.file("link")));
+	ASSERT_EQ(std::string("new"), test::read_text(dir.file("real")));
+	std::filesystem::create_symlink("loop", dir.file("loop"));
+	ASSERT_EQ(Err::io, file::write(dir.file("loop"), "new", 0600));
+}
+
 TEST(file_failures)
 {
 	const test::TempDir dir;

@@ -36,7 +36,9 @@ EventLoop::~EventLoop()
 	{
 		std::abort();
 	}
-	uv_run(&loop_, UV_RUN_DEFAULT);
+	while (0 != uv_run(&loop_, UV_RUN_DEFAULT)) // an earlier stop() ends the first run at once
+	{
+	}
 	if (0 != uv_loop_close(&loop_))
 	{
 		std::fputs("EventLoop could not be closed\n", stderr);
