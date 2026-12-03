@@ -3,6 +3,7 @@
 #include "vpn/secret.hpp"
 #include "vpn/unique_fd.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdlib>
@@ -99,9 +100,7 @@ Err read(const std::string& path, std::size_t max_len, std::string& out)
 		return Err::io;
 	}
 	// Reserving up front avoids reallocations that would leave copies of a secret behind.
-	data.reserve(static_cast<std::size_t>(info.st_size) < max_len
-	                 ? static_cast<std::size_t>(info.st_size)
-	                 : max_len);
+	data.reserve(std::min(static_cast<std::size_t>(info.st_size), max_len) + chunk.size());
 	do
 	{
 		n = ::read(fd.get(), chunk.data(), chunk.size());

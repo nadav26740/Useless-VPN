@@ -37,6 +37,7 @@ public:
 	EventLoop(const EventLoop&) = delete;
 	EventLoop& operator=(const EventLoop&) = delete;
 
+	/** @return The libuv loop, for uv_*_init(). */
 	[[nodiscard]] uv_loop_t* get() noexcept
 	{
 		return &loop_;
@@ -89,7 +90,11 @@ HandlePtr<Handle> make_handle(Init&& init)
 class Timer
 {
 public:
-	/** @brief Creates a stopped timer. Throws std::runtime_error when libuv fails. */
+	/**
+	 * @brief Creates a stopped timer. Throws std::runtime_error when libuv fails.
+	 * @param loop Loop that runs the timer.
+	 * @param callback Called on the loop's thread. It must not throw.
+	 */
 	Timer(EventLoop& loop, std::function<void()> callback);
 
 	/**

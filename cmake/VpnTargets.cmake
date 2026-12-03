@@ -15,12 +15,12 @@ function(vpn_add_library name)
 endfunction()
 
 # vpn_add_program(<name> GLOBS <pattern>... LIBS <library>...)
-# Executable from every file matching the patterns. Skipped while no file matches.
+# Executable from every file matching the patterns. Skipped while none of them is a main.cpp.
 function(vpn_add_program name)
     cmake_parse_arguments(ARG "" "" "GLOBS;LIBS" ${ARGN})
     list(TRANSFORM ARG_GLOBS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
     file(GLOB sources CONFIGURE_DEPENDS ${ARG_GLOBS})
-    if (sources)
+    if (sources MATCHES "/main\\.cpp")
         add_executable(${name} ${sources})
         target_link_libraries(${name} PRIVATE ${ARG_LIBS})
         install(TARGETS ${name} RUNTIME DESTINATION bin)

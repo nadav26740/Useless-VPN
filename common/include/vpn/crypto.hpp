@@ -103,6 +103,7 @@ class Aead
 	};
 
 public:
+	/** @brief For create() only. @param token Proof that create() is the caller. */
 	explicit Aead(Token token) noexcept;
 
 	/**

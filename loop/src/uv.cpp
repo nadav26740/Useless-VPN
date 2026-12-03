@@ -78,6 +78,8 @@ Timer::Timer(EventLoop& loop, std::function<void()> callback)
 
 void Timer::start(std::uint64_t delay_ms, std::uint64_t repeat_ms) noexcept
 {
+	// The loop's clock stands still during callbacks, so after slow work the timer would fire early.
+	uv_update_time(uv_handle_get_loop(reinterpret_cast<uv_handle_t*>(&state_->handle)));
 	// Fails only for a closing handle or a missing callback, and neither can happen here.
 	(void)uv_timer_start(
 	    &state_->handle,

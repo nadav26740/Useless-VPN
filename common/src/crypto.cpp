@@ -42,9 +42,15 @@ Err random_bytes(std::span<std::uint8_t> out) noexcept
 {
 	if (MAX_INT_LEN < out.size())
 	{
+		wipe(out);
 		return Err::invalid;
 	}
-	return (1 == RAND_bytes(out.data(), static_cast<int>(out.size()))) ? Err::ok : Err::crypto;
+	if (1 != RAND_bytes(out.data(), static_cast<int>(out.size())))
+	{
+		wipe(out);
+		return Err::crypto;
+	}
+	return Err::ok;
 }
 
 Err sha256(ByteView in, Hash& out) noexcept
@@ -79,6 +85,7 @@ Err hkdf_expand(const SecretKey& prk, ByteView info, std::span<std::uint8_t> out
 
 	if (out.empty() || HKDF_MAX_OUT < out.size())
 	{
+		wipe(out);
 		return Err::invalid;
 	}
 	input.reserve(HASH_SIZE + info.size() + 1);

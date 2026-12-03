@@ -17,7 +17,7 @@ class UniqueFd
 public:
 	UniqueFd() noexcept = default;
 
-	/** @brief Takes ownership of fd. A negative value means "none". */
+	/** @brief Takes ownership. @param fd Descriptor. A negative value means "none". */
 	explicit UniqueFd(int fd) noexcept : fd_(fd)
 	{
 	}
@@ -43,11 +43,13 @@ public:
 		return *this;
 	}
 
+	/** @return The descriptor, or -1. */
 	[[nodiscard]] int get() const noexcept
 	{
 		return fd_;
 	}
 
+	/** @return true when it owns a descriptor. */
 	[[nodiscard]] explicit operator bool() const noexcept
 	{
 		return 0 <= fd_;
@@ -59,7 +61,7 @@ public:
 		return std::exchange(fd_, -1);
 	}
 
-	/** @brief Closes the current descriptor and takes ownership of another one. */
+	/** @brief Closes the current descriptor. @param fd The next one to own, or -1. */
 	void reset(int fd = -1) noexcept
 	{
 		const int old = std::exchange(fd_, fd);

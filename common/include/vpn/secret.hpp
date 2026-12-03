@@ -21,9 +21,10 @@ inline void wipe(std::span<std::uint8_t> memory) noexcept
 	OPENSSL_cleanse(memory.data(), memory.size());
 }
 
-/** @brief Wipes a string that held a secret, then empties it. */
+/** @brief Wipes a string that held a secret, with its unused capacity, then empties it. */
 inline void wipe(std::string& text) noexcept
 {
+	text.resize(text.capacity()); // never allocates
 	OPENSSL_cleanse(text.data(), text.size());
 	text.clear();
 }
@@ -64,26 +65,31 @@ public:
 		wipe(std::span<std::uint8_t>(bytes_));
 	}
 
+	/** @return The bytes. */
 	[[nodiscard]] std::span<std::uint8_t, N> span() noexcept
 	{
 		return bytes_;
 	}
 
+	/** @return The bytes. */
 	[[nodiscard]] std::span<const std::uint8_t, N> span() const noexcept
 	{
 		return bytes_;
 	}
 
+	/** @return Pointer to the first byte. */
 	[[nodiscard]] std::uint8_t* data() noexcept
 	{
 		return bytes_.data();
 	}
 
+	/** @return Pointer to the first byte. */
 	[[nodiscard]] const std::uint8_t* data() const noexcept
 	{
 		return bytes_.data();
 	}
 
+	/** @return N. */
 	[[nodiscard]] static constexpr std::size_t size() noexcept
 	{
 		return N;

@@ -12,7 +12,11 @@
 namespace vpn::bytes
 {
 
-/** @brief Writes an unsigned integer big-endian, sizeof(T) bytes. */
+/**
+ * @brief Writes an unsigned integer big-endian.
+ * @param out Receives sizeof(T) bytes.
+ * @param value Integer.
+ */
 template <std::unsigned_integral T>
 constexpr void put(std::uint8_t* out, T value) noexcept
 {
@@ -23,7 +27,11 @@ constexpr void put(std::uint8_t* out, T value) noexcept
 	}
 }
 
-/** @brief Reads an unsigned integer big-endian, sizeof(T) bytes. */
+/**
+ * @brief Reads an unsigned integer big-endian.
+ * @param in sizeof(T) bytes.
+ * @return The integer.
+ */
 template <std::unsigned_integral T>
 [[nodiscard]] constexpr T get(const std::uint8_t* in) noexcept
 {

@@ -4,16 +4,16 @@ Diagrams: `SRD/client/client-flow-full.mermaid` (behaviour) and `SRD/client/uml/
 
 ## 1. Threads and ownership
 
-There are two threads, and each has its own `uv_loop_t`. **A libuv handle is used only by the thread whose loop owns it.** The only shared object is `ThreadBridge`, plus the thread-safe logger.
+There are two threads, and each has its own `uv_loop_t`. **A libuv handle is used only by the thread whose loop owns it.** The only shared object is the `Bridge`, plus the thread-safe logger.
 
 | Object | Thread | Notes |
 |---|---|---|
 | `Supervisor`, state machine (`5-state.mermaid`) | main | |
 | `uv_signal_t` SIGINT, SIGTERM | main | No raw signal handlers anywhere |
-| `ControlServer` (Unix socket, vpnctl and GUI clients) | main | A command table on top of the shared `LineServer` (`LINESRV_`, `vpn_common`) |
+| `ControlServer` (Unix socket, vpnctl and GUI clients) | main | A command table on top of the shared `LineServer` from `vpn_loop` |
 | `IFingerprintPrompt` (`TtyPrompt` / `ControlSocketPrompt`) | main | TTY if `isatty(STDIN_FILENO)`, otherwise the control socket |
 | `SettingsManager`, `IConfigStore`, `Settings` | main | The network thread gets settings only through bridge commands |
-| `NetworkSetup` (tun0, routes, DNS, IPv6, kill switch, state file) | main | Owns the tun0 fd and lends it to the network thread. The state file is the shared `STATE_` module from `vpn_os` |
+| `NetworkSetup` (tun0, routes, DNS, IPv6, kill switch, state file) | main | Owns the tun0 fd and lends it to the network thread. The state file is the shared `StateFile` from `vpn_os` |
 | `BackoffPolicy` + `uv_timer_t` | main | |
 | `KnownHostsStore` | main | Main reads it for CONNECT and writes it after an accepted prompt. The network thread only gets a copy of one entry |
 | `NetEngine`, `SessionEstablisher`, `Session` | network | |
@@ -32,7 +32,7 @@ There are two threads, and each has its own `uv_loop_t`. **A libuv handle is use
 
 ## 2. Bridge messages
 
-This is the generic `Bridge` from `vpn_common` (`BRIDGE_`, shared with the server). Each direction has a ring protected by a mutex, plus a `uv_async_t` that wakes the receiving loop. The handler drains the whole ring, because `uv_async_send` calls can coalesce. Messages are `{type, payload}`, and the client defines the types below.
+This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the server. Each direction has a queue protected by a mutex, plus a `uv_async_t` that wakes the receiving loop. The receiver handles everything that is queued, because `uv_async_send` calls can coalesce. Commands and events are `std::variant` types, and the client defines the ones below.
 
 **Commands, main → network**
 
