@@ -1,0 +1,49 @@
+# ProVerif models of the login
+
+A symbolic model of the login, the first UDP keys and the UDP rekey (`SRD/docs/02-protocol.md`
+§4, §4.5 and §7), checked with [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.x.
+The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`.
+
+| File | Attacker | Every query must be |
+|---|---|---|
+| `login.pvl` | Shared part: crypto, client and server | (no queries) |
+| `login.pv` | Active network attacker who also owns an authorized key | true |
+| `login_fs.pv` | The same, and both long-term keys are stolen after the sessions end | true |
+| `login_rekey.pv` | The same, and the client's key-0 UDP keys leak after the rekey | true |
+| `login_reach.pv` | Sanity: every event can happen | **false** |
+
+`login_reach.pv` is there because a security query also holds when its event can never happen.
+ProVerif shows that an event is reachable by refuting "it never happens", so those results must
+be false.
+
+## Running
+
+Install ProVerif (`opam install proverif`, or the `proverif` package of your distribution). CMake
+finds it, joins `login.pvl` with each `login*.pv` into the build directory, and adds one CTest
+test per model:
+
+```sh
+cmake -S . -B build
+ctest --test-dir build -L proverif --output-on-failure
+```
+
+Without CMake: `cat login.pvl login.pv > /some/dir/login_all.pv && proverif /some/dir/login_all.pv`.
+
+## What the model leaves out
+
+- **TLS 1.3 is abstracted** to a Diffie-Hellman exchange, a key schedule bound to both hellos,
+  encrypted certificates and CertificateVerify signatures over the transcript. Finished messages,
+  ALPN, version and cipher negotiation, HelloRetryRequest and the TLS key update are left out.
+  TLS 1.3 itself has been analysed in depth elsewhere; the model checks how useless-vpn uses it.
+- **X25519** is an ideal Diffie-Hellman group. The code's check that refuses an all-zero shared
+  secret is not modelled.
+- **One honest client key and one server key.** Each runs an unbounded number of sessions in
+  parallel. The attacker owns one more authorized key and can make any number of their own.
+- **The host-key check** is shown with a known_hosts entry already present. A missing entry ends
+  the handshake at the same point as a different key, before the client sends its certificate.
+- **One UDP rekey per session**, and the server is modelled sending under the new key at once.
+  The grace window, key_id wrap-around, counters and the replay window are not modelled; the replay
+  window has its own unit tests and fuzz target.
+- **Identity hiding** is checked as secrecy of the client's public key. That assumes the attacker
+  doesn't already know the key from elsewhere: telling two known keys apart is not checked.
+- **Availability** is not modelled: an active attacker can always drop messages.

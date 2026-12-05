@@ -1,0 +1,50 @@
+# Security
+
+## Reporting a vulnerability
+
+Please report security problems privately to the repository owner, not in a public issue. Include
+the version or commit, what an attacker can do, and the steps to reproduce it.
+
+Only the newest commit of the `cpp20` branch is supported. The old C version on `main` is not.
+
+## What useless-vpn protects
+
+- **Content:** tunnel traffic is encrypted and authenticated. TCP uses TLS 1.3, and UDP uses
+  AES-256-GCM with keys exported from TLS and renewed by an X25519 rekey every 300 s.
+- **Both ends are authenticated:** the server by a host key pinned on the client (from the bundle,
+  or trust on first use with a fingerprint prompt), and the client by an Ed25519 key listed in the
+  server's `authorized_clients`.
+- **Forward secrecy:** stealing a long-term key later doesn't reveal traffic recorded earlier.
+- **Replays** are dropped: a 64-bit counter and a 2048-packet window on UDP, and TLS on TCP.
+- **Client identity:** the client shows its key only to a server that passed the host-key check.
+- **Leaks:** IPv6 is routed through the tunnel or blocked, and an optional kill switch blocks
+  everything else, also while reconnecting.
+
+The full threat model, with the attackers considered, the known limits and how each goal is
+checked, is in [`SRD/docs/13-threat-model.md`](SRD/docs/13-threat-model.md).
+
+## Not protected
+
+- That you use a VPN. The protocol is recognisable, and packet sizes and timing are not hidden.
+- Availability against an attacker on the network path, who can always drop packets.
+- The very first connect without a bundle, if you accept the fingerprint without comparing it.
+- Anyone with root on the client or the server.
+- Quantum attackers: there is no post-quantum key exchange.
+
+## How it is checked
+
+- `tests/proverif/`: ProVerif models of the login and the UDP rekey (authentication, secrecy,
+  forward secrecy, identity hiding).
+- `tests/fuzz/`: a libFuzzer target for every parser of untrusted input. Their saved inputs also
+  run in the normal test suite.
+- Unit tests run under AddressSanitizer and UndefinedBehaviorSanitizer, and the code is checked by
+  clang-tidy.
+
+## Handling keys
+
+- `client_key` and the server's `host_key` are 32-byte Ed25519 seeds, owned by root, mode 0600.
+  The programs refuse looser permissions.
+- A bundle from `vpnserverctl create_user` contains the user's private key. Copy it to the client
+  over a secure channel, import it with `vpnctl import`, then delete it on the server.
+- To revoke a user, run `vpnserverctl delete_user <name>`. Their live session ends at once.
+- Secrets are kept in memory that is wiped after use, and are never written to logs.

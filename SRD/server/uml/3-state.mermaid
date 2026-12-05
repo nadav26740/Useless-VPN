@@ -1,36 +1,37 @@
 ---
-title: Server connection and session states (network thread)
+title: Server connection and session states (worker)
 ---
 stateDiagram-v2
     [*] --> Accepted
-    Accepted --> Rejected : rate limit, handshakes in progress, max_clients
-    Accepted --> AwaitHello : limits OK
-    AwaitHello --> Rejected : bad version, skew, 10 s timeout
-    AwaitHello --> AwaitAuth : ServerHello sent, keys derived
-    AwaitAuth --> Rejected : not authorized, bad signature, 10 s timeout
-    AwaitAuth --> Assigning : CLIENT_AUTH valid
+    Accepted --> Refused : max_clients, handshakes in progress, per-IP rate
+    Accepted --> handshake : limits OK, ServerSession started
 
-    state Assigning {
+    handshake --> Ended : TLS error, no client certificate, 10 s timeout
+    handshake --> LoggingIn : TLS done, client key proven
+
+    state LoggingIn {
         state replace_check <<choice>>
-        [*] --> replace_check
-        replace_check --> ReplaceOld : key has a live session
+        [*] --> KeyCheck
+        KeyCheck --> UdpKeys : key in the worker's snapshot
+        UdpKeys --> replace_check : exporter secret taken, key_id 0 installed
+        replace_check --> TakeOver : key has a live session
         replace_check --> PickAddress : no live session
-        ReplaceOld --> PickAddress : old session closed, its IP reused
-        PickAddress --> [*] : pinned, lease or pool
+        TakeOver --> [*] : new generation, old one gets CLOSE NORMAL, its IP reused
+        PickAddress --> [*] : pinned, lease or lowest free
     }
 
-    Assigning --> Rejected : pool exhausted (ERROR NO_ADDRESS)
-    Assigning --> Established : TUN_CONFIG sent
+    LoggingIn --> Ended : not authorized (AUTH_FAILED), no address (NO_ADDRESS)
+    LoggingIn --> open : TUN_CONFIG sent, SESSION_UP
 
-    state Established {
+    state open {
         state transport_choice <<choice>>
         [*] --> TcpData
-        TcpData --> transport_choice : UDP_REGISTER and data seen on UDP
+        TcpData --> transport_choice : UDP_REGISTER, then data on UDP
         transport_choice --> UdpData
-        UdpData --> TcpData : FALLBACK_NOTICE or data seen on TCP
+        UdpData --> TcpData : FALLBACK_NOTICE, or data on TCP
     }
 
-    Established --> Ended : CLOSE, 40 s idle, socket error, TCP failure limit
-    Established --> Ended : kick, delete_user, reload revoked (ERROR REVOKED), replaced, shutdown
-    Rejected --> [*]
-    Ended --> [*] : IP leased to key for 5 min
+    open --> Ended : CLOSE, 40 s idle (CLOSE TIMEOUT), TLS or socket error, protocol error
+    open --> Ended : kick, delete_user, removed by reload (ERROR REVOKED), replaced (CLOSE NORMAL), shutdown (CLOSE SHUTDOWN)
+    Refused --> [*] : closed before TLS
+    Ended --> [*] : slot released by generation, IP leased to the key for 5 min, keys wiped, reaped after the callback

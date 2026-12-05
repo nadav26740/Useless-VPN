@@ -1,134 +1,145 @@
 flowchart TD
     subgraph Startup["1. Startup (main thread, as root)"]
         A1["Init logger"] --> A2{"Running as root?"}
-        A2 -- Yes --> A3["Load server.conf, host key, authorized_clients"]
+        A2 -- Yes --> A3["Load server.conf, host key (0600, root), authorized_clients"]
         A3 --> A4{"All valid?"}
-        A4 -- Yes --> A5{"Stale state file from a crash?"}
-        A5 -- Yes --> A6["Undo recorded changes: nft table, ip_forward, TUN"]
+        A4 -- Yes --> A13["Take the instance lock (flock)"]
+        A13 --> A5{"State file left by a crash?"}
+        A5 -- Yes --> A6["Undo recorded changes: nft table, ip_forward, vpns0"]
         A5 -- No --> A7
-        A6 --> A7["Create TUN vpns0: 10.8.0.1/24 (+ fd00:8::1/64 if IPv6 on), MTU, up"]
-        A7 --> A8["Save old ip_forward values, enable IPv4 (and IPv6) forwarding"]
-        A8 --> A9["nftables table useless_vpn_nat: masquerade VPN subnet(s) out of egress interface"]
-        A9 --> A10["Bind TCP 443, UDP 52550 and the admin socket"]
-        A10 --> A11["Drop to user vpnserver, keep CAP_NET_ADMIN + CAP_NET_BIND_SERVICE"]
-        A11 --> A12["Main loop: uv_signal, admin socket. Start network thread with TUN fd, sockets, authorized set"]
+        A6 --> A7["Create vpns0 (IFF_MULTI_QUEUE, one queue per worker): 10.8.0.1/24 (+ fd00:8::1/64), MTU, up"]
+        A7 --> A8["Record and enable IPv4 (and IPv6) forwarding"]
+        A8 --> A9["nftables table useless_vpn_nat: masquerade the VPN subnets, forward rules"]
+        A9 --> A10["Per worker, in order: TCP listener and UDP socket with SO_REUSEPORT, UDP BPF filter on the worker byte. Bind the admin socket"]
+        A10 --> A11["Drop to user vpnserver, keep CAP_NET_ADMIN + CAP_NET_BIND_SERVICE. No other thread exists yet"]
+        A11 --> A12["Start N workers, each with its own loop, fds, authorized snapshot. Main loop: uv_signal, admin socket"]
     end
 
-    subgraph Accept["2. Accept and handshake (network thread)"]
-        B1["New TCP connection"] --> B2{"Source IP under 5 handshakes / 10s, under 16 in progress, under max_clients?"}
-        B2 -- No --> B3["HandshakeReject SERVER_BUSY, close"]
-        B2 -- Yes --> B4["Wait for ClientHello, 10s timeout"]
-        B4 --> B5{"Version OK and skew ≤ 10s?"}
-        B5 -- No --> B6["HandshakeReject with code, close"]
-        B5 -- Yes --> B7["ServerHello signed with host key, derive keys"]
+    subgraph Accept["2. Accept and TLS (worker)"]
+        B1["Acceptor: uv_poll on the listener, accept4 up to 64"] --> B2{"Under max_clients, 16 handshakes in progress, 5 per source IP per 10 s?"}
+        B2 -- No --> B3["Close before TLS. The client retries with backoff"]
+        B2 -- Yes --> B4["ServerSession: TLS 1.3, ALPN useless-vpn/2, client certificate required"]
+        B4 --> B5{"Handshake done within 10 s?"}
+        B5 -- "No: TLS error or Sweeper timeout" --> B6["Close"]
+        B5 -- Yes --> C1
     end
 
-    subgraph Auth["3. Authenticate and assign (network thread)"]
-        C1["Wait for CLIENT_AUTH, 10s timeout"] --> C2{"client_pub authorized and signature valid?"}
-        C2 -- No --> C3["ERROR AUTH_FAILED + CLOSE"]
-        C2 -- Yes --> C4{"Key already has a live session?"}
-        C4 -- Yes --> C5["Close old session: CLOSE SHUTDOWN, take over its IP"]
-        C4 -- No --> C6{"Pinned IP, or lease still held for this key?"}
-        C6 -- Yes --> C7["Reuse that IP"]
-        C6 -- No --> C8{"Free IP in pool?"}
-        C8 -- No --> C9["ERROR NO_ADDRESS + CLOSE"]
-        C8 -- Yes --> C10["Allocate next free IP (+ IPv6 if enabled)"]
-        C5 --> C11
-        C7 --> C11
-        C10 --> C11["Register: slots[host octet], session_id = random 24 bits << 8 | slot"]
-        C11 --> C12["Send TUN_CONFIG: IPv4 /24, session_id, MTU, optional IPv6, optional DNS"]
+    subgraph Auth["3. Login, in one callback (worker)"]
+        C1{"Client key in this worker's authorized snapshot?"}
+        C1 -- No --> C3["ERROR AUTH_FAILED + CLOSE"]
+        C1 -- Yes --> C2["Take the UDP secret from the TLS exporter, install key_id 0"]
+        C2 --> C4["SessionRegistry claim, under its mutex"]
+        C4 --> C5{"Same key already live?"}
+        C5 -- Yes --> C6["Take over its slot and address with a new generation. Old session on this worker: CLOSE NORMAL now. On another worker: tell it"]
+        C5 -- No --> C7{"Pinned IP, held lease, or lowest free?"}
+        C7 -- "None free" --> C9["ERROR NO_ADDRESS + CLOSE"]
+        C7 -- Found --> C10["Slot = last octet (+ IPv6 from the host number)"]
+        C6 --> C11
+        C10 --> C11["session_id = random 16 bits, worker 8 bits, slot 8 bits. Publish slot → worker"]
+        C11 --> C12["Send TUN_CONFIG: IPv4 /24, session_id, MTU, optional IPv6, optional DNS. Post SESSION_UP"]
     end
 
-    subgraph Runtime["4. Runtime: modules on the network thread loop"]
-        subgraph TunRx["TUN reader / router"]
-            D1["uv_poll: vpns0 readable, read packets until EAGAIN"] --> D2["Destination IP → slots[last octet]"]
-            D2 --> D3{"Session found?"}
-            D3 -- No --> D4["Drop"]
-            D3 -- Yes --> D5["Seal in place, queue for the session; flush the burst"]
+    subgraph Runtime["4. Runtime: modules on each worker loop"]
+        subgraph TunRx["TunRouter"]
+            D1["uv_poll: this worker's vpns0 queue, read up to 64 packets"] --> D2["Destination IP → slot → owning worker"]
+            D2 --> D3{"Owner"}
+            D3 -- "No session" --> D4["Drop"]
+            D3 -- "This worker" --> D5["ServerSender for that session"]
+            D3 -- "Another worker" --> D6["Copy into its HandoverQueue (fixed slots, drop when full), wake it"]
         end
 
-        subgraph CliRx["Client receiver"]
-            E1["TCP frame from a session, or batched UDP datagrams → slots[session_id & 0xFF]"] --> E2["Replay check, AEAD decrypt in place"]
+        subgraph CliRx["ClientReceiver"]
+            E1["UDP: recvmmsg up to 64 (BPF sent it to this worker) → slot, full session_id compare"] --> E2["Key by key_id, replay check, AES-256-GCM open in place"]
+            E15["TCP: SSL_read → TcpFramer → data frame or control"] --> E5
             E2 --> E3{"Valid?"}
-            E3 -- No --> E4["Drop; TCP failures counted per session"]
-            E3 -- Yes --> E5["Update replay window, idle timer, UDP address if UDP"]
-            E5 --> E6{"flags bit0?"}
-            E6 -- "0: control" --> E7["Session control handler"]
-            E6 -- "1: data" --> E8{"Source IP = session's assigned IP?"}
-            E8 -- No --> E9["Drop: spoofed source"]
+            E3 -- No --> E4["Drop silently"]
+            E3 -- Yes --> E5["Update replay window, last valid time. UDP: remember the peer address (roaming)"]
+            E5 --> E6{"Kind"}
+            E6 -- "Control" --> E7["SessionControl"]
+            E6 -- "Data" --> E8{"Source IP = the session's own?"}
+            E8 -- No --> E9["Drop and count: spoofed source"]
             E8 -- Yes --> E10{"Destination is another client?"}
-            E10 -- No --> E11["Write packet to vpns0, kernel routes and NATs it"]
+            E10 -- No --> E11["Write to this worker's vpns0 queue: the kernel routes and NATs it"]
             E10 -- Yes --> E12{"allow_client_to_client?"}
             E12 -- No --> E13["Drop"]
-            E12 -- Yes --> E14["Seal for destination session, hand to Sender"]
+            E12 -- Yes --> D2
         end
 
-        subgraph Ctl["Session control handler"]
+        subgraph Ctl["SessionControl"]
             F1["HEARTBEAT → PONG"]
-            F2["REKEY → derive new keys, REKEY_ACK; switch send key at first client packet under new key; old key kept 10s"]
-            F4["UDP_REGISTER → ACK, allow UDP. UDP_PROBE → UDP_PROBE_PONG"]
-            F5["FALLBACK_NOTICE → send data on TCP. CLOSE → end session"]
+            F2["REKEY → X25519, new keys, REKEY_ACK. Keep sending with the old key until the first client packet under the new one. Already waiting: ERROR REKEY_FAILED"]
+            F4["UDP_REGISTER → UDP_REGISTER_ACK and allow UDP (test mode --no-udp: ERROR UDP_UNAVAILABLE). UDP_PROBE → UDP_PROBE_PONG"]
+            F5["FALLBACK_NOTICE → send data on TCP, log the reason. CLOSE, or ERROR with request_id 0 → end session"]
+            F6["Anything unexpected → ERROR PROTOCOL_ERROR + CLOSE"]
         end
 
-        subgraph Snd["Sender"]
-            G1["Frame for a session"] --> G2{"Control frame, or session last sent data on TCP?"}
-            G2 -- Yes --> G3{"Data and session TCP queue above high-water?"}
-            G3 -- Yes --> G4["Drop data frame"]
-            G3 -- No --> G5["TCP encapsulate; one uv_write (writev) per session per burst"]
-            G2 -- No --> G6["UDP encapsulate with session_id; one sendmmsg per burst to the sessions' last UDP addresses"]
+        subgraph Snd["ServerSender"]
+            G1["Packet or control message for a session"] --> G2{"Control, or the client last sent data on TCP?"}
+            G2 -- "Yes: UDP_PROBE_PONG" --> G6
+            G2 -- Yes --> G3{"Data and more than TCP_HIGH_WATER queued?"}
+            G3 -- Yes --> G4["Drop before SSL_write"]
+            G3 -- No --> G5["Frame into TLS; one uv_write per session per burst"]
+            G2 -- No --> G6["Seal with session_id; one sendmmsg per burst to the last UDP peer"]
         end
 
-        subgraph Tmr["Timers"]
-            H1["Per session: no valid packet for 40s"] --> H2["End session: CLOSE TIMEOUT best effort"]
-            H3["Every 30s: expire IP leases older than 5 min, prune rate counters"]
+        subgraph Tmr["Sweeper, every 1 s"]
+            H1["Handshake older than 10 s"] --> H4["Close"]
+            H2["No valid packet for 40 s"] --> H3["End session: CLOSE TIMEOUT best effort"]
+            H5["SessionKeys.expire: drop old receive keys after the 10 s grace"]
         end
     end
 
-    subgraph EndS["5. Session end (network thread)"]
-        S1["Unregister session, zeroize keys, close TCP"] --> S2["Keep IP leased to this key for 5 min"]
-        S2 --> S3["Post SESSION_DOWN to main for logs and status"]
+    subgraph EndS["5. Session end (worker)"]
+        S0["Send ERROR if any, then CLOSE"] --> S1["Release the slot by generation: a replaced session can't remove the new one"]
+        S1 --> S2["Lease the IP to this key for 5 min, wipe keys"]
+        S2 --> S4["Close TCP after the queued writes (2 s linger), destroy the session after the callback"]
+        S4 --> S3["Post SESSION_DOWN to main for logs and status"]
     end
 
     subgraph Admin["6. Admin (main thread)"]
-        M1["vpnserverctl over admin socket"] --> M2{"Command"}
-        M2 -- "status / sessions" --> M3["Query network thread, reply"]
-        M2 -- "kick key" --> M4["Send KICK to network thread → CLOSE SHUTDOWN"]
+        M1["vpnserverctl over the admin socket (0600, vpnserver)"] --> M2{"Command"}
+        M2 -- "status / sessions" --> M3["QUERY to every worker, combine the replies"]
+        M2 -- "kick name" --> M4["KICK to the owning worker → ERROR REVOKED + CLOSE"]
         M2 -- "reload" --> M5["Re-read authorized_clients"]
         M5 --> M6{"Valid?"}
-        M6 -- No --> M7["Keep old list, reply ERR"]
-        M6 -- Yes --> M8["Send new authorized set to network thread; sessions of removed keys get ERROR REVOKED + CLOSE"]
+        M6 -- No --> M7["Keep the old list, reply ERR invalid line reason"]
+        M6 -- Yes --> M8["SET_AUTHORIZED to every worker; sessions of removed keys get ERROR REVOKED + CLOSE"]
         M2 -- "create_user name" --> U1{"Name valid and unused?"}
         U1 -- No --> U2["Reply ERR"]
-        U1 -- Yes --> U3["Generate Ed25519 key pair"]
+        U1 -- Yes --> U3["Generate an Ed25519 seed"]
         U3 --> U4["Write clients/bundles/name.bundle (0600): client_key, known_hosts line, client.conf"]
-        U4 --> U5["Append 'ed25519 pub name=name' to authorized_clients (atomic), zeroize private key"]
+        U4 --> U5["Append 'ed25519 pub name=name' to authorized_clients (atomic), wipe the seed"]
         U5 --> M8
         M2 -- "delete_user name" --> U6{"User exists?"}
         U6 -- No --> U2
-        U6 -- Yes --> U7["Remove line from authorized_clients (atomic), delete bundle if still there"]
+        U6 -- Yes --> U7["Remove the line from authorized_clients (atomic), delete the bundle if still there"]
         U7 --> M8
         M2 -- "list_users" --> U8["Reply: name, fingerprint, pinned IP, online/offline, tunnel IP"]
     end
 
     subgraph Term["7. Termination (main thread, runs once)"]
-        T1["SIGINT / SIGTERM or admin 'shutdown'"] --> T2["STOP to network thread: CLOSE SHUTDOWN to every session, close handles, zeroize"]
-        T2 --> T3["Join network thread"]
-        T3 --> T4["Remove nft table, restore ip_forward, delete vpns0"]
+        T1["SIGINT / SIGTERM, admin 'shutdown', or a worker FATAL"] --> T6["Close every HandoverQueue"]
+        T6 --> T2["STOP to every worker: CLOSE SHUTDOWN to every session, close handles, wipe keys, STOPPED"]
+        T2 --> T3["Wait for STOPPED (5 s) and join the workers"]
+        T3 --> T4["Remove the nft table, restore ip_forward, delete vpns0"]
         T4 --> T5["Empty the state file, log, exit"]
     end
 
     A12 --> B1
-    B7 --> C1
-    C12 --> E1
-    C12 --> D1
-    C12 --> F1
+    A12 --> D1
+    A12 --> E1
+    A12 --> H1
+    C12 --> E15
     C12 --> G1
-    C12 --> H1
     E7 --> F1
-    E14 --> G1
     D5 --> G1
-    H2 --> S1
-    C3 --> S1
-    F5 --> S1
+    D6 -->|"Receiving worker"| G1
+    H3 --> S0
+    C3 --> S0
+    C9 --> S0
+    F5 --> S0
+    F6 --> S0
+    M4 --> S0
+    M8 --> S0
     A2 -- No --> T5
     A4 -- No --> T5

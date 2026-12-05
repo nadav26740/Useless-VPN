@@ -18,6 +18,7 @@ useless-vpn/
     ├── unit/<library>/test_<name>.cpp   # one executable each, registered as <library>.<name>
     ├── integration/     # label "integration", no root
     ├── fuzz/            # libFuzzer targets, -DVPN_FUZZ=ON with clang++
+    ├── proverif/        # ProVerif models of the login, label "proverif" when proverif is installed
     ├── e2e/             # network-namespace tests, need root
     └── bench/           # load tests, need root
 ```

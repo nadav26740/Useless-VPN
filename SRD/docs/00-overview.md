@@ -42,6 +42,7 @@ They talk only through the shared `Bridge` (`vpn_loop`): mutex-protected command
 | `09-server-architecture.md` | Server threads, sessions, address pool, data path, lifecycles |
 | `10-server-config-and-admin.md` | server.conf, authorized_clients, users and bundles, admin socket, vpnserverctl |
 | `11-server-os-integration.md` | vpns0, forwarding, NAT table, privilege drop, state file, systemd |
+| `13-threat-model.md` | Assets, attackers, security goals and how they are checked, known limits |
 
 ## Glossary
 

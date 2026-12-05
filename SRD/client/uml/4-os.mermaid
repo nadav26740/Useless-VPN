@@ -5,90 +5,98 @@ classDiagram
     direction TB
 
     class NetworkSetup {
-        -ITunDevice tun
-        -IRouteManager routes
-        -IDnsManager dns
-        -IKillSwitch kill_switch
+        -NetworkOs os
         -StateFile state
-        +recover_stale() int
-        +setup(Settings s, TunConfig cfg) int
-        +update_address(TunConfig cfg) int
-        +is_up() bool
-        +teardown(bool keep_for_kill_switch) void
+        -bool active
+        +recover(recovered, error) Err
+        +setup(Settings settings, TunConfig config, error) Err
+        +teardown(keep_for_kill_switch, error) Err
+        +apply_dns(Settings settings, error) Err
+        +apply_kill_switch(Settings settings, error) Err
+        +active() bool
+        +tun_fd() int
+        -update(settings, config, error) Err
     }
-    note for NetworkSetup "Facade used by Supervisor. setup order: snapshot, server route, tun0, def1 routes, DNS, IPv6 routed or blocked, kill switch. Spec: SRD/docs/05-os-integration.md"
+    note for NetworkSetup "Facade used by Supervisor (05-os-integration.md). Every step is recorded in the state file before it changes anything, and undo is idempotent. setup() order: server route, tun0, /1 routes, DNS, IPv6 routed or blocked, kill switch. With tun0 kept by the kill switch, setup() only updates the address"
+
+    class NetworkOs {
+        +ITunDevice tun
+        +IRouteManager routes
+        +IDnsManager dns
+        +IKillSwitch kill_switch
+    }
+    NetworkSetup *-- NetworkOs
 
     class ITunDevice {
         <<interface>>
-        +open(name, CIDR address, uint16 mtu) int
-        +read(PacketBuffer out) int
-        +write(PacketBuffer buf) int
-        +set_address(CIDR address) int
-        +fd() int
-        +close() void
+        +open(name, error)* Err
+        +fd()* int
+        +set_up(name, mtu, error)* Err
+        +add_address(name, address, error)* Err
+        +delete_address(name, address, error)* Err
+        +destroy(name, error)* Err
     }
-    class LinuxTun {
-        -int fd
-        -string ifname
-    }
-    note for LinuxTun "Lives in the shared vpn_os library. /dev/net/tun, IFF_TUN | IFF_NO_PI, non-blocking"
+    class LinuxTun
+    note for LinuxTun "os::open_tun (/dev/net/tun, IFF_TUN | IFF_NO_PI, non-blocking) and os::netlink links and addresses"
     LinuxTun ..|> ITunDevice
 
     class IRouteManager {
         <<interface>>
-        +snapshot(RouteState out) int
-        +add_host_route(IPv4 server_ip, Gateway gw) int
-        +add_def1_routes(ifname) int
-        +route_ipv6_via(ifname) int
-        +block_ipv6() int
-        +restore(RouteState state) int
+        +default_route(Route route, error)* Err
+        +add_route(Route route, error)* Err
+        +delete_route(Route route, error)* Err
+        +index_of(interface, index, error)* Err
+        +name_of(index, interface, error)* Err
     }
-    class NetlinkRouteManager {
-        -mnl_socket nl
-    }
-    NetlinkRouteManager ..|> IRouteManager
+    class NetlinkRoutes
+    note for NetlinkRoutes "os::netlink over libmnl. Never touches the original default route: two /1 routes go via tun0"
+    NetlinkRoutes ..|> IRouteManager
 
     class IDnsManager {
         <<interface>>
-        +apply(DnsList servers) int
-        +restore() int
+        +apply(servers, StateFile state, error)* Err
+        +restore(StateFile state, error)* Err
     }
-    class ResolvConfDns {
-        -string backup_path
-    }
-    note for ResolvConfDns "Backs up /etc/resolv.conf, writes tunnel DNS, restores on teardown"
+    class ResolvConfDns
+    note for ResolvConfDns "Records the resolv.conf symlink target or a backup copy, writes the tunnel DNS atomically, restores on teardown"
     ResolvConfDns ..|> IDnsManager
 
     class IKillSwitch {
         <<interface>>
-        +enable(IPv4 server_ip, ifname) int
-        +disable() int
-        +is_enabled() bool
+        +enable(KillSwitchRules rules, error)* Err
+        +disable(error)* Err
     }
-    class NftKillSwitch {
-        -string table_name
-    }
-    note for NftKillSwitch "libnftnl: own table, allow only server_ip and TUN"
+    class NftKillSwitch
+    note for NftKillSwitch "os::nft (libnftables): own table, lets traffic out only to the server ports and through tun0"
     NftKillSwitch ..|> IKillSwitch
+    class KillSwitchRules {
+        +string tun_name
+        +Ip4 server_ip
+        +uint16 tcp_port
+        +uint16 udp_port
+    }
+    IKillSwitch ..> KillSwitchRules
 
     class StateFile {
         <<shared vpn_os>>
-        -string path
-        +save(RouteState routes, string dns_backup) int
-        +load(RouteState out) bool
-        +exists() bool
-        +remove() int
+        +load() Err
+        +record(section, key, value) Err
+        +forget(section, key) Err
+        +get(section, key) optional~string~
+        +entries() vector~Entry~
+        +undo_all(undo) Err
+        +clear() Err
     }
-    class RouteState {
-        +Gateway default_gw
-        +string default_ifname
-        +RouteList saved_routes
-    }
+    note for StateFile "/var/lib/vpnclient/state, written atomically. A crashed run's entries are undone at startup (recover)"
 
-    NetworkSetup --> ITunDevice
-    NetworkSetup --> IRouteManager
-    NetworkSetup --> IDnsManager
-    NetworkSetup --> IKillSwitch
-    NetworkSetup *-- StateFile
-    StateFile ..> RouteState
-    IRouteManager ..> RouteState
+    class Route {
+        <<os::netlink>>
+        +string destination
+        +string gateway
+        +string interface
+        +bool unreachable
+    }
+    IRouteManager ..> Route
+
+    NetworkSetup --> StateFile
+    IDnsManager ..> StateFile

@@ -70,7 +70,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | S4 | Client-to-client | Blocked by default. `allow_client_to_client = true` lets the server forward between sessions internally |
 | S5 | IPv4 assignment | Fixed /24 subnet (default 10.8.0.0/24, server .1, max 253 clients), optional per-user pin `ip=` in authorized_clients, and a reconnecting key gets its leased IP back. Sessions and addresses are 256-slot arrays indexed by host number (review R6) |
 | S6 | IPv6 | Optional (`ipv6_enabled`): ULA `subnet6` (default fd00:8::/64) with NAT66 masquerade. A client's IPv6 host part is its IPv4 host number |
-| S7 | Same key reconnects | The new session replaces the old one (CLOSE SHUTDOWN to the old) and takes over its IP |
+| S7 | Same key reconnects | The new session replaces the old one (CLOSE NORMAL to the old) and takes over its IP |
 | S8 | Idle and lease | A session is ended after 40 s without a valid packet. Its IP stays leased to the key for 5 min |
 | S9 | Administration | Admin Unix socket (text lines) + `vpnserverctl`: status, sessions, kick, reload, create_user, delete_user, list_users, shutdown |
 | S10 | Abuse limits | `max_clients`, at most 16 handshakes in progress, 5 new handshakes per source IP per 10 s, 10 s per handshake. Over a limit, the server closes the connection before TLS |

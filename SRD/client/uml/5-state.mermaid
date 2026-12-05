@@ -1,28 +1,30 @@
 ---
-title: Client state machine (Supervisor)
+title: Client state machine (Supervisor), with the Session phases inside Connecting
 ---
 stateDiagram-v2
     [*] --> Startup
-    Startup --> Connecting : root OK, config OK, stale state restored
+    Startup --> Connecting : root OK, config OK, crashed run undone
     Startup --> Terminating : no root or invalid config
 
     state Connecting {
-        [*] --> TcpConnect
-        TcpConnect --> Handshake : connected
-        Handshake --> HostKeyCheck : signature and skew OK
-        HostKeyCheck --> AwaitFingerprint : unknown server
-        AwaitFingerprint --> ClientAuth : accepted via TTY or CLI
-        HostKeyCheck --> ClientAuth : key matches known_hosts
-        ClientAuth --> AwaitTunConfig : authorized
-        AwaitTunConfig --> TransportSelect : TUN_CONFIG received, tun0 IP assigned
-        TransportSelect --> [*] : TCP or UDP chosen
+        [*] --> tcp_connect
+        tcp_connect --> tls : connected
+        tls --> [*] : server not in known_hosts, handshake failed on purpose
+        tls --> tun_config_wait : server key matches, client certificate sent
+        tun_config_wait --> transport_select : TUN_CONFIG, UDP keys derived, udp_enabled
+        tun_config_wait --> [*] : TUN_CONFIG, TCP
+        transport_select --> [*] : UDP, or TCP after a refused or failed switch
     }
 
-    Connecting --> NetworkSetup : session established
-    Connecting --> Reconnecting : TCP connect failed or timed out
-    Connecting --> Terminating : handshake or auth failed, host key changed, fingerprint rejected, no TUN_CONFIG
+    Connecting --> AwaitFingerprint : FINGERPRINT_REQUEST
+    AwaitFingerprint --> Connecting : accepted on the TTY or control socket, saved
+    AwaitFingerprint --> Terminating : rejected
 
-    NetworkSetup --> Running : setup OK, or TUN kept by kill switch
+    Connecting --> NetworkSetup : SESSION_ESTABLISHED
+    Connecting --> Reconnecting : TCP or TLS failure, EOF, timeout, other ERROR or CLOSE
+    Connecting --> Terminating : HOST KEY CHANGED, AUTH_FAILED
+
+    NetworkSetup --> Running : setup OK, or tun0 kept by the kill switch and updated
     NetworkSetup --> Terminating : setup failed
 
     state Running {
@@ -30,10 +32,10 @@ stateDiagram-v2
         [*] --> transport_choice
         transport_choice --> TcpMode : TCP chosen
         transport_choice --> UdpMode : UDP chosen
-        TcpMode --> SwitchingToUdp : CLI set udp on
-        SwitchingToUdp --> UdpMode : server ACK and probe OK
-        SwitchingToUdp --> TcpMode : NACK, timeout or probe failed
-        UdpMode --> TcpMode : nothing on UDP for 30 s, or CLI set udp off
+        TcpMode --> SwitchingToUdp : set udp_enabled true
+        SwitchingToUdp --> UdpMode : UDP_REGISTER_ACK and probe pong
+        SwitchingToUdp --> TcpMode : UDP_UNAVAILABLE, timeout or no pong
+        UdpMode --> TcpMode : nothing on UDP for 30 s, or set udp_enabled false
     }
 
     Running --> Reconnecting : connection lost
@@ -45,8 +47,9 @@ stateDiagram-v2
     Terminating --> [*]
 
     note right of Reconnecting
-        connection lost = heartbeats missed, socket error,
-        server Close, rekey failed, too many TCP failures
+        connection lost = nothing on TCP for 30 s, socket or TLS error,
+        CLOSE or fatal ERROR from the server, REKEY timeout,
+        protocol error, UDP counter hard limit
     end note
     note left of Terminating
         stop request or fatal error = SIGINT/SIGTERM,

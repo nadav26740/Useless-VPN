@@ -1,0 +1,14 @@
+(* A UDP rekey recovers from leaked UDP keys: each client gives its key-0 keys away, and the packets
+   under key 1 must stay secret, because the rekey adds a fresh X25519 secret and is sent over
+   TLS, not over UDP. Every query must be true. *)
+
+query attacker(udp_c1).
+query attacker(udp_s1).
+
+process
+	new skE: skey;
+	insert authorized(pk(skA));
+	insert authorized(pk(skE));
+	out(c, pk(skS));
+	out(c, skE);
+	((!client(skA, pk(skS), true)) | (!server(skS)))

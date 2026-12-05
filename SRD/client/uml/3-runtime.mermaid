@@ -1,174 +1,205 @@
 ---
-title: Client network thread - one libuv loop running the session and the four modules
+title: Client network thread - one libuv loop running the session and its modules
 ---
 classDiagram
     direction TB
 
     class NetEngine {
-        -uv_loop_t loop
-        -uv_async_t command_wakeup
-        -Session session
-        -SessionEstablisher establisher
-        -OutgoingModule outgoing
-        -IncomingModule incoming
-        -ControlModule control
-        -Sender sender
-        -TransportManager transports
+        -EventLoop loop
+        -NetBridge bridge
         -BufferPool pool
-        +run() int
-        -on_command(NetCommand cmd) void
-        -stop(bool send_close) void
+        -NetTimings timings
+        -Settings settings
+        -unique_ptr~Session~ session
+        +start() Err
+        -on_command(net_Command command) void
+        -connect(Connect command) void
+        -start_data(StartData command) void
+        -apply(ApplySetting command) void
+        -stop(Stop command) void
+        -post(net_Event event) void
     }
-    note for NetEngine "Network thread. Every handle here belongs to this loop only. stop(): send CLOSE if asked, uv_close all handles, zeroize keys, post STOPPED"
+    note for NetEngine "Network thread. Attaches the commands channel and turns ISessionEvents into bridge events. CONNECT loads client_key and starts a new Session. A Session is destroyed only from a command handler, never inside its own callback"
 
-    class SessionEstablisher {
-        -ICrypto crypto
-        -HandshakeCodec codec
-        -ClientKeyPair client_keys
-        +start(Settings s) void
-        +on_frame(PacketBuffer frame) void
-        +on_fingerprint_answer(bool accepted) void
+    class ISessionEvents {
+        <<interface>>
+        +established(TunConfig config, DataTransport transport)* void
+        +setting_result(applied, reason)* void
+        +fingerprint(server_ip, key)* void
+        +lost(reason)* void
+        +fatal(reason)* void
     }
-    note for SessionEstablisher "Async state machine: TcpConnect, Handshake, HostKeyCheck, AwaitFingerprint, ClientAuth, AwaitTunConfig, TransportSelect"
+    NetEngine ..|> ISessionEvents
+
+    class Phase {
+        <<enumeration>>
+        tcp_connect
+        tls
+        tun_config_wait
+        transport_select
+        running
+        ended
+    }
 
     class Session {
-        +SessionKeys keys
-        +uint32 session_id
-        +Hash32 transcript
-        +TunConfig tun_config
-        +TransportKind transport
-        +PubKey32 server_pub
+        -Phase phase
+        -Timer phase_timer
+        -Timer ticker
+        -unique_ptr~TlsSession~ tls
+        -SessionKeys keys
+        -PacketCodec codec
+        -TcpTransport tcp
+        -UdpTransport udp
+        -unique_ptr~Sender~ sender
+        -unique_ptr~IncomingModule~ incoming
+        -OutgoingModule outgoing
+        -unique_ptr~ControlModule~ control
+        -TunConfig config
+        +start(settings, seed, host_key) Err
+        +start_data(tun_fd) Err
+        +set_udp(on) Err
+        +set_rekey_interval(seconds) void
+        +set_silent_drop(on) void
+        +stop(send_close, reason) void
+        +phase() Phase
+        +transport() DataTransport
     }
+    note for Session "One TCP connection and its TLS session. The first phases are the SessionEstablisher of 03 §3, each with a 10 s timeout. Unknown host key: fingerprint(). Changed key or AUTH_FAILED: fatal(). Anything else: lost(). On TUN_CONFIG it derives the UDP keys once"
+    Session --> Phase
+    Session --> ISessionEvents
+    Session ..|> IControlOutput
+    Session ..|> IIncomingSink
 
-    class ClientKeyPair {
-        -PubKey32 pub
-        -SecretKey64 secret
-        +load(path) int
-        +wipe() void
+    class TcpTransport {
+        +connect(server, on_connected, on_received, on_ended) Err
+        +write(bytes) Err
+        +queued() size_t
+        +close(linger_ms) void
     }
+    note for TcpTransport "uv_tcp. close() shuts down after the queued writes, with a linger timeout"
+    class UdpTransport {
+        +open(server, on_received) Err
+        +queue(BufferPtr datagram) void
+        +flush() void
+        +close() void
+        +is_open() bool
+    }
+    note for UdpTransport "Connected UDP socket, uv_poll + recvmmsg, sendmmsg per flush. Opened once per session: keys and counters survive UDP off and on"
 
     class OutgoingModule {
-        -uv_poll_t tun_poll
+        -HandlePtr~uv_poll_t~ poll
         -int tun_fd
-        -PacketCodec codec
-        -BufferPool pool
-        -Sender sender
-        +start(int tun_fd) int
-        -on_tun_readable() void
+        +start(tun_fd, on_packet, on_burst_done, on_fatal) Err
+        +write(packet) Err
+        +stop() void
+        +started() bool
+    }
+    note for OutgoingModule "Reads tun0 up to 64 packets per burst into pool buffers. write(): EAGAIN drops, other errors are fatal"
+
+    class IIncomingSink {
+        <<interface>>
+        +on_valid(Channel channel)* void
+        +on_packet(packet)* void
+        +on_control(Message message, Channel channel)* void
+        +on_protocol_error(reason)* void
+        +on_tls_end(reason)* void
+    }
+    class IncomingModule {
+        -TcpFramer framer
+        -uint32 session_id
+        +set_session_id(session_id) void
+        +read_frames() void
+        +on_datagram(PacketBuffer datagram, now_ms) bool
         +stop() void
     }
-    note for OutgoingModule "Reads tun0 until EAGAIN (batch up to 64), seals in place with flags bit0=1, hands the batch to Sender"
+    note for IncomingModule "TCP: SSL_read into TcpFramer. UDP: session_id check, PacketCodec open. Over UDP only UDP_PROBE_PONG is a valid control message"
+    IncomingModule --> IIncomingSink
+    IncomingModule --> PacketCodec
 
-    class IncomingModule {
-        -PacketCodec codec
-        -int tun_fd
-        -ControlModule control
-        -FailureWindow tcp_failures
-        -bool udp_silent_drop
-        +on_tcp_frame(PacketBuffer frame) void
-        +on_udp_datagram(PacketBuffer dgram) void
+    class IControlOutput {
+        <<interface>>
+        +send_tcp(Message message)* Err
+        +send_udp(Message message)* Err
+        +use_transport(DataTransport transport)* void
+        +update_tls_keys()* Err
+        +switch_done(udp_wanted, applied, reason)* void
+        +lost(reason)* void
     }
-    note for IncomingModule "Bad UDP: dropped silently if udp_silent_drop. Bad TCP: counted, limit posts CONNECTION_LOST"
-
     class ControlModule {
-        -uv_timer_t tick_timer
-        -uv_timer_t rekey_timer
-        -uv_timer_t udp_switch_timer
-        -LivenessMonitor liveness
-        -RekeyManager rekey
-        -UdpSwitch udp_switch
-        -Sender sender
-        +handle(ControlMessage msg) void
-        +apply_setting(key, value) void
-        +send(ControlMessage msg) int
+        -DataTransport transport
+        -uint64 last_tcp_ms
+        -uint64 last_udp_ms
+        -uint32 request_id
+        +on_valid(Channel channel, now_ms) void
+        +on_message(Message message, now_ms) void
+        +set_udp(on, now_ms) Err
+        +set_rekey_interval(seconds) void
+        +tick(now_ms) void
+        +transport() DataTransport
+        +switching() bool
+        +rekeying() bool
     }
+    note for ControlModule "No handles of its own: Session calls tick() every second. Liveness per channel (QUIET 10 s, DEAD 30 s), UDP switch and fallback, TLS key update and UDP rekey. set_udp() returns busy while a switch or rekey runs"
+    ControlModule --> IControlOutput
+    ControlModule --> SessionKeys
 
     class Sender {
-        -TransportManager transports
-        -PacketCodec codec
-        -BufferPool pool
-        -size_t tcp_high_water
-        -uint64 dropped_frames
-        +send_data_batch(PacketBuffer frames, size_t n) size_t
-        +send_control(PacketBuffer frame) int
-    }
-    note for Sender "One uv_write (writev) per batch on TCP, one sendmmsg per batch on UDP. Data dropped above the TCP high-water mark or on UDP EAGAIN. Control frames are never dropped"
-
-    class TransportKind {
-        <<enumeration>>
-        TCP
-        UDP
-    }
-    class TransportManager {
-        -ITransport tcp
-        -ITransport udp
-        -TransportKind active
-        +for_frame(bool is_control) ITransport
-        +set_active(TransportKind kind) void
-        +active() TransportKind
-        +close_all() void
-    }
-    note for TransportManager "Control frames use TCP, except UDP_PROBE and its pong. Data frames use the active transport"
-    class ITransport {
-        <<interface>>
-        +open(ip, port, timeout_ms, callbacks) int
-        +send_frame(PacketBuffer frame) int
-        +write_queue_size() size_t
-        +close() void
-    }
-    class TcpTransport {
-        -uv_tcp_t handle
-        -uv_timer_t connect_timer
-        -TcpFramer framer
-    }
-    class UdpTransport {
-        -uv_udp_t handle
+        -DataTransport transport
         -uint32 session_id
-        -UdpFramer framer
+        +set_session_id(session_id) void
+        +set_transport(transport) void
+        +send_control(Message message) Err
+        +send_udp_control(Message message) Err
+        +send_packet(BufferPtr packet) Err
+        +flush() Err
     }
-    TcpTransport ..|> ITransport
-    UdpTransport ..|> ITransport
+    note for Sender "The only writer. Control: framed into TLS, never dropped; UDP_PROBE sealed over UDP. TCP data dropped before SSL_write above TCP_HIGH_WATER. UDP data sealed in place; closed at the counter hard limit"
+    Sender --> TcpTransport
+    Sender --> UdpTransport
+    Sender --> PacketCodec
+    Sender --> TlsSession
 
-    class LivenessMonitor {
-        -uint64 last_rx_tcp
-        -uint64 last_rx_udp
-        +on_rx(TransportKind ch, uint64 now) void
-        +tick(bool udp_mode, uint64 now) LivenessAction
-    }
-    note for LivenessMonitor "Any valid packet counts. Quiet 10 s: HEARTBEAT / UDP_PROBE. Dead 30 s: CONNECTION_LOST / fall back to TCP"
-    class RekeyManager {
-        -ICrypto crypto
-        -SessionKeys keys
-        -EphemeralKey pending_eph
-        +due() bool
-        +start() ControlMessage
-        +on_ack(ControlMessage msg) int
+    class DataTransport {
+        <<enumeration>>
+        tcp
+        udp
     }
 
-    class BufferPool {
+    class NetTimings {
+        +connect_ms
+        +handshake_ms
+        +tun_config_ms
+        +quiet_ms
+        +dead_ms
+        +probe_timeout_ms
+        +switch_timeout_ms
+        +rekey_timeout_ms
+        +rekey_probe_ms
+        +tick_ms
+        +linger_ms
+    }
+    note for NetTimings "02 §10 values by default. Tests shorten them"
+
+    class TlsSession {
+        <<see common diagram>>
+    }
+    class SessionKeys {
         <<see common diagram>>
     }
     class PacketCodec {
         <<see common diagram>>
     }
 
-    NetEngine *-- SessionEstablisher
     NetEngine *-- Session
-    NetEngine *-- OutgoingModule
-    NetEngine *-- IncomingModule
-    NetEngine *-- ControlModule
-    NetEngine *-- Sender
-    NetEngine *-- TransportManager
-    NetEngine *-- BufferPool
-    SessionEstablisher ..> Session : fills
-    SessionEstablisher *-- ClientKeyPair
-    OutgoingModule --> Sender
-    OutgoingModule --> PacketCodec
-    IncomingModule --> PacketCodec
-    IncomingModule --> ControlModule
-    ControlModule --> Sender
-    ControlModule *-- LivenessMonitor
-    ControlModule *-- RekeyManager
-    Sender --> TransportManager
-    TransportManager o-- ITransport
-    TransportManager ..> TransportKind
+    NetEngine --> NetTimings
+    Session *-- TcpTransport
+    Session *-- UdpTransport
+    Session *-- OutgoingModule
+    Session *-- IncomingModule
+    Session *-- ControlModule
+    Session *-- Sender
+    Session *-- TlsSession
+    Session *-- SessionKeys
+    Session *-- PacketCodec
+    ControlModule --> DataTransport
+    Sender --> DataTransport

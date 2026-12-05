@@ -1,156 +1,198 @@
 ---
-title: Server network thread - one libuv loop for all sessions
+title: Server worker - one libuv loop per worker, its sessions and data path
 ---
 classDiagram
     direction TB
 
     class ServerEngine {
-        -uv_loop_t loop
-        -uv_async_t command_wakeup
+        <<planned, unit 16>>
+        -EventLoop loop
+        -WorkerContext context
         -Acceptor acceptor
-        -SessionTable sessions
-        -AddressPool pool
-        -TunRouter tun_router
+        -SessionSet sessions
+        -TunRouter router
         -ClientReceiver receiver
-        -SessionControl control
         -ServerSender sender
+        -SessionControl control
         -Sweeper sweeper
-        -AuthorizedSet authorized
-        -BufferPool buffers
-        +run() int
-        -on_command(ServerNetCommand cmd) void
-        -stop() void
+        -HandoverQueue handover
+        -BufferPool pool
+        -on_command(WorkerCommand command) void
     }
-    note for ServerEngine "Owns every handle: TCP listener, UDP socket, uv_poll on vpns0, timers. stop(): CLOSE SHUTDOWN to all sessions, close handles, zeroize, post STOPPED"
+    note for ServerEngine "One per worker thread. Gets its listener, UDP socket and vpns0 queue from main. STOP: CLOSE SHUTDOWN to every session, close handles, wipe keys, post STOPPED"
+
+    class WorkerContext {
+        +uint8 worker
+        +EventLoop loop
+        +Logger logger
+        +TlsContext tls
+        +SessionRegistry registry
+        +SessionTable table
+        +ServerSender sender
+        +ClientReceiver receiver
+        +SessionControl control
+        +SessionNetwork network
+        +AuthorizedKeys authorized
+        +SessionEvents events
+    }
+    note for WorkerContext "What every ServerSession of the worker shares. authorized is this worker's snapshot (key → name)"
 
     class Acceptor {
-        -uv_tcp_t listener
-        -RateLimiter rate
-        -PendingList pending
-        -uint16 max_in_progress
-        -on_connection() void
+        +start(listen_fd) Err
+        +stop() void
+        +paused() bool
     }
-    class RateLimiter {
-        -IpCounterMap counters
-        +allow(IPv4 src, uint64 now) bool
-        +prune(uint64 now) void
-    }
-    note for RateLimiter "Max handshakes_per_ip new handshakes per source IP per 10 s"
+    note for Acceptor "uv_poll on the listener, accept4 up to 64. begin_handshake refused: close before TLS. EMFILE, ENFILE, ENOBUFS, ENOMEM: pause 1 s"
 
-    class PendingConnection {
-        -uv_tcp_t tcp
+    class ServerSession {
+        -State state
+        -DataSession data
+        -optional~SessionPlace~ place
+        -optional~PublicKey~ key
+        -string name
+        -HandshakeTicket ticket
         -TcpFramer framer
-        -uv_timer_t timeout
-        -PendingStage stage
-        -Hash32 transcript
-        -SessionKeys keys
-        +on_frame(PacketBuffer f) void
+        -uint64 started_ms
+        +start() Err
+        +end(Ending how, Code code) void
+        +state() State
+        +data() DataSession
+        -continue_handshake() void
+        -login() void
+        -on_frame(Frame frame) void
     }
-    note for PendingConnection "AWAIT_HELLO (version and skew, no nonce cache), AWAIT_AUTH. 10 s per stage. On success becomes a Session"
-    class ServerHandshake {
-        -ICrypto crypto
-        -HandshakeCodec codec
-        -HostKey host_key
-        +answer_hello(ClientHello h, ServerHello out, SessionKeys keys) int
-        +verify_auth(ControlMessage m, Hash32 h, AuthorizedSet a) AuthorizedEntry
-    }
+    note for ServerSession "TLS handshake, then login in one callback: key check, take_udp_secret, install key_id 0, registry claim, end a replaced session, TUN_CONFIG. end(): ERROR and/or CLOSE, release the slot, close after the writes (2 s linger)"
 
-    class Session {
+    class Ending {
+        <<enumeration>>
+        quiet
+        close
+        error
+    }
+    ServerSession ..> Ending
+
+    class SessionSet {
+        +add(unique_ptr~ServerSession~ session) Err
+        +for_each(visit) void
+        +end_at(SessionPlace place, Ending how, Code code) bool
+        +set_authorized(keys) void
+        +end_all(Code code) void
+        +size() size_t
+        +reap_later(session) void
+    }
+    note for SessionSet "Owns the worker's sessions. Ended sessions are destroyed from a uv_check, never inside their own callbacks. set_authorized ends removed keys with REVOKED"
+    SessionSet o-- ServerSession
+
+    class DataSession {
         +uint32 session_id
-        +AuthorizedEntry user
-        +TunConfig tun_config
+        +Ip4 tun_ip
+        +optional~TunIp6~ tun_ip6
+        +HandlePtr~uv_tcp_t~ tcp
+        +unique_ptr~TlsSession~ tls
+        +SessionKeys keys
         +PacketCodec codec
-        +uv_tcp_t tcp
-        +TcpFramer framer
-        +SockAddr udp_peer
         +bool udp_allowed
-        +TransportKind data_transport
-        +uv_timer_t idle_timer
-        +SessionStats stats
+        +Transport transport
+        +sockaddr_in udp_peer
+        +uint64 last_valid_ms
+        +SessionCounters counters
     }
-
-    note for SessionTable "Indexed by the IPv4 host number. session_id = random 24 bits << 8 | slot. Lookup by key is a linear scan, used only at auth, kick and revoke"
-    class SessionTable {
-        -Session slots[256]
-        +add(Session s) int
-        +remove(Session s) void
-        +find_by_id(uint32 id) Session
-        +find_by_key(PubKey32 k) Session
-        +find_by_ip(IpAddr a) Session
-        +count() size_t
-    }
-
-    class AddressPool {
-        -IPv4Net24 subnet
-        -CIDR6 subnet6
-        -Bitmap256 used
-        -Lease leases[256]
-        -PubKey32 pinned[256]
-        +assign(AuthorizedEntry user) TunConfig
-        +release(Session s, uint64 now) void
-        +expire(uint64 now) void
-    }
-    note for AddressPool "Order: pinned ip= from authorized_clients, then a held lease for this key, then the lowest free address. IPv6 = subnet6 prefix + the IPv4 host part"
-
-    class TunRouter {
-        -uv_poll_t tun_poll
-        -int tun_fd
-        -on_tun_readable() void
-    }
-    note for TunRouter "Reads vpns0 until EAGAIN (batch 64), slots[last octet] lookup, seals in place, queues to ServerSender, flushes at the end of the burst. No session: drop"
-
-    class ClientReceiver {
-        +on_tcp_frame(Session s, PacketBuffer f) void
-        +on_udp_datagram(SockAddr from, PacketBuffer d) void
-        -forward_data(Session s, PacketBuffer pkt) void
-    }
-    note for ClientReceiver "Anti-spoof: source IP must equal the session's assigned IP. Client-to-client only if allow_client_to_client. Otherwise write to vpns0"
+    note for DataSession "What the data path needs. SessionTable = array of 256 DataSession pointers, indexed by slot (the last octet)"
+    ServerSession *-- DataSession
 
     class SessionControl {
-        +handle(Session s, ControlMessage m) void
-        -check_setting(key, value) bool
+        +on_tcp(DataSession session, Message message) ControlResult
+        +on_udp(DataSession session, Message message) void
     }
+    note for SessionControl "HEARTBEAT → PONG. REKEY → REKEY_ACK, or REKEY_FAILED while the last one is unconfirmed. UDP_REGISTER → ACK, or UDP_UNAVAILABLE. UDP_PROBE → pong if UDP is allowed. FALLBACK_NOTICE → TCP. CLOSE, ERROR 0 → close"
+    class ControlResult {
+        <<enumeration>>
+        keep
+        close
+        protocol_error
+        failed
+    }
+    SessionControl ..> ControlResult
 
-    note for ServerSender "Per burst: one uv_write (writev) per session on TCP, one sendmmsg for all UDP frames"
-    class ServerSender {
-        -uv_udp_t udp
-        -size_t tcp_high_water
-        +queue_data(Session s, PacketBuffer f) bool
-        +flush_burst() void
-        +send_control(Session s, ControlMessage m) int
+    class ClientReceiver {
+        +start(loop, udp_fd, tun_fd, on_control, ...) Err
+        +stop() void
+        +on_tcp_data(DataSession session, packet) void
+        +on_datagram(BufferPtr datagram, source, now_ms) void
+        +forward(DataSession session, BufferPtr packet) void
     }
+    note for ClientReceiver "UDP: recvmmsg, slot → full session_id compare → open. Anti-spoof: source_is_own. destination_slot: another client is forwarded only with allow_client_to_client. Everything else to vpns0"
+
+    class TunRouter {
+        +start(loop, tun_fd, on_fatal) Err
+        +stop() void
+        +route(BufferPtr packet) bool
+        +deliver_handover(packet) bool
+        +flush() void
+    }
+    note for TunRouter "Reads up to 64 packets from this worker's vpns0 queue. Slot → owning worker (SlotOwners, lock-free): own session → ServerSender, another worker → its HandoverQueue"
+
+    class ServerSender {
+        +send_packet(DataSession session, BufferPtr packet) bool
+        +send_control(DataSession session, Message message) Err
+        +send_control_udp(DataSession session, Message message, BufferPtr buffer) Err
+        +write_now(DataSession session) void
+        +flush() void
+    }
+    note for ServerSender "Sends on the channel the client last used. TCP: TCP_HIGH_WATER check before SSL_write, one uv_write per session per burst. UDP: one sendmmsg per burst"
+
+    class HandoverQueue {
+        +attach(loop, handler) Err
+        +push(packet) bool
+        +close() void
+        +detach() void
+    }
+    note for HandoverQueue "One per worker, one mutex. Fixed-size slots with their own storage: pool buffers never cross threads. Full: drop"
 
     class Sweeper {
-        -uv_timer_t sweep_timer
-        +on_tick() void
+        +start() void
+        +stop() void
+        +sweep(now_ms) void
     }
-    note for Sweeper "Every 30 s: expire leases, prune rate counters"
+    note for Sweeper "Every 1 s: handshakes older than 10 s, sessions idle for 40 s (CLOSE TIMEOUT), SessionKeys.expire"
 
-    class AuthorizedSet {
-        <<snapshot from main>>
-        +find(PubKey32 k) AuthorizedEntry
+    class SessionRegistry {
+        +begin_handshake(address, now_ms) HandshakeTicket
+        +claim(key, worker, now_ms, Claim out) Err
+        +release(slot, generation, now_ms) void
+        +find(key) optional~SessionPlace~
+        +set_pins(clients) void
+        +owners() SlotOwners
     }
+    note for SessionRegistry "Shared by all workers, one mutex, taken only to connect, leave, and for admin queries. claim: pinned IP, held lease, lowest free. Same key: take over with a new generation"
+    class AddressPool
+    class RateLimiter {
+        +allow(address, now_ms) bool
+        +prune(now_ms) void
+    }
+    note for RateLimiter "handshakes_per_ip per source IP per 10 s"
+    class SlotOwners {
+        +set(slot, worker) void
+    }
+    note for SlotOwners "array of 256 atomic uint8: slot → worker, read by the data path without a lock"
+    SessionRegistry *-- AddressPool
+    SessionRegistry *-- RateLimiter
+    SessionRegistry *-- SlotOwners
 
+    ServerEngine *-- WorkerContext
     ServerEngine *-- Acceptor
-    ServerEngine *-- SessionTable
-    ServerEngine *-- AddressPool
+    ServerEngine *-- SessionSet
     ServerEngine *-- TunRouter
     ServerEngine *-- ClientReceiver
-    ServerEngine *-- SessionControl
     ServerEngine *-- ServerSender
+    ServerEngine *-- SessionControl
     ServerEngine *-- Sweeper
-    ServerEngine --> AuthorizedSet
-    Acceptor *-- RateLimiter
-    Acceptor o-- PendingConnection
-    PendingConnection --> ServerHandshake
-    PendingConnection ..> Session : becomes
-    SessionTable o-- Session
-    TunRouter --> SessionTable
-    TunRouter --> ServerSender
-    ClientReceiver --> SessionTable
-    ClientReceiver --> SessionControl
+    ServerEngine *-- HandoverQueue
+    ServerSession --> WorkerContext
+    WorkerContext --> SessionRegistry
+    Acceptor --> SessionSet
+    Acceptor --> SessionRegistry
     ClientReceiver --> ServerSender
-    SessionControl --> ServerSender
-    Sweeper --> AddressPool
-    Sweeper --> Acceptor
-    Sweeper --> RateLimiter
+    TunRouter --> ServerSender
+    TunRouter --> HandoverQueue
+    Sweeper --> SessionSet

@@ -39,7 +39,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 - With no traffic, the client sends HEARTBEAT after `QUIET` and gets PONG. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD` (the test shortens QUIET and DEAD through a test-only hook).
 - A rekey happens when the interval is set to 1 s, and traffic keeps flowing, including UDP data sent right after REKEY_ACK.
 - The UDP switch works, and fallback happens with `--no-udp`.
-- A second client with the same key replaces the first, and the first sees CLOSE SHUTDOWN.
+- A second client with the same key replaces the first, and the first sees CLOSE NORMAL.
 - TUN_CONFIG carries the pushed DNS list when configured.
 
 This works because tun0 sits behind `ITunDevice` and the server's side is behind the same interface.

@@ -1,14 +1,14 @@
 ---
-title: Client lifecycle - main thread, thread bridge, network thread entry points
+title: Client lifecycle - main thread, bridge messages, network thread entry point
 ---
 classDiagram
     direction TB
 
     class App {
+        <<planned, unit 17>>
         +main(argc, argv) int
-        -build() Supervisor
     }
-    note for App "Composition root: creates every object and injects interfaces"
+    note for App "Composition root in client/src/main.cpp: creates every object and injects the interfaces"
 
     class ClientState {
         <<enumeration>>
@@ -21,105 +21,98 @@ classDiagram
     }
 
     class Supervisor {
-        -uv_loop_t loop
+        <<planned, unit 17>>
+        -EventLoop loop
         -ClientState state
-        -bool terminating
-        -uv_signal_t sigint
-        -uv_signal_t sigterm
-        -uv_timer_t backoff_timer
+        -HandlePtr~uv_signal_t~ sigint
+        -HandlePtr~uv_signal_t~ sigterm
+        -Timer backoff_timer
         +run() int
-        -on_signal(int signo) void
-        -on_net_event(NetEvent ev) void
-        -on_control_command(ControlCommand cmd) void
+        -on_event(net_Event event) void
         -connect() void
         -reconnect(reason) void
         -terminate(reason) void
     }
-    note for Supervisor "Main thread. Owns the main libuv loop: signals, control socket, backoff timer, events from the network thread. Runs NetworkSetup. terminate() runs once"
+    note for Supervisor "Main thread. Owns the main loop: signals, control socket, backoff timer, events from the network thread. Runs NetworkSetup. terminate() runs once. States in 5-state.mermaid"
 
-    class ThreadBridge {
-        -mutex lock
-        -CommandRing to_net
-        -EventRing to_main
-        -uv_async_t net_wakeup
-        -uv_async_t main_wakeup
-        +send_command(NetCommand cmd) void
-        +post_event(NetEvent ev) void
-        +drain_commands(NetCommand out) bool
-        +drain_events(NetEvent out) bool
+    class NetBridge {
+        +Channel~net_Command~ commands
+        +Channel~net_Event~ events
     }
-    note for ThreadBridge "The shared Bridge from vpn_common, with the client message types below"
+    note for NetBridge "loop::Bridge from vpn_loop with the client's messages (net_messages.hpp)"
 
-    class NetCommandType {
-        <<enumeration>>
-        CONNECT
-        FINGERPRINT_ANSWER
-        START_DATA
-        APPLY_SETTING
-        STOP
+    class net_Command {
+        <<variant>>
+        Connect(settings, key_owner, optional host_key)
+        StartData(tun_fd)
+        ApplySetting(key, value)
+        Stop(send_close, reason)
     }
-    class NetEventType {
-        <<enumeration>>
-        FINGERPRINT_REQUEST
-        SESSION_ESTABLISHED
-        SETTING_RESULT
-        CONNECTION_LOST
-        FATAL
-        STOPPED
+    class net_Event {
+        <<variant>>
+        FingerprintRequest(server_ip, key)
+        SessionEstablished(TunConfig, DataTransport)
+        SettingResult(key, applied, reason)
+        ConnectionLost(reason)
+        Fatal(reason)
+        Stopped
     }
+    NetBridge ..> net_Command
+    NetBridge ..> net_Event
 
     class ControlServer {
-        -uv_pipe_t listener
-        -string socket_path
-        -ControlClient clients
-        +open() int
-        +reply(ControlClient c, string line) void
-        +broadcast_event(string line) void
-        +close() void
+        <<planned, unit 17>>
+        -LineServer server
+        +open() Err
+        +broadcast_event(line) void
     }
-    note for ControlServer "Command table on the shared LineServer. Serves vpnctl and GUI clients. Protocol: SRD/docs/04-config-and-control.md"
-    class ControlCommand {
-        +ControlCommandType type
-        +string key
-        +string value
-        +ControlClient origin
-    }
+    note for ControlServer "Command table on the shared LineServer. Serves vpnctl and GUI clients (04-config-and-control.md §4). Socket 0600"
 
     class IFingerprintPrompt {
         <<interface>>
-        +ask(server_ip, fingerprint, callback) void
+        +ask(server, key, PromptDone done)* Err
+        +cancel()* void
+        +pending()* bool
     }
     class TtyPrompt {
-        -uv_tty_t tty
+        -HandlePtr~uv_poll_t~ stdin_poll
     }
     class ControlSocketPrompt {
-        -ControlServer server
+        -function broadcast
     }
     note for ControlSocketPrompt "No TTY: broadcasts EVENT fingerprint, waits for 'fingerprint accept|reject'"
     TtyPrompt ..|> IFingerprintPrompt
     ControlSocketPrompt ..|> IFingerprintPrompt
 
     class SettingsManager {
-        -SettingsRegistry registry
         -IConfigStore store
+        -ini_Document document
         -Settings current
-        -PendingChange pending
-        +request(key, value, ControlClient origin) ChangeResult
-        +on_result(NetEvent ev) void
+        +load(FileError error) Err
+        +settings() Settings
+        +get(name, value) Err
+        +check(name, value, reason) SettingDescriptor
+        +apply(name, value, reason) Err
     }
+    class IConfigStore {
+        <<interface>>
+        +load(document, error_line)* Err
+        +save(document)* Err
+    }
+    class FileConfigStore
+    FileConfigStore ..|> IConfigStore
+    SettingsManager --> IConfigStore
 
     class BackoffPolicy {
-        -uint32 current_ms
-        -uint32 max_ms
-        +next_delay() uint32
+        +next_delay_ms() uint64
         +reset() void
     }
+    note for BackoffPolicy "1 s doubling to 60 s, each delay a random 50-100%"
 
-    class NetworkThread {
-        -uv_thread_t thread
-        -NetEngine engine
-        +start() int
-        +join() void
+    class KnownHostsStore {
+        +lookup(server, optional~PublicKey~ key) Err
+        +accept(server, key) Err
+        +path() string
     }
 
     class NetEngine {
@@ -128,25 +121,16 @@ classDiagram
     class NetworkSetup {
         <<see OS diagram>>
     }
-    class KnownHostsStore {
-        -string path
-        +lookup(server_ip, PubKey32 out) bool
-        +add(server_ip, PubKey32 key) int
-    }
 
     App --> Supervisor : creates
     Supervisor --> ClientState
-    Supervisor *-- ThreadBridge
+    Supervisor *-- NetBridge
     Supervisor *-- ControlServer
     Supervisor --> SettingsManager
     Supervisor --> BackoffPolicy
     Supervisor --> NetworkSetup
-    Supervisor --> NetworkThread
     Supervisor --> IFingerprintPrompt
     Supervisor --> KnownHostsStore
-    ControlServer ..> ControlCommand
-    ThreadBridge ..> NetCommandType
-    ThreadBridge ..> NetEventType
-    NetworkThread *-- NetEngine
-    NetEngine --> ThreadBridge
-    ControlSocketPrompt --> ControlServer
+    Supervisor --> NetEngine : runs on the network thread (std::thread)
+    NetEngine --> NetBridge
+    ControlSocketPrompt ..> ControlServer : broadcast

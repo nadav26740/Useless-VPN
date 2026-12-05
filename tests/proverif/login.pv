@@ -1,0 +1,36 @@
+(* Main properties, against an active network attacker who also owns an authorized client key
+   (skE). Every query must be true. *)
+
+(* The client is connected only to the server whose key it knows, in a session that server
+   accepted with the same exporter secret: so they derive the same UDP keys. *)
+query pc: pkey, ps: pkey, k: key;
+	inj-event(ClientConnected(pc, ps, k)) ==> inj-event(ServerAccepts(pc, ps, k)).
+
+(* The server accepts the honest client's key only when that client ran this session with it. *)
+query ps: pkey, k: key;
+	inj-event(ServerAccepts(pk(skA), ps, k)) ==> inj-event(ClientSentCert(pk(skA), ps, k)).
+
+(* A forged AUTH_FAILED can't make the client terminate. *)
+query pc: pkey, ps: pkey;
+	event(ClientAuthFailed(pc, ps)) ==> event(ServerRejected(pc, ps)).
+
+(* Both sides agree on the keys after a UDP rekey. *)
+query pc: pkey, ps: pkey, k1: key, k2: key;
+	inj-event(ClientRekeyed(pc, ps, k1, k2)) ==> inj-event(ServerRekeyed(pc, ps, k1, k2)).
+
+(* Identity hiding: a server that fails the host-key check never learns the client's key. *)
+query attacker(pk(skA)).
+
+(* Tunnel packets stay secret under the first keys and under the rekeyed ones. *)
+query attacker(udp_c0).
+query attacker(udp_s0).
+query attacker(udp_c1).
+query attacker(udp_s1).
+
+process
+	new skE: skey;
+	insert authorized(pk(skA));
+	insert authorized(pk(skE));
+	out(c, pk(skS));
+	out(c, skE);
+	((!client(skA, pk(skS), false)) | (!server(skS)))

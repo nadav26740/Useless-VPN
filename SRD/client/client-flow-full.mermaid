@@ -1,118 +1,134 @@
 flowchart TD
     subgraph Startup["1. Startup (main thread)"]
-        A1["Init logger with defaults"] --> A0{"Running as root or CAP_NET_ADMIN?"}
+        A1["Init logger to stderr"] --> A0{"Running as root or CAP_NET_ADMIN?"}
         A0 -- Yes --> A2["Load config file"]
         A2 --> A3{"Config valid?"}
-        A3 -- Yes --> A4["Apply settings: log level, ports, UDP mode, MTU, kill_switch, udp_silent_drop"]
+        A3 -- Yes --> A4["Apply settings: log level, ports, UDP mode, kill_switch, udp_silent_drop, rekey_interval_s"]
         A4 --> A5["Main libuv loop: uv_signal SIGINT/SIGTERM, control socket for CLI and GUI"]
-        A5 --> A6{"Stale state file from a crash?"}
-        A6 -- Yes --> A7["Restore saved routes, DNS, IPv6, remove kill switch rules"]
-        A6 -- No --> A8["Start network thread with its own libuv loop"]
+        A5 --> A6{"State file left by a crash?"}
+        A6 -- Yes --> A7["Undo its steps: routes, DNS, IPv6, kill switch rules, tun0"]
+        A6 -- No --> A8["Start network thread with its own libuv loop (NetEngine)"]
         A7 --> A8
     end
 
-    subgraph Connect["2. Connect (network thread)"]
-        C1["Main sends CONNECT. Open TCP to server_ip:tcp_port, connect timeout"] --> C2{"Connected?"}
-        C2 -- Yes --> C3["Handshake: key exchange"] --> C4{"Success?"}
-        C4 -- Yes --> C5{"Server in the known_hosts entry passed with CONNECT?"}
-        C5 -- Yes --> C17{"server_pub matches that entry?"}
+    subgraph Connect["2. Connect (network thread, Session phases)"]
+        C1["Main sends CONNECT: settings, key owner, known_hosts entry. Load client_key (0600, root).<br/>Phase tcp_connect: TCP to server_ip:tcp_port, 10 s"] --> C2{"Connected?"}
+        C2 -- Yes --> C3["Phase tls: TLS 1.3 handshake, ALPN useless-vpn/2, 10 s"]
+        C3 --> C5{"Verify callback: known_hosts entry passed with CONNECT?"}
+        C5 -- Yes --> C17{"Server key matches it?"}
         C17 -- No --> C18("Post FATAL: HOST KEY CHANGED")
-        C5 -- No --> C19["Post FINGERPRINT_REQUEST. Main: prompt on TTY or CLI/GUI, save on accept"]
+        C5 -- No --> C19["Fail the handshake. Post FINGERPRINT_REQUEST.<br/>Main: prompt on TTY or control socket, save on accept, CONNECT again"]
         C19 --> C20{"Accepted?"}
-        C17 -- Yes --> C21["Send CLIENT_AUTH"]
-        C20 -- Yes --> C21
-        C21 --> C6{"Authorized?"}
-        C6 -- Yes --> C15["Wait for TUN_CONFIG: tun0 IPv4, optional IPv6, session_id, optional DNS"]
-        C15 --> C16{"TUN_CONFIG received in time?"}
-        C16 -- Yes --> C7{"UDP enabled in config?"}
-        C7 -- Yes --> C8["Open UDP socket, send UDP_REGISTER over TCP"] --> C9{"Server ACK?"}
-        C9 -- Yes --> C11["UDP probe: UDP_PROBE over UDP, wait for pong"] --> C12{"Pong received?"}
+        C20 -- Yes --> C1
+        C17 -- Yes --> C21["TLS sends the client certificate"]
+        C21 --> C4{"Handshake done?"}
+        C4 -- Yes --> C15["Phase tun_config_wait, 10 s"]
+        C15 --> C6{"First control message"}
+        C6 -- "ERROR AUTH_FAILED" --> C23("Post FATAL: AUTH_FAILED")
+        C6 -- "Other ERROR, CLOSE, EOF, timeout" --> C24("Post CONNECTION_LOST")
+        C6 -- TUN_CONFIG --> C16["Derive the UDP keys once from the TLS exporter, key_id 0"]
+        C16 --> C7{"udp_enabled and UDP socket opens?"}
+        C7 -- Yes --> C8["Phase transport_select: UDP_REGISTER over TCP"] --> C9{"UDP_REGISTER_ACK?"}
+        C9 -- Yes --> C11["UDP_PROBE over UDP, wait for UDP_PROBE_PONG, 3 s"] --> C12{"Pong received?"}
         C12 -- Yes --> C13["Active transport = UDP"]
-        C9 -- No --> C10["Active transport = TCP, log failure, send FALLBACK_NOTICE"]
+        C9 -- "ERROR UDP_UNAVAILABLE or timeout" --> C10["Active transport = TCP, log it, send FALLBACK_NOTICE"]
         C12 -- No --> C10
         C7 -- No --> C14["Active transport = TCP"]
-        C13 --> C22["Post SESSION_ESTABLISHED to main"]
+        C13 --> C22["Phase running. Post SESSION_ESTABLISHED to main"]
         C10 --> C22
         C14 --> C22
     end
 
     subgraph Net["3. Network setup (main thread)"]
-        N0{"tun0 still up from previous session?"}
-        N0 -- No --> N1["Save original routes, DNS to state file"]
-        N1 --> N2["Add route: server_ip via original gateway"]
-        N2 --> N3["Create tun0 via /dev/net/tun, set server-assigned IPv4 (+ IPv6) and MTU"]
-        N3 --> N4["Set default route via tun0, netlink"]
-        N4 --> N5["DNS: own dns_servers, else server-pushed list, else unchanged"]
+        N0{"tun0 still up from the previous session (kill switch)?"}
+        N0 -- No --> N1["Record each step in the state file before doing it"]
+        N1 --> N2["Add route: server_ip via the original gateway"]
+        N2 --> N3["Create tun0 via /dev/net/tun, set the assigned IPv4 (+ IPv6) and MTU"]
+        N3 --> N4["Routes 0.0.0.0/1 and 128.0.0.0/1 via tun0, netlink"]
+        N4 --> N5["DNS: own dns_servers, else the pushed list, else unchanged"]
         N5 --> N6["IPv6: ::/1 and 8000::/1 via tun0 if IPv6 assigned, else unreachable routes"]
         N6 --> N7{"kill_switch on?"}
         N7 -- Yes --> N8["nftables: allow only server_ip and tun0"] --> N9{"Setup OK?"}
         N7 -- No --> N9
-        N9 -- Yes --> N10["Send START_DATA with tun0 fd to network thread"]
-        N0 -- Yes --> N11{"Assigned IP same as current tun0?"}
+        N9 -- Yes --> N10["Send START_DATA with the tun0 fd to the network thread"]
+        N0 -- Yes --> N11{"Assigned IP same as tun0's?"}
         N11 -- Yes --> N10
-        N11 -- No --> N12["Update tun0 address to the newly assigned IP"] --> N10
+        N11 -- No --> N12["update_address: new address, routes again"] --> N10
     end
 
     subgraph Runtime["4. Runtime: modules on the network thread loop"]
-        subgraph Out["Outgoing module"]
-            O1["uv_poll: tun0 readable, read packets until EAGAIN"] --> O2{"Read error?"}
+        subgraph Out["OutgoingModule"]
+            O1["uv_poll: tun0 readable, read up to 64 packets until EAGAIN"] --> O2{"Read error?"}
             O2 -- Yes --> O9("Post FATAL: TUN error")
-            O2 -- No --> O3["Header: flags bit0=1, key_id, counter++"]
-            O3 --> O4["AEAD encrypt in place, header as AAD"]
-            O4 --> O5["Hand the batch (up to 64) to Sender"] --> O1
+            O2 -- No --> O5["Hand each packet to Sender, flush after the burst"] --> O1
         end
 
-        subgraph Snd["Sender module"]
-            S1["Frame from Outgoing or Control"] --> S2{"Control frame, or transport TCP?"}
-            S2 -- Yes --> S9{"Data frame and TCP write queue above high-water mark?"}
-            S9 -- Yes --> S10["Drop data frame, count it"]
-            S9 -- No --> S3["TCP encapsulate: u16 length + frame"] --> S4["One uv_write per batch on TCP (writev)"]
-            S2 -- No --> S5["UDP encapsulate: session_id + frame"] --> S6["One sendmmsg per batch, drop unsent"]
-            S4 --> S7{"Write error?"}
+        subgraph Snd["Sender (the only writer)"]
+            S1["Packet from Outgoing, or control message"] --> S2{"Control message?"}
+            S2 -- "Yes: UDP_PROBE" --> S5
+            S2 -- "Yes: any other" --> S3
+            S2 -- "No: packet" --> S11{"Transport"}
+            S11 -- TCP --> S9{"More than TCP_HIGH_WATER queued?"}
+            S9 -- Yes --> S10["Drop the packet before SSL_write"]
+            S9 -- No --> S3["Frame u16 len + type, SSL_write, one uv_write per flush"]
+            S11 -- UDP --> S12{"Counter at the hard limit 2^28?"}
+            S12 -- Yes --> S8
+            S12 -- No --> S5["Seal in place: header flags, key_id, counter as AAD; session_id in front"]
+            S5 --> S6["Queue, one sendmmsg per flush, drop on EAGAIN"]
+            S3 --> S7{"Write error?"}
             S6 --> S7
             S7 -- Yes --> S8("Post CONNECTION_LOST")
         end
 
-        subgraph In["Incoming module"]
-            I1["uv_read on TCP, or batched uv_udp_recv (recvmmsg)"] --> I2["Decapsulate: TCP unframe or UDP session_id check"]
-            I1 -- "Socket error or EOF" --> I8("Post CONNECTION_LOST")
-            I2 --> I3["Replay window check, no update yet"]
-            I3 --> I4["AEAD decrypt in place and verify"] --> I5{"Valid?"}
-            I5 -- No --> I6{"From UDP and udp_silent_drop on?"}
-            I6 -- "Yes: drop silently" --> I1
-            I6 -- No --> I7{"Too many TCP failures?"}
-            I7 -- No --> I1
-            I7 -- Yes --> I8
-            I5 -- Yes --> I9["Update replay window"] --> I10{"flags bit0?"}
-            I10 -- "1: tunnel" --> I11["Write packet to tun0"] --> I1
-            I10 -- "0: control" --> I12{"Control message type"}
-            I12 -- "Replies: pong, rekey ACK, settings ACK/NACK, UDP ACK or ERROR, UDP pong" --> I13["Call Control module"] --> I1
+        subgraph In["IncomingModule"]
+            I1["TCP: uv_read, SSL_read, TcpFramer"] --> I2{"Frame valid?"}
+            I1 -- "TLS error or EOF" --> I8("Post CONNECTION_LOST")
+            I2 -- No --> I14["Send ERROR PROTOCOL_ERROR + CLOSE"] --> I8
+            I2 -- "Data frame" --> I11["Write packet to tun0, drop on EAGAIN"]
+            I2 -- "Control frame" --> I12{"Control message"}
             I12 -- "CLOSE, or ERROR with request_id 0" --> I8
+            I12 -- "PONG, REKEY_ACK, UDP_REGISTER_ACK, ERROR with request_id" --> I13["ControlModule"]
+            I12 -- "Unexpected" --> I14
+
+            U1["UDP: uv_poll, recvmmsg into pool buffers"] --> U2["session_id check, key by key_id, replay window check"]
+            U2 --> U4["AES-256-GCM open in place"] --> U5{"Valid?"}
+            U5 -- "No: drop (logged unless udp_silent_drop)" --> U1
+            U5 -- Yes --> U9["Update replay window"] --> U10{"flags bit0?"}
+            U10 -- "1: tunnel" --> I11
+            U10 -- "0: UDP_PROBE_PONG" --> I13
+            U10 -- "0: anything else" --> U1
         end
 
-        subgraph Ctl["Control module"]
-            K1["1s tick: time since last valid packet, per channel"] --> K2{"TCP quiet 30s?"}
+        subgraph Ctl["ControlModule"]
+            K1["1 s tick: time since the last valid receive, per channel"] --> K2{"TCP quiet 30 s?"}
             K2 -- Yes --> K15("Post CONNECTION_LOST")
-            K2 -- No --> K25{"TCP quiet 10s?"}
+            K2 -- No --> K25{"TCP quiet 10 s?"}
             K25 -- Yes --> K26["Send HEARTBEAT"] --> K24
-            K25 -- No --> K24{"UDP mode and UDP quiet 30s?"}
-            K24 -- Yes --> K22["Fall back to TCP, log failure, send FALLBACK_NOTICE"]
-            K24 -- No --> K27{"UDP mode and UDP quiet 10s?"}
+            K25 -- No --> K24{"UDP mode and UDP quiet 30 s?"}
+            K24 -- Yes --> K22["Fall back to TCP, send FALLBACK_NOTICE TIMEOUT"] --> K1
+            K24 -- No --> K27{"UDP mode and UDP quiet 10 s?"}
             K27 -- Yes --> K28["Send UDP_PROBE"] --> K1
             K27 -- No --> K1
 
-            K3["Rekey interval (local) or counter near limit: send REKEY"] --> K16{"REKEY_ACK?"}
-            K16 -- Yes --> K17["Switch to new key_id, counter = 0, keep old key for grace window"]
-            K16 -- "No or timeout" --> K15
+            K3["rekey_interval_s, or a counter at 2^27"] --> K31["TLS key update (SSL_key_update)"]
+            K31 --> K32{"UDP mode and the last UDP rekey confirmed?"}
+            K32 -- No --> K3
+            K32 -- Yes --> K33["Send REKEY: new key_id, fresh X25519 public key"] --> K16{"Reply within 10 s?"}
+            K16 -- "ERROR REKEY_FAILED" --> K34["Retry after 10 s"] --> K3
+            K16 -- "Timeout" --> K15
+            K16 -- REKEY_ACK --> K17["New keys = HKDF(SHA256(old keys), X25519 secret).<br/>Send with the new key, counter 0, probe every 1 s"]
+            K17 --> K35["First packet under the new key: confirmed. Drop the old receive key 10 s later"] --> K3
 
-            K4["APPLY_SETTING udp_enabled from main"] --> K19{"Turning UDP on?"}
-            K19 -- Yes --> K9["Open UDP socket, UDP_REGISTER over TCP"] --> K7{"UDP_REGISTER_ACK in time?"}
-            K7 -- "ERROR UDP_UNAVAILABLE or timeout" --> K8["Post SETTING_RESULT rejected"]
-            K7 -- Yes --> K20["UDP probe: UDP_PROBE, wait for pong"]
+            K4["APPLY_SETTING udp_enabled from main"] --> K36{"A switch or rekey running?"}
+            K36 -- Yes --> K37["Reject: busy"] --> K8
+            K36 -- No --> K19{"Turning UDP on?"}
+            K19 -- Yes --> K9["Open the UDP socket if needed, UDP_REGISTER over TCP"] --> K7{"UDP_REGISTER_ACK in time?"}
+            K7 -- "ERROR UDP_UNAVAILABLE or timeout" --> K30
+            K7 -- Yes --> K20["UDP_PROBE, wait for the pong"]
             K20 --> K21{"Pong in time?"}
-            K21 -- No --> K30["Close UDP, stay on TCP, send FALLBACK_NOTICE"] --> K8
-            K21 -- Yes --> K10["Active transport = UDP, Sender uses it from next frame"]
-            K19 -- "No: turning off" --> K29["Send FALLBACK_NOTICE, active transport = TCP"] --> K11
+            K21 -- No --> K30["Stay on TCP, send FALLBACK_NOTICE with the reason"] --> K8["Post SETTING_RESULT rejected"]
+            K21 -- Yes --> K10["Active transport = UDP from the next packet"]
+            K19 -- "No: turning off" --> K29["Send FALLBACK_NOTICE NORMAL, active transport = TCP"] --> K11
             K10 --> K11["Post SETTING_RESULT applied"]
         end
     end
@@ -121,9 +137,9 @@ flowchart TD
         M1["CLI or GUI: set key value"] --> M2{"Valid locally? Not IP, port or path"}
         M2 -- No --> M9["Reply ERR invalid, change nothing"]
         M2 -- Yes --> M3{"tunnel.udp_enabled?"}
-        M3 -- "No: local" --> M4["Apply live; forward udp_silent_drop and rekey_interval_s to network thread"]
-        M3 -- Yes --> M5["Send APPLY_SETTING udp_enabled to network thread"]
-        M6["SETTING_RESULT from network thread"] --> M7{"Applied?"}
+        M3 -- "No: local" --> M4["Apply live; forward udp_silent_drop and rekey_interval_s to the network thread"]
+        M3 -- Yes --> M5["Send APPLY_SETTING udp_enabled to the network thread"]
+        M6["SETTING_RESULT from the network thread"] --> M7{"Applied?"}
         M7 -- Yes --> M8["Save config atomically: temp file + rename, reply OK"]
         M7 -- No --> M10["Keep current settings, reply ERR rejected"]
         M4 --> M8
@@ -132,23 +148,23 @@ flowchart TD
     subgraph Recon["5. Reconnect (main thread)"]
         R0{"Already reconnecting or terminating?"}
         R0 -- Yes --> R9("Ignore")
-        R0 -- No --> R1["Send STOP to network thread, wait for STOPPED: handles closed, session keys zeroized"]
+        R0 -- No --> R1["Send STOP to the network thread, wait for STOPPED: handles closed, session keys wiped"]
         R1 --> R3{"kill_switch on?"}
-        R3 -- Yes --> R4["Keep tun0 and nftables rules: traffic blocked"]
+        R3 -- Yes --> R4["Keep tun0 and the nftables rules: traffic blocked"]
         R3 -- No --> R5["Remove tun0, restore routes, DNS, IPv6"]
-        R4 --> R6["uv_timer backoff: 1s doubling, max 60s"]
+        R4 --> R6["uv_timer backoff: 1 s doubling, max 60 s, random 50–100%"]
         R5 --> R6
     end
 
     subgraph Term["6. Termination (main thread, runs once)"]
         T0{"Already terminating?"}
         T0 -- Yes --> T9("Ignore")
-        T0 -- No --> T1["Send STOP with send_close to network thread"]
-        T1 --> T2["Network thread: send encrypted CLOSE if session exists, close handles, zeroize, exit loop, post STOPPED"]
-        T2 --> T4["Join network thread"]
+        T0 -- No --> T1["Send STOP with send_close to the network thread"]
+        T1 --> T2["Network thread: send CLOSE inside TLS if a session exists, close handles after the writes, wipe keys, post STOPPED"]
+        T2 --> T4["Join the network thread (3 s timeout)"]
         T4 --> T5["Remove nftables rules and tun0, restore routes, DNS, IPv6"]
-        T5 --> T6["Delete state file"] --> T7["Zeroize all remaining keys"]
-        T7 --> T8["Log reason and exit"]
+        T5 --> T6["Delete the state file"] --> T7["Wipe any remaining secrets"]
+        T7 --> T8["Log the reason and exit"]
     end
 
     A8 --> C1
@@ -156,6 +172,7 @@ flowchart TD
     N10 --> O1
     N10 --> S1
     N10 --> I1
+    N10 --> U1
     N10 --> K1
     N10 --> K3
     M5 --> K4
@@ -163,6 +180,8 @@ flowchart TD
     K11 --> M6
 
     C2 -- No --> R0
+    C4 -- "TLS error, timeout" --> R0
+    C24 --> R0
     R6 --> C1
     S8 --> R0
     I8 --> R0
@@ -170,10 +189,8 @@ flowchart TD
 
     A0 -- No --> T8
     A3 -- No --> T8
-    C4 -- No --> T0
     C18 --> T0
     C20 -- No --> T0
-    C6 -- No --> T0
-    C16 -- No --> T0
+    C23 --> T0
     N9 -- No --> T0
     O9 --> T0

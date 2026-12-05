@@ -1,0 +1,16 @@
+(* Forward secrecy: after the sessions end, the attacker steals both long-term keys (the server's
+   host key and the client's key). The packets it recorded must stay secret. Every query must be
+   true. *)
+
+query attacker(udp_c0).
+query attacker(udp_s0).
+query attacker(udp_c1).
+query attacker(udp_s1).
+
+process
+	new skE: skey;
+	insert authorized(pk(skA));
+	insert authorized(pk(skE));
+	out(c, pk(skS));
+	out(c, skE);
+	((!client(skA, pk(skS), false)) | (!server(skS)) | (phase 1; out(c, (skS, skA))))

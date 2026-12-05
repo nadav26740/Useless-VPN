@@ -1,37 +1,38 @@
 flowchart TD
     subgraph Startup["1. Startup (main thread)"]
-        A1["Check root, load config, start main loop: signals, control socket"] --> A2["Restore network if a previous run crashed"]
-        A2 --> A3["Start network thread"]
+        A1["Check root or CAP_NET_ADMIN, load config, start main loop: signals, control socket"] --> A2["Undo what a crashed run left (state file)"]
+        A2 --> A3["Start network thread (NetEngine)"]
     end
 
-    subgraph Connect["2. Connect (network thread)"]
-        C1["TCP connect to server"] --> C2["Handshake: key exchange"]
-        C2 --> C3["Authentication: host key + client key"]
-        C3 --> C5["Receive assigned tun0 IPv4 (+ IPv6) from server"]
-        C5 --> C4["Pick transport: UDP if enabled and probe OK, else TCP"]
+    subgraph Connect["2. Connect (network thread, Session)"]
+        C1["TCP connect to server"] --> C2["TLS 1.3: check the server key against known_hosts in the verify callback"]
+        C2 --> C3["Send the client certificate, wait for TUN_CONFIG"]
+        C3 --> C5["TUN_CONFIG: tun0 IPv4 (+ IPv6), session_id, MTU, DNS. Derive the UDP keys"]
+        C5 --> C4["Pick transport: UDP if enabled and register + probe OK, else TCP"]
     end
 
     subgraph Net["3. Network setup (main thread)"]
-        N1["Save routes, add server route, create tun0 with assigned IP"] --> N2["Two /1 routes, DNS, IPv6 via tun0 or blocked"]
-        N2 --> N3["Kill switch rules if enabled, hand tun0 to network thread"]
+        N1["Record each step in the state file, add the server route, create tun0"] --> N2["Two /1 routes, DNS, IPv6 via tun0 or blocked"]
+        N2 --> N3["Kill switch rules if enabled, hand tun0 to the network thread (START_DATA)"]
     end
 
     subgraph Runtime["4. Runtime (network thread loop)"]
-        O["Outgoing: read tun0, encrypt, hand to Sender"]
-        S["Sender: TCP/UDP encapsulate, send"]
-        I["Incoming: receive, decrypt, write to tun0 or pass to Control"]
-        K["Control: passive liveness, rekey, server-confirmed UDP switch"]
+        O["Outgoing: read tun0 in bursts, hand to Sender"]
+        S["Sender: TLS frame or sealed UDP packet, send"]
+        I["Incoming: receive, open, write to tun0 or pass to Control"]
+        K["Control: passive liveness, rekey, UDP switch and fallback"]
     end
 
     subgraph Recon["5. Reconnect (main thread)"]
-        R1["Stop network session, drop session keys"] --> R2["Kill switch on: keep tun0, block traffic. Off: restore routes"]
-        R2 --> R3["Backoff wait 1s to 60s"]
+        R1["Stop the session, wipe its keys"] --> R2["Kill switch on: keep tun0, block traffic. Off: undo the network setup"]
+        R2 --> R3["Backoff wait 1 s to 60 s, random 50–100%"]
     end
 
     subgraph Term["6. Termination (main thread)"]
-        T1["Stop network thread, send CLOSE"] --> T2["Restore network, zeroize keys, log and exit"]
+        T1["Stop the network thread, send CLOSE"] --> T2["Undo the network setup, log and exit"]
     end
 
+    F["Unknown server key: disconnect, ask on the TTY or control socket"]
     G["SIGINT / SIGTERM, CLI or GUI disconnect"]
 
     A3 --> C1
@@ -40,13 +41,18 @@ flowchart TD
     N3 --> S
     N3 --> I
     N3 --> K
-    I -->|"Connection lost"| R1
+    I -->|"Connection lost, CLOSE"| R1
     S -->|"Send error"| R1
-    K -->|"Nothing received for 30s"| R1
+    K -->|"Nothing received for 30 s"| R1
     R3 --> C1
-    C1 -->|"Connect failed"| R3
-    C2 -->|"Failed"| T1
-    C3 -->|"Failed"| T1
+    C1 -->|"Connect failed, timeout"| R3
+    C2 -->|"TLS error, EOF, timeout"| R3
+    C2 -->|"Unknown key"| F
+    F -->|"Accepted: save to known_hosts"| C1
+    F -->|"Rejected"| T1
+    C2 -->|"HOST KEY CHANGED"| T1
+    C3 -->|"AUTH_FAILED"| T1
+    C3 -->|"Other ERROR, CLOSE, timeout"| R3
     N3 -->|"Setup failed"| T1
     O -->|"TUN error"| T1
     G --> T1

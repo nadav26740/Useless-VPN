@@ -1,0 +1,19 @@
+(* Sanity checks: every step of the model can happen, so the other models don't hold just because
+   a step is unreachable. ProVerif proves an event reachable by refuting "it never happens", so
+   every query here must be FALSE.
+
+   Client B isn't in authorized_clients, to reach the AUTH_FAILED path. *)
+
+query pc: pkey, ps: pkey, k: key; event(ClientConnected(pc, ps, k)).
+query pc: pkey, ps: pkey, k: key; event(ServerAccepts(pc, ps, k)).
+query pc: pkey, ps: pkey, k1: key, k2: key; event(ClientRekeyed(pc, ps, k1, k2)).
+query pc: pkey, ps: pkey, k1: key, k2: key; event(ServerRekeyed(pc, ps, k1, k2)).
+query pc: pkey, ps: pkey; event(ServerRejected(pc, ps)).
+query pc: pkey, ps: pkey; event(ClientAuthFailed(pc, ps)).
+query pc: pkey, ps: pkey; event(HostKeyRejected(pc, ps)).
+
+process
+	new skB: skey;
+	insert authorized(pk(skA));
+	out(c, pk(skS));
+	((!client(skA, pk(skS), false)) | (!client(skB, pk(skS), false)) | (!server(skS)))

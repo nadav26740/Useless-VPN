@@ -25,7 +25,7 @@ The GUI is deferred. The old C11 code is on `main` up to commit `3e1ec55`.
 4. `SRD/docs/06-build-and-conventions.md`: layout, CMake, C++ rules.
 5. `SRD/docs/07-test-server.md` (server test mode), `SRD/docs/08-testing.md` (test plan).
 
-The diagrams (`*.mermaid`) describe the C version until `SRD/TODO.md` unit 15 updates them. `client/client-flow.mermaid` is an older draft kept by the owner. Ignore it.
+The diagrams (`*.mermaid`) describe the C++ version. Classes marked `<<planned, unit N>>` come with that unit. `client/client-flow.mermaid` is an older draft kept by the owner. Ignore it.
 
 If the docs disagree, the earlier item in the list wins. Report the conflict to the owner instead of guessing.
 
