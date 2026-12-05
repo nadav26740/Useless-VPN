@@ -174,13 +174,13 @@ void ServerSender::flush() noexcept
 		// The session may have ended since, and another one may have its slot now.
 		if (nullptr != session && id == session->session_id)
 		{
-			flush_tcp(*session);
+			write_now(*session);
 		}
 	}
 	tcp_pending_.clear();
 }
 
-void ServerSender::flush_tcp(DataSession& session) noexcept
+void ServerSender::write_now(DataSession& session) noexcept
 {
 	std::vector<std::uint8_t> output;
 

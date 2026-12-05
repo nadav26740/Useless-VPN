@@ -75,6 +75,13 @@ public:
 	void flush() noexcept;
 
 	/**
+	 * @brief Writes a session's TLS output now. For a session that isn't in the table: during its
+	 *        handshake, or when its login is refused.
+	 * @param session Session with a TCP connection.
+	 */
+	void write_now(DataSession& session) noexcept;
+
+	/**
 	 * @brief Bytes waiting to go to a session over TCP.
 	 * @param session Session.
 	 * @return TLS output not yet written, plus libuv's write queue.
@@ -90,7 +97,6 @@ private:
 
 	void queue_datagram(DataSession& session, BufferPtr buffer) noexcept;
 	void flush_udp() noexcept;
-	void flush_tcp(DataSession& session) noexcept;
 
 	const SessionTable& sessions_;
 	int udp_fd_;
