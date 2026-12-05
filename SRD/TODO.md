@@ -35,5 +35,11 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 - [ ] 19 End-to-end tests, systemd install rules
 - [ ] 20 100-client test and `SRD/docs/12-performance.md`
 
+## Stage 6: Upgrading to post quantum cryptography
+Changes decision I5, protocol §1 and §7, and threat-model item A8. The owner approves each unit before it starts.
+- [ ] 21 Hybrid TLS: require `X25519MLKEM768` (no fallback), OpenSSL ≥ 3.5, check the negotiated group, ALPN `useless-vpn/3`, updated docs and ProVerif `login_fs.pv`
+- [ ] 22 Hybrid UDP rekey (optional): X25519 + ML-KEM-768 in REKEY and REKEY_ACK, new KDF input, codec, fuzz corpus and `login_rekey.pv`
+- [ ] 23 Post-quantum authentication (separate decision): ML-DSA host and client keys, key file, known_hosts, authorized_clients and fingerprint formats
+
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)
