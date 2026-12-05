@@ -2,6 +2,7 @@
 
 #include "vpn/bytes.hpp"
 #include "vpn/framing.hpp"
+#include "vpn/loop/stream.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -10,50 +11,6 @@
 
 namespace vpn::server
 {
-
-namespace
-{
-
-/** A TCP write in progress. libuv calls back even when the session is gone, so it owns its data. */
-struct WriteRequest
-{
-	uv_write_t request{};
-	std::vector<std::uint8_t> data;
-};
-
-/**
- * @brief Writes TLS output. The session's read side sees a broken connection and ends the session.
- * @return false when the write couldn't start: out of memory, or libuv refused it.
- */
-bool write_tcp(uv_tcp_t& tcp, std::vector<std::uint8_t> data) noexcept
-{
-	try
-	{
-		auto write = std::make_unique<WriteRequest>();
-
-		write->data = std::move(data);
-		write->request.data = write.get();
-		const uv_buf_t buffer = uv_buf_init(reinterpret_cast<char*>(write->data.data()),
-		                                    static_cast<unsigned>(write->data.size()));
-		WriteRequest* const pending = write.release(); // the callback owns it, unless uv_write fails
-
-		if (0 != uv_write(&pending->request, reinterpret_cast<uv_stream_t*>(&tcp), &buffer, 1,
-		                  [](uv_write_t* request, int /*status*/) noexcept
-		                  { const std::unique_ptr<WriteRequest> owner(
-			                    static_cast<WriteRequest*>(request->data)); }))
-		{
-			write.reset(pending);
-			return false;
-		}
-		return true;
-	}
-	catch (const std::bad_alloc&)
-	{
-		return false; // the TLS stream is broken now, and the client will reconnect
-	}
-}
-
-} // namespace
 
 ServerSender::ServerSender(const SessionTable& sessions, int udp_fd)
     : sessions_(sessions), udp_fd_(udp_fd)
@@ -198,7 +155,7 @@ void ServerSender::write_now(DataSession& session) noexcept
 	}
 	if (!output.empty())
 	{
-		(void)write_tcp(*session.tcp, std::move(output));
+		(void)loop::write_owned(*reinterpret_cast<uv_stream_t*>(session.tcp.get()), std::move(output));
 	}
 }
 

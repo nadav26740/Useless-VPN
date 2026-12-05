@@ -22,7 +22,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 
 ## Stage 3: sessions, client engine, security
 - [x] 12 Server sessions: `acceptor`, `server_session`, `session_control`, `sweeper`
-- [ ] 13 Client engine
+- [x] 13 Client engine
 - [ ] 14 Fuzzing
 - [ ] 15 `SECURITY.md`, threat model, ProVerif login model, updated diagrams
 

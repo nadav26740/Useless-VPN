@@ -1,5 +1,6 @@
 #include "vpn/server/server_session.hpp"
 
+#include "vpn/loop/stream.hpp"
 #include "vpn/server/address_pool.hpp"
 
 #include <algorithm>
@@ -7,63 +8,6 @@
 
 namespace vpn::server
 {
-
-namespace
-{
-
-/** A connection that sends what's queued, then closes. It owns itself until then. */
-struct Closer
-{
-	uv_shutdown_t request{};
-	loop::HandlePtr<uv_tcp_t> tcp;
-	loop::HandlePtr<uv_timer_t> timer;
-};
-
-/**
- * @brief Closes a connection after its queued writes, or after ServerSession::LINGER_MS when the peer doesn't
- *        read. Closing at once would cancel the writes, and with them the final CLOSE.
- */
-void close_gracefully(uv_loop_t* loop, loop::HandlePtr<uv_tcp_t> tcp) noexcept
-{
-	if (nullptr == tcp)
-	{
-		return;
-	}
-	(void)uv_read_stop(reinterpret_cast<uv_stream_t*>(tcp.get()));
-	try
-	{
-		auto closer = std::make_unique<Closer>();
-
-		closer->tcp = std::move(tcp);
-		closer->timer =
-		    loop::make_handle<uv_timer_t>([loop](uv_timer_t* timer) { return uv_timer_init(loop, timer); });
-		if (nullptr == closer->timer)
-		{
-			return; // closes at once
-		}
-		closer->timer->data = closer.get();
-		if (0 != uv_shutdown(&closer->request, reinterpret_cast<uv_stream_t*>(closer->tcp.get()),
-		                     [](uv_shutdown_t* request, int /*status*/) noexcept
-		                     { const std::unique_ptr<Closer> owner(static_cast<Closer*>(request->data)); }))
-		{
-			return; // closes at once
-		}
-		// From here the shutdown callback owns the closer. When the timer closes the connection,
-		// libuv cancels the shutdown, and its callback still runs.
-		(void)uv_timer_start(closer->timer.get(),
-		                     [](uv_timer_t* timer) noexcept { static_cast<Closer*>(timer->data)->tcp.reset(); },
-		                     ServerSession::LINGER_MS, 0);
-		Closer* const raw = closer.get();
-
-		raw->request.data = closer.release(); // the callback runs later and takes it back
-	}
-	catch (const std::bad_alloc&)
-	{
-		return; // whatever was made closes at once
-	}
-}
-
-} // namespace
 
 ServerSession::ServerSession(SessionSet& set, SessionRegistry::HandshakeTicket ticket,
                              loop::HandlePtr<uv_tcp_t> tcp, std::uint64_t now_ms)
@@ -366,7 +310,7 @@ void ServerSession::end(Ending how, ctrl::Code code) noexcept
 			context_.logger.warn("session {}: its end could not be reported", name_);
 		}
 	}
-	close_gracefully(context_.loop.get(), std::move(data_.tcp));
+	loop::close_after_writes(context_.loop.get(), std::move(data_.tcp), LINGER_MS);
 	set_.reap_later();
 }
 

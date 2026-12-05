@@ -1,0 +1,154 @@
+/**
+ * @file transport.hpp
+ * @brief The client's sockets: the TCP connection that carries TLS, and the UDP socket for
+ *        encrypted packets (SRD/docs/03-client-architecture.md §3). They move bytes only.
+ *
+ * No callback runs after close() or the destructor. A callback may close its own transport, but
+ * the owner must keep the object alive until the callback has returned.
+ */
+#ifndef VPN_CLIENT_TRANSPORT_HPP
+#define VPN_CLIENT_TRANSPORT_HPP
+
+#include "vpn/buffer.hpp"
+#include "vpn/error.hpp"
+#include "vpn/loop/uv.hpp"
+#include "vpn/protocol.hpp"
+#include "vpn/unique_fd.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <netinet/in.h>
+#include <span>
+#include <vector>
+
+namespace vpn::client
+{
+
+/** The TCP connection to the server. Runs on the network thread. */
+class TcpTransport
+{
+public:
+	/** Called once: Err::ok when connected, Err::io when the connection failed. */
+	using Connected = std::function<void(Err result)>;
+	/** Bytes from the server. */
+	using Received = std::function<void(std::span<const std::uint8_t> bytes)>;
+	/** The server closed the connection, or it broke. */
+	using Ended = std::function<void(const char* reason)>;
+
+	/** @param loop The network thread's loop. Must outlive the transport. */
+	explicit TcpTransport(loop::EventLoop& loop);
+
+	/** @brief Closes at once. Queued writes are lost. */
+	~TcpTransport();
+
+	TcpTransport(const TcpTransport&) = delete;
+	TcpTransport& operator=(const TcpTransport&) = delete;
+
+	/**
+	 * @brief Starts connecting. Reading starts when the connection is up.
+	 * @param server Server address and port.
+	 * @param on_connected Called once with the result.
+	 * @param on_received Called for every read.
+	 * @param on_ended Called once when the connection ends.
+	 * @return Err::ok; Err::invalid when already used; Err::io when libuv refuses.
+	 */
+	Err connect(const sockaddr_in& server, Connected on_connected, Received on_received,
+	            Ended on_ended);
+
+	/**
+	 * @brief Queues bytes. A failure shows up later as on_ended.
+	 * @param bytes Bytes to send.
+	 * @return Err::ok, or Err::closed when the connection is closed or the write can't start.
+	 */
+	Err write(std::vector<std::uint8_t> bytes) noexcept;
+
+	/** @return Bytes libuv still holds: queued, but not yet written to the socket. */
+	[[nodiscard]] std::size_t queued() const noexcept;
+
+	/**
+	 * @brief Closes after the queued bytes are out, or after linger_ms. No callback runs after.
+	 * @param linger_ms The longest wait.
+	 */
+	void close(std::uint64_t linger_ms) noexcept;
+
+private:
+	struct ConnectRequest
+	{
+		uv_connect_t request{};
+		TcpTransport* owner = nullptr; /**< nullptr when the transport is gone. */
+	};
+
+	void on_connect(int status) noexcept;
+	void on_read(ssize_t size) noexcept;
+	void forget_connect() noexcept;
+
+	loop::EventLoop& loop_;
+	loop::HandlePtr<uv_tcp_t> tcp_;
+	ConnectRequest* connecting_ = nullptr; /**< Owned by libuv until its callback. */
+	bool connected_ = false;
+	Connected on_connected_;
+	Received on_received_;
+	Ended on_ended_;
+	std::array<char, 16384> received_{};
+};
+
+/** A connected UDP socket to the server. Runs on the network thread. */
+class UdpTransport
+{
+public:
+	/** A datagram from the server, in a pool buffer. */
+	using Received = std::function<void(BufferPtr datagram)>;
+
+	/**
+	 * @param loop The network thread's loop. Must outlive the transport.
+	 * @param pool Buffers for received datagrams. Must outlive the transport.
+	 */
+	UdpTransport(loop::EventLoop& loop, BufferPool& pool);
+
+	UdpTransport(const UdpTransport&) = delete;
+	UdpTransport& operator=(const UdpTransport&) = delete;
+
+	/**
+	 * @brief Opens the socket, connects it to the server and starts reading.
+	 * @param server Server address and UDP port.
+	 * @param on_received Called for every datagram.
+	 * @return Err::ok; Err::invalid when already open; Err::io when a system call fails.
+	 */
+	Err open(const sockaddr_in& server, Received on_received);
+
+	/**
+	 * @brief Queues a datagram for the next flush(). A full batch is sent at once.
+	 * @param datagram The finished datagram.
+	 */
+	void queue(BufferPtr datagram) noexcept;
+
+	/** @brief Sends the queued datagrams with sendmmsg. Those that don't fit are dropped. */
+	void flush() noexcept;
+
+	/** @brief Closes the socket. Queued datagrams are dropped. */
+	void close() noexcept;
+
+	/** @return Whether the socket is open. */
+	[[nodiscard]] bool is_open() const noexcept;
+
+	/** @return Datagrams dropped: not sent, or truncated on receive. */
+	[[nodiscard]] std::uint64_t dropped() const noexcept;
+
+private:
+	void read_burst() noexcept;
+
+	loop::EventLoop& loop_;
+	BufferPool& pool_;
+	UniqueFd fd_;
+	loop::HandlePtr<uv_poll_t> poll_;
+	Received on_received_;
+	std::array<BufferPtr, proto::IO_BATCH> queued_;
+	std::size_t queued_count_ = 0;
+	std::uint64_t dropped_ = 0;
+};
+
+} // namespace vpn::client
+
+#endif // VPN_CLIENT_TRANSPORT_HPP
