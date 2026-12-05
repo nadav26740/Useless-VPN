@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace vpn::client
 {
@@ -278,7 +279,37 @@ Err NetworkSetup::configure_tun(const TunConfig& config, std::string& error)
 	{
 		return err;
 	}
+	const bool addresses_changed = config.tun_ip != config_.tun_ip || config.tun_ip6 != config_.tun_ip6;
+
 	config_ = config;
+	return addresses_changed ? restore_tun_routes(error) : Err::ok;
+}
+
+/**
+ * @brief Adds the recorded routes through tun0 again. The kernel drops a device's IPv4 routes with
+ *        its last IPv4 address, so a new address on a kept tunnel would lose the def1 routes.
+ */
+Err NetworkSetup::restore_tun_routes(std::string& error)
+{
+	const std::string tun(TUN_NAME);
+	std::vector<std::string_view> destinations;
+
+	if (state_.get(NETWORK, "def1_routes"))
+	{
+		destinations.insert(destinations.end(), DEF1_ROUTES.begin(), DEF1_ROUTES.end());
+	}
+	if ("routed" == state_.get(NETWORK, "ipv6_mode"))
+	{
+		destinations.insert(destinations.end(), IPV6_ROUTES.begin(), IPV6_ROUTES.end());
+	}
+	for (const std::string_view destination : destinations)
+	{
+		if (const Err err = os_.routes.add_route({ std::string(destination), "", tun }, error);
+		    Err::ok != err)
+		{
+			return err;
+		}
+	}
 	return Err::ok;
 }
 

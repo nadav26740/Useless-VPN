@@ -8,6 +8,7 @@
 #include "vpn/client/network_setup.hpp"
 #include "vpn/os/privilege.hpp"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -95,6 +96,12 @@ public:
 			return Err::io;
 		}
 		addresses.erase(address);
+		if (std::ranges::none_of(addresses, [](const std::string& a) { return std::string::npos != a.find('.'); }))
+		{
+			// Linux drops a device's IPv4 routes with its last IPv4 address.
+			std::erase_if(routes, [](const std::string& route)
+			              { return std::string::npos != route.find('.') && route.ends_with(" dev tun0"); });
+		}
 		return Err::ok;
 	}
 
@@ -433,6 +440,8 @@ TEST(the_kill_switch_keeps_the_tunnel_across_a_reconnect)
 	m.config.dns = { { 9, 9, 9, 9 } };
 	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
 	ASSERT_TRUE((std::set<std::string>{ "10.8.0.9/24" } == m.system.addresses));
+	ASSERT_TRUE(m.system.routes.contains("0.0.0.0/1 via  dev tun0")); // added again
+	ASSERT_TRUE(m.system.routes.contains("128.0.0.0/1 via  dev tun0"));
 	ASSERT_EQ(1300U, m.system.mtu);
 	ASSERT_TRUE(resolv_conf_text(m.config.dns) == m.resolv_text());
 	ASSERT_EQ(1, std::ranges::count_if(m.state.entries(), [](const os::StateFile::Entry& e)

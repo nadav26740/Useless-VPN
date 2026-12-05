@@ -160,6 +160,7 @@ public:
 private:
 	Err update(const Settings& settings, const TunConfig& config, std::string& error);
 	Err configure_tun(const TunConfig& config, std::string& error);
+	Err restore_tun_routes(std::string& error);
 	std::string ipv6_mode(const TunConfig& config);
 	Err set_ipv6_mode(const std::string& mode, std::string& error);
 	Err undo(const os::StateFile::Entry& entry, std::string& error);

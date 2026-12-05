@@ -123,6 +123,8 @@ void a_crash_is_recovered()
 	std::string error;
 	bool recovered = false;
 
+	// A new namespace copies ip_forward from the host: start from a known value.
+	ok(os::Sysctl().write(std::string(IPV4_FORWARD), "0", error), error);
 	{
 		// The process dies: its queues close, nothing else is undone.
 		Server crashed(dir);

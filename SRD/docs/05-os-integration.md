@@ -12,7 +12,7 @@ All of this lives behind interfaces (`SRD/client/uml/4-os.mermaid`): `ITunDevice
 6. IPv6 (§5).
 7. Kill switch if `tunnel.kill_switch = true` (§3).
 
-`teardown(keep_for_kill_switch)` reverses steps 7→1. With `keep = true` (a reconnect with the kill switch on), it keeps everything. `update_address()` replaces the IPv4 address, and the IPv6 address if there is one, on tun0 (`RTM_DELADDR` + `RTM_NEWADDR`). If IPv6 availability changed between sessions, it also switches between the routed and blocked IPv6 setup.
+`teardown(keep_for_kill_switch)` reverses steps 7→1. With `keep = true` (a reconnect with the kill switch on), it keeps everything. `update_address()` replaces the IPv4 address, and the IPv6 address if there is one, on tun0 (`RTM_DELADDR` + `RTM_NEWADDR`), then adds the routes through tun0 again: the kernel drops a device's IPv4 routes with its last IPv4 address. If IPv6 availability changed between sessions, it also switches between the routed and blocked IPv6 setup.
 
 ## 2. tun0 (`LinuxTun`)
 
