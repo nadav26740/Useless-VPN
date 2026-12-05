@@ -1,0 +1,105 @@
+/**
+ * @file server_sender.hpp
+ * @brief Everything a worker sends to its clients (SRD/docs/09-server-architecture.md §5).
+ *
+ * Packets are collected during one burst and sent by flush(): UDP with one sendmmsg, TCP with one
+ * uv_write per session. Call flush() before the callback that sent them returns.
+ */
+#ifndef VPN_SERVER_SERVER_SENDER_HPP
+#define VPN_SERVER_SERVER_SENDER_HPP
+
+#include "vpn/buffer.hpp"
+#include "vpn/control_msg.hpp"
+#include "vpn/error.hpp"
+#include "vpn/protocol.hpp"
+#include "vpn/server/data_session.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <vector>
+
+namespace vpn::server
+{
+
+/** Sends for one worker. Not thread-safe. */
+class ServerSender
+{
+public:
+	/**
+	 * @brief Creates a sender.
+	 * @param sessions The worker's sessions. Must outlive the sender.
+	 * @param udp_fd The worker's UDP socket, non-blocking. The sender doesn't own it.
+	 */
+	ServerSender(const SessionTable& sessions, int udp_fd);
+
+	ServerSender(const ServerSender&) = delete;
+	ServerSender& operator=(const ServerSender&) = delete;
+
+	/**
+	 * @brief Queues an IP packet on the channel the client last sent data on. In TCP mode it's
+	 *        dropped when more than TCP_HIGH_WATER bytes wait for the session.
+	 * @param session Session in the table.
+	 * @param packet The IP packet, with headroom and tailroom. Consumed.
+	 * @return false when it was dropped. The session's counters say so too.
+	 */
+	bool send_packet(DataSession& session, BufferPtr packet) noexcept;
+
+	/**
+	 * @brief Queues a control message over TCP. It is never dropped.
+	 * @param session Session in the table.
+	 * @param message Message.
+	 * @return Err::ok, Err::invalid when it can't be encoded, or the error of TlsSession::write(),
+	 *         which ends the session.
+	 */
+	Err send_control(DataSession& session, const ctrl::Message& message);
+
+	/**
+	 * @brief Queues a control message over UDP, i.e. UDP_PROBE_PONG, to the session's UDP peer.
+	 * @param session Session in the table.
+	 * @param message Message.
+	 * @param buffer An empty buffer to build it in. Consumed.
+	 * @return Err::ok, Err::invalid when it doesn't fit, or the error of PacketCodec::seal().
+	 */
+	Err send_control_udp(DataSession& session, const ctrl::Message& message, BufferPtr buffer);
+
+	/**
+	 * @brief Marks a session's TLS output for the next flush(), e.g. after a handshake step.
+	 * @param session Session in the table.
+	 */
+	void mark_tls_output(const DataSession& session);
+
+	/** @brief Sends everything queued. UDP datagrams that don't fit into the socket are dropped. */
+	void flush() noexcept;
+
+	/**
+	 * @brief Bytes waiting to go to a session over TCP.
+	 * @param session Session.
+	 * @return TLS output not yet written, plus libuv's write queue.
+	 */
+	[[nodiscard]] static std::size_t tcp_backlog(const DataSession& session) noexcept;
+
+private:
+	struct Datagram
+	{
+		BufferPtr buffer;
+		sockaddr_in peer{};
+	};
+
+	void queue_datagram(DataSession& session, BufferPtr buffer) noexcept;
+	void flush_udp() noexcept;
+	void flush_tcp(DataSession& session) noexcept;
+
+	const SessionTable& sessions_;
+	int udp_fd_;
+	std::array<Datagram, proto::IO_BATCH> datagrams_;
+	std::size_t datagram_count_ = 0;
+	std::vector<std::uint32_t> tcp_pending_; // session_ids with TLS output to write
+	std::vector<std::uint8_t> encoded_;      // reused for control messages
+};
+
+} // namespace vpn::server
+
+#endif // VPN_SERVER_SERVER_SENDER_HPP
