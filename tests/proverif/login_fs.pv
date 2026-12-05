@@ -12,5 +12,6 @@ process
 	insert authorized(pk(skA));
 	insert authorized(pk(skE));
 	out(c, pk(skS));
+	out(c, pk(skA));
 	out(c, skE);
-	((!client(skA, pk(skS), false)) | (!server(skS)) | (phase 1; out(c, (skS, skA))))
+	((!client(skA, pk(skS), false)) | (!server(skS, true)) | (phase 1; out(c, (skS, skA))))

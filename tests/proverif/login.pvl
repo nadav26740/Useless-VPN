@@ -32,7 +32,7 @@ reduc forall m: bitstring, k: key; sdec(senc(m, k), k) = m.
 
 (* Key schedule *)
 fun dh(G): key.                    (* a shared secret as key material *)
-fun expand(key, bitstring): key.   (* HKDF-Expand, and the TLS key schedule *)
+fun kdf_expand(key, bitstring): key.   (* HKDF-Expand, and the TLS key schedule *)
 fun salt(key, key): key.           (* SHA256(old_c2s || old_s2c) *)
 fun extract(key, key): key.        (* HKDF-Extract(salt, shared secret) *)
 
@@ -65,16 +65,16 @@ event ServerRekeyed(pkey, pkey, key, key).
 (* The client after TUN_CONFIG: a tunnel packet under key 0, one UDP rekey, then a tunnel packet
    under key 1. With leak_old, it then gives the key-0 keys away. *)
 let client_running(skC: skey, pkS: pkey, k_c_ap: key, k_s_ap: key, prk: key, leak_old: bool) =
-	let c2s0 = expand(prk, L_C2S0) in
-	let s2c0 = expand(prk, L_S2C0) in
+	let c2s0 = kdf_expand(prk, L_C2S0) in
+	let s2c0 = kdf_expand(prk, L_S2C0) in
 	out(c, senc(udp_c0, c2s0));
 	new xr: exponent;
 	out(c, senc((REKEY_T, exp(g, xr)), k_c_ap));
 	in(c, ack: bitstring);
 	let (=REKEY_ACK_T, gyr: G) = sdec(ack, k_s_ap) in
 	let prk1 = extract(salt(c2s0, s2c0), dh(exp(gyr, xr))) in
-	let c2s1 = expand(prk1, L_C2S1) in
-	let s2c1 = expand(prk1, L_S2C1) in
+	let c2s1 = kdf_expand(prk1, L_C2S1) in
+	let s2c1 = kdf_expand(prk1, L_S2C1) in
 	event ClientRekeyed(pk(skC), pkS, c2s1, s2c1);
 	out(c, senc(udp_c1, c2s1));
 	if leak_old then out(c, (c2s0, s2c0)); 0.
@@ -88,37 +88,44 @@ let client(skC: skey, pkS: pkey, leak_old: bool) =
 	out(c, (nc, gx));
 	in(c, (ns: bitstring, gy: G, server_flight: bitstring));
 	let hello = (nc, gx, ns, gy) in
-	let ms = expand(dh(exp(gy, x)), hello) in
-	let (pkx: pkey, sig_s: bitstring) = sdec(server_flight, expand(ms, L_S_HS)) in
+	let ms = kdf_expand(dh(exp(gy, x)), hello) in
+	let (pkx: pkey, sig_s: bitstring) = sdec(server_flight, kdf_expand(ms, L_S_HS)) in
 	if pkx <> pkS then
 		event HostKeyRejected(pk(skC), pkx); 0
 	else if verify(sig_s, (hello, pkx), pkx) then
-		let prk = expand(ms, L_EXPORTER) in
+		let prk = kdf_expand(ms, L_EXPORTER) in
 		event ClientSentCert(pk(skC), pkS, prk);
-		out(c, senc((pk(skC), sign((hello, pkS, pk(skC)), skC)), expand(ms, L_C_HS)));
+		out(c, senc((pk(skC), sign((hello, pkS, pk(skC)), skC)), kdf_expand(ms, L_C_HS)));
 		in(c, first: bitstring);
-		let msg = sdec(first, expand(ms, L_S_AP)) in
+		let msg = sdec(first, kdf_expand(ms, L_S_AP)) in
 		let (=TUN_CONFIG_T, tun: bitstring) = msg in
 			event ClientConnected(pk(skC), pkS, prk);
-			client_running(skC, pkS, expand(ms, L_C_AP), expand(ms, L_S_AP), prk, leak_old)
+			client_running(skC, pkS, kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk, leak_old)
 		else if msg = (ERROR_T, AUTH_FAILED_C) then
 			event ClientAuthFailed(pk(skC), pkS); 0.
 
 (* The server's session after TUN_CONFIG. Only the honest client is sent the secret packets:
-   the attacker's own sessions may read whatever is sent to them. *)
-let server_running(pkc: pkey, pks: pkey, k_c_ap: key, k_s_ap: key, prk: key) =
-	let c2s0 = expand(prk, L_C2S0) in
-	let s2c0 = expand(prk, L_S2C0) in
+   the attacker's own sessions may read whatever is sent to them.
+
+   With attacker_rekey false, the server answers REKEY only in the honest client's sessions.
+   login.pv needs that for the rekey agreement query, which otherwise doesn't terminate: in its
+   own sessions the attacker can send any term as the X25519 share. Nothing is lost, because
+   there the server's only rekey output is g^yr for a fresh yr, under keys the attacker knows.
+   The other models keep it true. *)
+let server_running(pkc: pkey, pks: pkey, k_c_ap: key, k_s_ap: key, prk: key, attacker_rekey: bool) =
+	let c2s0 = kdf_expand(prk, L_C2S0) in
+	let s2c0 = kdf_expand(prk, L_S2C0) in
 	(
 		(if pkc = pk(skA) then out(c, senc(udp_s0, s2c0)); 0)
 	|
 		(
+			if attacker_rekey || pkc = pk(skA) then
 			in(c, request: bitstring);
 			let (=REKEY_T, gxr: G) = sdec(request, k_c_ap) in
 			new yr: exponent;
 			let prk1 = extract(salt(c2s0, s2c0), dh(exp(gxr, yr))) in
-			let c2s1 = expand(prk1, L_C2S1) in
-			let s2c1 = expand(prk1, L_S2C1) in
+			let c2s1 = kdf_expand(prk1, L_C2S1) in
+			let s2c1 = kdf_expand(prk1, L_S2C1) in
 			event ServerRekeyed(pkc, pks, c2s1, s2c1);
 			out(c, senc((REKEY_ACK_T, exp(g, yr)), k_s_ap));
 			if pkc = pk(skA) then out(c, senc(udp_s1, s2c1)); 0
@@ -127,23 +134,24 @@ let server_running(pkc: pkey, pks: pkey, k_c_ap: key, k_s_ap: key, prk: key) =
 
 (* The server: TLS needs a client certificate whose key signed the transcript, and then the key
    must be in authorized_clients (§4.3). *)
-let server(skServer: skey) =
+let server(skServer: skey, attacker_rekey: bool) =
 	in(c, (nc: bitstring, gx: G));
 	new ns: bitstring;
 	new y: exponent;
 	let gy = exp(g, y) in
 	let hello = (nc, gx, ns, gy) in
-	let ms = expand(dh(exp(gx, y)), hello) in
-	out(c, (ns, gy, senc((pk(skServer), sign((hello, pk(skServer)), skServer)), expand(ms, L_S_HS))));
+	let ms = kdf_expand(dh(exp(gx, y)), hello) in
+	out(c, (ns, gy, senc((pk(skServer), sign((hello, pk(skServer)), skServer)), kdf_expand(ms, L_S_HS))));
 	in(c, client_flight: bitstring);
-	let (pkc: pkey, sig_c: bitstring) = sdec(client_flight, expand(ms, L_C_HS)) in
+	let (pkc: pkey, sig_c: bitstring) = sdec(client_flight, kdf_expand(ms, L_C_HS)) in
 	if verify(sig_c, (hello, pk(skServer), pkc), pkc) then
-	let prk = expand(ms, L_EXPORTER) in
+	let prk = kdf_expand(ms, L_EXPORTER) in
 	get authorized(=pkc) in
 		event ServerAccepts(pkc, pk(skServer), prk);
 		new tun: bitstring;
-		out(c, senc((TUN_CONFIG_T, tun), expand(ms, L_S_AP)));
-		server_running(pkc, pk(skServer), expand(ms, L_C_AP), expand(ms, L_S_AP), prk)
+		out(c, senc((TUN_CONFIG_T, tun), kdf_expand(ms, L_S_AP)));
+		server_running(pkc, pk(skServer), kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk,
+		               attacker_rekey)
 	else
 		event ServerRejected(pkc, pk(skServer));
-		out(c, senc((ERROR_T, AUTH_FAILED_C), expand(ms, L_S_AP))); 0.
+		out(c, senc((ERROR_T, AUTH_FAILED_C), kdf_expand(ms, L_S_AP))); 0.

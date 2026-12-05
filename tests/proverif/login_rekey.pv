@@ -10,5 +10,6 @@ process
 	insert authorized(pk(skA));
 	insert authorized(pk(skE));
 	out(c, pk(skS));
+	out(c, pk(skA));
 	out(c, skE);
-	((!client(skA, pk(skS), true)) | (!server(skS)))
+	((!client(skA, pk(skS), true)) | (!server(skS, true)))

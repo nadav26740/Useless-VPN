@@ -24,7 +24,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 - [x] 12 Server sessions: `acceptor`, `server_session`, `session_control`, `sweeper`
 - [x] 13 Client engine
 - [x] 14 Fuzzing
-- [ ] 15 `SECURITY.md`, threat model, ProVerif login model, updated diagrams
+- [x] 15 `SECURITY.md`, threat model, ProVerif login model, updated diagrams
 
 ## Stage 4: programs
 - [ ] 16 Server program and `vpnserverctl`

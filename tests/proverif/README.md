@@ -1,26 +1,32 @@
 # ProVerif models of the login
 
 A symbolic model of the login, the first UDP keys and the UDP rekey (`SRD/docs/02-protocol.md`
-§4, §4.5 and §7), checked with [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.x.
-The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`.
+§4, §4.5 and §7), checked with [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.05.
+The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`. Each model takes a few seconds.
 
 | File | Attacker | Every query must be |
 |---|---|---|
 | `login.pvl` | Shared part: crypto, client and server | (no queries) |
-| `login.pv` | Active network attacker who also owns an authorized key | true |
+| `login.pv` | Active network attacker who knows every public key and owns an authorized key | true |
 | `login_fs.pv` | The same, and both long-term keys are stolen after the sessions end | true |
 | `login_rekey.pv` | The same, and the client's key-0 UDP keys leak after the rekey | true |
+| `login_hiding.pv` | The same, except the honest client's public key is not given out | true |
 | `login_reach.pv` | Sanity: every event can happen | **false** |
 
 `login_reach.pv` is there because a security query also holds when its event can never happen.
 ProVerif shows that an event is reachable by refuting "it never happens", so those results must
 be false.
 
+The models were also checked against broken variants, by hand. A client that skips the
+host-key check fails G1, G3 and G8, and a server that skips the client's CertificateVerify fails
+G2. A client signature without the transcript still passes: it is only ever sent encrypted to
+the pinned server, so the attacker never sees one it could replay.
+
 ## Running
 
-Install ProVerif (`opam install proverif`, or the `proverif` package of your distribution). CMake
-finds it, joins `login.pvl` with each `login*.pv` into the build directory, and adds one CTest
-test per model:
+Install ProVerif (`opam install proverif`; it needs `libgtk2.0-dev`). CMake finds it on the
+PATH, or give it with `-DPROVERIF=$HOME/.opam/default/bin/proverif`. CMake joins `login.pvl`
+with each `login*.pv` into the build directory, and adds one CTest test per model:
 
 ```sh
 cmake -S . -B build
@@ -44,6 +50,13 @@ Without CMake: `cat login.pvl login.pv > /some/dir/login_all.pv && proverif /som
 - **One UDP rekey per session**, and the server is modelled sending under the new key at once.
   The grace window, key_id wrap-around, counters and the replay window are not modelled; the replay
   window has its own unit tests and fuzz target.
-- **Identity hiding** is checked as secrecy of the client's public key. That assumes the attacker
-  doesn't already know the key from elsewhere: telling two known keys apart is not checked.
+- **The rekey agreement query** (in `login.pv`) runs with the server answering REKEY only in the
+  honest client's sessions (`attacker_rekey` false). Otherwise it doesn't terminate: in its own
+  sessions the attacker can send any term as its X25519 share. Nothing is lost, because there
+  the server's only rekey output is `g^yr` for a fresh `yr`, under keys the attacker already
+  knows. The secrecy models keep the full rekey.
+- **Identity hiding** is checked as secrecy of the client's public key (`login_hiding.pv`). That
+  assumes the attacker doesn't already know the key from elsewhere: telling two known keys apart
+  is not checked. The other models give the attacker every public key, so that authentication
+  doesn't rest on the key being secret.
 - **Availability** is not modelled: an active attacker can always drop messages.

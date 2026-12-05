@@ -1,0 +1,13 @@
+(* Identity hiding: a server that fails the host-key check never learns which client is
+   connecting. This needs the client's public key to be otherwise unknown, so unlike the other
+   models the attacker isn't given pk(skA). The query must be true. *)
+
+query attacker(pk(skA)).
+
+process
+	new skE: skey;
+	insert authorized(pk(skA));
+	insert authorized(pk(skE));
+	out(c, pk(skS));
+	out(c, skE);
+	((!client(skA, pk(skS), false)) | (!server(skS, true)))

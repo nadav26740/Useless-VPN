@@ -16,4 +16,4 @@ process
 	new skB: skey;
 	insert authorized(pk(skA));
 	out(c, pk(skS));
-	((!client(skA, pk(skS), false)) | (!client(skB, pk(skS), false)) | (!server(skS)))
+	((!client(skA, pk(skS), false)) | (!client(skB, pk(skS), false)) | (!server(skS, true)))
