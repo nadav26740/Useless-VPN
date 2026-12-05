@@ -18,7 +18,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 - [x] 8 Server config and users: `server_settings`, `authorized`, `user_manager`
 - [x] 9 Server data path: `tun_router`, `client_receiver`, `server_sender`, `udp_steering`, `handover`
 - [x] 10 Client config: `settings`, `known_hosts`, `backoff`, `prompt`
-- [ ] 11 Network setup, client and server
+- [x] 11 Network setup, client and server
 
 ## Stage 3: sessions, client engine, security
 - [ ] 12 Server sessions: `acceptor`, `server_session`, `session_control`, `sweeper`
