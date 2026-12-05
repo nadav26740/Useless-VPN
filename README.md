@@ -1,4 +1,4 @@
-# final-project: useless-vpn, a Linux VPN in C++20
+# useless-vpn, a Linux VPN in C++20
 
 A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-user client keys, a TLS 1.3 login, and AES-256-GCM for traffic. It runs over TCP, or over UDP when that's enabled and reachable. The server assigns addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet.
 
