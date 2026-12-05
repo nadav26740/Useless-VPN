@@ -2,6 +2,7 @@
 #include "test_main.hpp"
 #include "test_util.hpp"
 #include "vpn/bundle.hpp"
+#include "vpn/ini.hpp"
 #include "vpn/keyfile.hpp"
 
 #include <filesystem>
@@ -55,6 +56,17 @@ static bundle::Bundle make_bundle()
 	made.server = { "203.0.113.10", { 9 } };
 	made.client_conf = bundle::make_client_conf("203.0.113.10", 443, 52550);
 	return made;
+}
+
+/** @brief The bundle's client.conf as import installs it into a folder. */
+static std::string installed_conf(const std::string& dir)
+{
+	ini::Document conf;
+
+	EXPECT_EQ(Err::ok, conf.parse(make_bundle().client_conf));
+	EXPECT_EQ(Err::ok, conf.set("paths", "client_key", dir + "/client_key"));
+	EXPECT_EQ(Err::ok, conf.set("paths", "known_hosts", dir + "/known_hosts"));
+	return conf.text();
 }
 
 /** A saved bundle, and the arguments that import it into the folder "etc". */
@@ -114,7 +126,30 @@ TEST(import_installs_the_bundle)
 	ASSERT_BYTES_EQ(make_bundle().seed.span(), seed.span());
 	ASSERT_EQ(keyfile::known_host_text(make_bundle().server) + "\n",
 	          test::read_text(setup.etc + "/known_hosts"));
-	ASSERT_EQ(make_bundle().client_conf, test::read_text(setup.etc + "/client.conf"));
+	ASSERT_EQ(installed_conf(setup.etc), test::read_text(setup.etc + "/client.conf"));
+}
+
+TEST(import_points_client_conf_at_its_folder)
+{
+	ImportSetup setup;
+	ini::Document conf;
+	ini::Document made;
+
+	// A relative folder is made absolute, because the client runs from /.
+	const std::string command = "cd '" + setup.dir.file("") + "' && '" VPNCTL_PATH
+	                            "' import alice.bundle --dir ./etc/ >/dev/null 2>&1";
+	ASSERT_EQ(0, std::system(command.c_str()));
+	ASSERT_EQ(Err::ok, conf.parse(test::read_text(setup.etc + "/client.conf")));
+	ASSERT_EQ(Err::ok, made.parse(make_bundle().client_conf));
+	ASSERT_EQ(setup.etc + "/client_key", conf.get("paths", "client_key").value_or(""));
+	ASSERT_EQ(setup.etc + "/known_hosts", conf.get("paths", "known_hosts").value_or(""));
+
+	// Everything else is as the server wrote it.
+	for (const std::string_view key : { "control_socket", "state_file" })
+	{
+		ASSERT_EQ(made.get("paths", key).value_or("?"), conf.get("paths", key).value_or("!"));
+	}
+	ASSERT_EQ(made.get("server", "ip").value_or("?"), conf.get("server", "ip").value_or("!"));
 }
 
 TEST(import_replaces_the_known_hosts_line)

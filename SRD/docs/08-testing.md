@@ -23,7 +23,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_bridge.cpp` | Shared Bridge | Messages cross threads in order in both directions (two threads, two loops), coalesced wakeups drain everything |
 | `test_line_server.cpp` | Shared LineServer | Command table dispatch, several clients, reply order, `ROW` lists, 1024-byte limit |
 | `test_state_file.cpp` | Shared StateFile | Record, reload, undo in reverse order, clear, rewrite through a kept fd |
-| `test_bundle.cpp` | Bundle writer and reader | Round trip, marker order, unknown header, `vpnctl import` writes 0600 key, replaces the known_hosts line, refuses to overwrite client.conf without `--force` |
+| `test_bundle.cpp` | Bundle writer and reader | Round trip, marker order, unknown header, `vpnctl import` writes 0600 key, replaces the known_hosts line, refuses to overwrite client.conf or client_key without `--force`, points client.conf `[paths]` at `--dir` (made absolute) |
 | `test_authorized.cpp` | authorized_clients | Names (rule, unique), keys unique, `ip=` pin inside subnet / not server / unique, comment-preserving save, add and remove |
 | `test_address_pool.cpp` | AddressPool | Order pin → lease → lowest free; pinned addresses never given to others; lease expiry after 5 min; IPv6 host mapping (10.8.0.23 → fd00:8::17); exhaustion |
 | `test_session_registry.cpp` | SessionRegistry | Same-key replacement across workers, `release` with an old generation is ignored, owner array follows, limits |

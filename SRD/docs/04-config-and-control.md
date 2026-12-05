@@ -122,10 +122,12 @@ vpnctl keygen <out_path>                 # offline, needs no running client
 vpnctl import <bundle> [--dir /etc/vpnclient] [--force]   # offline, installs a server-made user bundle
 ```
 
-`vpnctl import` reads the bundle format in `10-server-config-and-admin.md` §5 and writes three things:
-- `client_key` (0600).
+`vpnctl import` reads the bundle format in `10-server-config-and-admin.md` §5 and writes three things into `--dir` (default `/etc/vpnclient`):
+- `client_key` (0600). An existing one is replaced only with `--force`, and is written last, so a failed import never loses the old key.
 - The known_hosts line, replacing an existing line for the same IP.
-- `client.conf`. An existing one is overwritten only with `--force`.
+- `client.conf`, with `paths.client_key` and `paths.known_hosts` set to the files in `--dir`, made absolute. Every other line stays as the server wrote it. An existing one is overwritten only with `--force`.
+
+Everything that can refuse the import (an unreadable bundle, a malformed known_hosts, a `client.conf` or `client_key` already there without `--force`) is checked before the first write, so a refused import changes nothing.
 
 Because the server key arrives in the bundle, the first connect needs no fingerprint prompt.
 

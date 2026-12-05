@@ -2,6 +2,7 @@
 
 #include "vpn/atomic_file.hpp"
 #include "vpn/bundle.hpp"
+#include "vpn/ini.hpp"
 #include "vpn/keyfile.hpp"
 
 #include <filesystem>
@@ -55,6 +56,28 @@ bool parse_args(Args args, Options& out)
 	return !out.bundle.empty();
 }
 
+/**
+ * @brief Points the bundle's client.conf at the folder the key and known_hosts go to. Every other
+ *        line, comments included, stays as the server wrote it.
+ * @param text The bundle's client.conf.
+ * @param dir Absolute folder.
+ * @param out Receives the new client.conf.
+ * @return false when the config can't be parsed or the folder can't be written into it.
+ */
+bool point_at(std::string_view text, const std::filesystem::path& dir, std::string& out)
+{
+	vpn::ini::Document conf;
+
+	if (vpn::Err::ok != conf.parse(text) ||
+	    vpn::Err::ok != conf.set("paths", "client_key", (dir / "client_key").string()) ||
+	    vpn::Err::ok != conf.set("paths", "known_hosts", (dir / "known_hosts").string()))
+	{
+		return false;
+	}
+	out = conf.text();
+	return true;
+}
+
 /** @brief Prints why the import stopped. @return EXIT_ERROR. */
 int fail(const std::string& path, std::string_view reason)
 {
@@ -70,10 +93,17 @@ int import_bundle(Args args)
 	vpn::bundle::Bundle bundle;
 	std::optional<vpn::crypto::PublicKey> old_key;
 	std::error_code error;
+	std::string conf_text;
 
 	if (!parse_args(args, options))
 	{
 		return usage();
+	}
+	// client.conf names these files, and the client runs from /, so the folder must be absolute.
+	options.dir = std::filesystem::absolute(options.dir, error).lexically_normal();
+	if (error)
+	{
+		return fail(options.dir, "can't find the folder");
 	}
 	const std::string key_path = options.dir / "client_key";
 	const std::string hosts_path = options.dir / "known_hosts";
@@ -84,6 +114,10 @@ int import_bundle(Args args)
 	{
 		return fail(options.bundle,
 		            vpn::Err::io == err ? "can't read the file" : "not a valid user bundle");
+	}
+	if (!point_at(bundle.client_conf, options.dir, conf_text))
+	{
+		return fail(options.bundle, "its client.conf can't name the folder " + options.dir.string());
 	}
 	if (const vpn::Err err = vpn::keyfile::find_known_host(hosts_path, bundle.server.ip, old_key);
 	    vpn::Err::ok != err)
@@ -108,7 +142,7 @@ int import_bundle(Args args)
 		return fail(options.dir, "can't create the folder");
 	}
 	// The key goes last: a replaced key is the only thing here that can't be made again.
-	if (vpn::Err::ok != vpn::file::write(conf_path, bundle.client_conf, 0644))
+	if (vpn::Err::ok != vpn::file::write(conf_path, conf_text, 0644))
 	{
 		return fail(conf_path, "can't write the file");
 	}
@@ -121,10 +155,6 @@ int import_bundle(Args args)
 		return fail(key_path, "can't write the file");
 	}
 	std::cout << "imported " << bundle.name << " into " << options.dir.string() << "\n";
-	if (DEFAULT_DIR != options.dir)
-	{
-		std::cerr << "vpnctl: client.conf was installed unchanged, check its [paths] section\n";
-	}
 	return EXIT_OK;
 }
 
