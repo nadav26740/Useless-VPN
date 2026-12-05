@@ -49,7 +49,7 @@ One `Bridge` per worker connects it to main.
 2. **TLS handshake** within 10 s (`02` §4).
 3. **Login, in one callback:** check the client's key against the worker's snapshot and install the session. Nothing can revoke the key in between. If it isn't authorized, send `ERROR AUTH_FAILED` + `CLOSE`.
 4. **Claim a slot:** `SessionRegistry::claim(key, worker)` returns the slot, its **generation** and the session_id.
-   - If the same key has a live session, the new session takes over its slot and address at once, with a new generation. The old owner's worker is told to end the old session. The new session doesn't wait for it.
+   - If the same key has a live session, the new session takes over its slot and address at once, with a new generation. The old owner's worker is told to end the old session, which gets `CLOSE NORMAL`. The new session doesn't wait for it.
    - With no free address: `ERROR NO_ADDRESS` + `CLOSE`.
 5. **Send TUN_CONFIG** (`02` §6.1) and post SESSION_UP.
 

@@ -142,6 +142,8 @@ The client picks `request_id` (incrementing, never 0) for requests. Replies echo
 | 0x0C | ERROR | either | TCP | code u16, text_len u8, text |
 | 0x0D | CLOSE | either | TCP | reason u16 |
 
+**FALLBACK_NOTICE reason:** 0 (NORMAL) when the user turned UDP off. Otherwise a code from §9: `TIMEOUT` when the probe got no pong or UDP went quiet for `DEAD`, `UDP_UNAVAILABLE` when the server refused UDP_REGISTER. The server only logs it.
+
 There are 12 types. 0x03 was CLIENT_AUTH and is now invalid. An unknown type, a payload of the wrong size or a message on the wrong channel is a protocol error: over TCP, send `ERROR PROTOCOL_ERROR`, then `CLOSE`. Over UDP, drop it.
 
 ### 6.1 TUN_CONFIG payload
