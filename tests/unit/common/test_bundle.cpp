@@ -136,6 +136,14 @@ TEST(windows_line_ends_are_accepted)
 	ASSERT_EQ(make_bundle().client_conf, back.client_conf);
 }
 
+TEST(a_stray_cr_in_client_conf_is_refused)
+{
+	// Found by fuzz_keys: the bundle wouldn't read back the same after writing it again.
+	ASSERT_EQ(Err::protocol, parse_edited("[tunnel]\n", "[tunnel]\r\r\n"));
+	ASSERT_EQ(Err::protocol, parse_edited("[tunnel]\n", "[tun\rnel]\n"));
+	ASSERT_EQ(Err::ok, parse_edited("[tunnel]\n", "[tunnel]\r\n"));
+}
+
 TEST(largest_file_without_a_newline)
 {
 	// The C parser wrote one byte past its line buffer here.

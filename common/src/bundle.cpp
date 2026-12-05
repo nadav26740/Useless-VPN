@@ -79,6 +79,11 @@ bool parse_conf(std::string_view& rest, Bundle& out)
 
 	while (!line.starts_with(MARKER) && !rest.empty())
 	{
+		// A CR left after the CRLF wouldn't survive writing the bundle again.
+		if (std::string_view::npos != line.find('\r'))
+		{
+			return false;
+		}
 		out.client_conf.append(line) += '\n';
 		line = take_line(rest);
 	}
