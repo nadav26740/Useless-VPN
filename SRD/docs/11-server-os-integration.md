@@ -9,7 +9,9 @@ These are the server-side implementations of the shared `vpn_os` helpers (TUN, n
 3. Forwarding: record the old values, then write `1` to `/proc/sys/net/ipv4/ip_forward`, and to `/proc/sys/net/ipv6/conf/all/forwarding` if `ipv6_enabled`.
 4. Install the NAT table (§2).
 
-`teardown()` runs 4 → 1: remove the table, restore the old forwarding values, delete vpns0. Then it truncates the state file to zero length. An empty state file means a clean shutdown.
+`teardown()` runs 4 → 1: remove the table, restore the old forwarding values, close the vpns0 queues (the kernel deletes the device with its last queue). Then it truncates the state file to zero length. An empty state file means a clean shutdown.
+
+A vpns0 this run doesn't hold is never deleted: after a crash it is gone already, and otherwise it belongs to another server that is running (its `IFF_TUN_EXCL` queue is why this run failed).
 
 ## 2. NAT and forward table (`NftNatTable`, libnftables, one transaction)
 
@@ -65,7 +67,7 @@ nat_table = useless_vpn_nat
 ```
 
 **At startup (root):**
-- **Non-empty file:** undo the entries in reverse order (delete the table, restore the forwarding values, delete vpns0), log `warn "recovered from previous crash"`, and empty the file.
+- **Non-empty file:** undo the entries in reverse order (delete the table, restore the forwarding values; vpns0 went with the crashed process), log `warn "recovered from previous crash"`, and empty the file.
 - **Empty or missing file:** nothing to do.
 
 `vpn-server --cleanup` runs the same recovery and exits.

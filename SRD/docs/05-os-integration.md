@@ -72,6 +72,9 @@ enabled = true
 
 At startup, if the file exists: undo the recorded entries in reverse order, log `warn "recovered from previous crash"`, and delete the file. After a clean teardown, the file is deleted.
 
+- tun0 is undone by closing its descriptor. A tun0 this run doesn't hold is never deleted: after a crash it is gone already, and otherwise it belongs to another program.
+- Entries that only hold facts (`orig_gateway`, `orig_ifindex`, `backup`, `symlink_target`) stay recorded while the step that needs them (`server_route`, `dns.mode`) does, so a failed undo can be tried again.
+
 ## 7. Privileges
 
 At startup: if `geteuid() == 0`, the client continues. Otherwise it checks with `capget()` that `CAP_NET_ADMIN` is in the effective set, **and** that `/etc/resolv.conf` is writable when `tunnel.dns_servers` isn't empty. If not, it logs `error "requires root or CAP_NET_ADMIN"` and exits 1.
