@@ -1,55 +1,163 @@
-# useless-vpn, a Linux VPN in C++20
+<!-- Improved compatibility of back to top link: See: https://github.com/othneildrew/Best-README-Template/pull/73 -->
+<a id="readme-top"></a>
 
-A Linux VPN with its own authenticated protocol: an SSH-style host key and per-user client keys, a TLS 1.3 login, and AES-256-GCM for traffic. It runs over TCP, or over UDP when that's enabled and reachable. The server assigns addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet.
 
-- **Simple user setup.** `vpnserverctl create_user alice` makes one bundle file; `vpnctl import` turns it into a working client.
-- **Both ends authenticated.** The client pins the server's host key; the server accepts only keys listed in `authorized_clients`.
-- **No leaks by default.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
-- **Clean hosts.** Both programs record every network change before making it, and undo it on exit or after a crash.
-- **Scriptable.** Both programs have a line-based control socket and a command-line tool.
+
+<!-- PROJECT SHIELDS -->
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stargazers][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+
+
+
+<!-- PROJECT LOGO -->
+<br />
+<div align="center">
+
+<h3 align="center">Useless VPN</h3>
+
+  <p align="center">
+    A Linux VPN in C++20 with its own authenticated protocol: SSH-style host keys, a TLS 1.3 login and AES-256-GCM over TCP or UDP.
+    <br />
+    <a href="docs/README.md"><strong>Explore the docs »</strong></a>
+    <br />
+    <br />
+    <a href="docs/try-locally.md">Try it on one machine</a>
+    &middot;
+    <a href="https://github.com/nadav26740/Useless-VPN/issues/new?labels=bug">Report Bug</a>
+    &middot;
+    <a href="https://github.com/nadav26740/Useless-VPN/issues/new?labels=enhancement">Request Feature</a>
+  </p>
+</div>
+
+
+
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li>
+      <a href="#about-the-project">About The Project</a>
+      <ul>
+        <li><a href="#built-with">Built With</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
+        <li><a href="#installation">Installation</a></li>
+      </ul>
+    </li>
+    <li><a href="#usage">Usage</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#license">License</a></li>
+    <li><a href="#contact">Contact</a></li>
+    <li><a href="#acknowledgments">Acknowledgments</a></li>
+  </ol>
+</details>
+
+
+
+<!-- ABOUT THE PROJECT -->
+## About The Project
+
+```console
+$ sudo vpnserverctl create_user alice
+bundle=/etc/vpnserver/clients/bundles/alice.bundle fingerprint=SHA256:...
+
+$ sudo vpnctl import alice.bundle && sudo vpn-client
+$ sudo vpnctl status
+state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=none server=203.0.113.10 rx_packets=812 tx_packets=790 dropped=0 reconnects=0
+```
+
+Useless VPN is a client and a server for Linux. The server assigns tunnel addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet. The client routes all traffic through the tunnel and undoes every change when it stops.
+
+* **Simple user setup.** `vpnserverctl create_user` makes one bundle file, and `vpnctl import` turns it into a working client.
+* **Both ends authenticated.** The client pins the server's host key, like SSH. The server accepts only the Ed25519 keys listed in `authorized_clients`.
+* **Modern crypto.** A TLS 1.3 login with forward secrecy, then AES-256-GCM, with keys renewed every 5 minutes on UDP.
+* **No leaks.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
+* **Clean hosts.** Both programs record each network change before making it, and undo it on exit or after a crash.
+* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`).
 
 | Part | Binary | Status |
 |---|---|---|
-| Shared protocol library | `vpn_common` (static) | Implemented |
-| Shared OS library | `vpn_os` (static) | Implemented |
 | Client | `vpn-client` | Implemented, not yet tested as root |
-| Client control tool (also the protocol a GUI uses) | `vpnctl` | Implemented |
+| Client control tool | `vpnctl` | Implemented |
 | Server (about 100 clients, max 250) | `vpn-server` | Implemented, not yet tested as root |
 | Server admin tool | `vpnserverctl` | Implemented |
 | GUI | | Deferred |
 
-> **Status:** the root path hasn't been tested end to end yet (stage 5 in [`SRD/TODO.md`](SRD/TODO.md)). If something fails, run with `-v` and keep the log.
+> **Status:** the programs pass their unit tests, but nobody has run them together as root yet. If something fails, run with `-v` and keep the log.
 
-## Documentation
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-| Guide | |
-|---|---|
-| [Install](docs/install.md) | prerequisites, build, tests, install |
-| [Server guide](docs/server.md) | set up `vpn-server`, `server.conf`, users, `vpnserverctl` |
-| [Client guide](docs/client.md) | import a bundle, connect, `vpnctl`, settings, kill switch |
-| [Try it on one machine](docs/try-locally.md) | server and client on one host, with a network namespace |
-| [Troubleshooting](docs/troubleshooting.md) | when something fails, and cleaning up after a crash |
-| [Security](SECURITY.md) | what is protected, what isn't, how to report a problem |
 
-The design, the protocol and the plan are in [`SRD/`](SRD/docs/00-overview.md).
 
-## Quick start
+### Built With
 
-Linux only. You need g++ 13 or clang 17, CMake 3.20, and the development packages of libuv, OpenSSL 3, libmnl and libnftables. On Debian / Ubuntu:
+* [![C++20][Cpp-shield]][Cpp-url]
+* [![CMake][CMake-shield]][CMake-url]
+* [![OpenSSL][OpenSSL-shield]][OpenSSL-url]
+* [![libuv][libuv-shield]][libuv-url]
+* [![libmnl][libmnl-shield]][libmnl-url]
+* [![nftables][nftables-shield]][nftables-url]
+* [![Linux][Linux-shield]][Linux-url]
 
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- GETTING STARTED -->
+## Getting Started
+
+Useless VPN runs on Linux only, and you build it from source. Build it on both the server and the client machine.
+
+### Prerequisites
+
+* A C++ compiler (g++ 13 or clang 17), CMake 3.20 and pkg-config
+* The development packages of libuv 1.44, OpenSSL 3.0, libmnl 1.0.4 and libnftables 1.0
+* Root on both machines, and a server with a public IPv4 address
+
+Debian / Ubuntu:
 ```sh
 sudo apt install build-essential cmake pkg-config libuv1-dev libssl-dev libmnl-dev libnftables-dev
 ```
 
-Build and install (both machines):
-
+Fedora:
 ```sh
-cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release -j
-sudo cmake --install build-release        # vpn-server, vpnserverctl, vpn-client, vpnctl → /usr/local/bin
+sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-devel nftables-devel
 ```
 
-On the **server**:
+### Installation
+
+1. Clone the repo
+   ```sh
+   git clone https://github.com/nadav26740/Useless-VPN.git
+   cd Useless-VPN
+   ```
+2. Build
+   ```sh
+   cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+   cmake --build build-release -j
+   ```
+3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`
+   ```sh
+   sudo cmake --install build-release
+   ```
+
+The [install guide](docs/install.md) covers the tests, the systemd units and uninstalling.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- USAGE EXAMPLES -->
+## Usage
+
+**On the server**, set up the files once, then start it:
 
 ```sh
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin vpnserver
@@ -62,28 +170,84 @@ sudo chmod 600 /etc/vpnserver/clients/authorized_clients
 sudo cp config/server.conf.example /etc/vpnserver/server.conf
 sudoedit /etc/vpnserver/server.conf        # set public_address to this machine's IPv4
 sudo vpn-server -v                         # stays in the foreground
+```
 
-# in a second terminal
+Open TCP 443 and UDP 52550 in the server's firewall. In a second terminal, add a user:
+
+```sh
 sudo vpnserverctl create_user alice        # prints bundle=/etc/vpnserver/clients/bundles/alice.bundle
 ```
 
-Open TCP 443 and UDP 52550 in the server's firewall. Copy `alice.bundle` to the client over a secure channel (for example scp), then delete it on the server.
+Copy `alice.bundle` to the client over a secure channel (for example scp), then delete it on the server.
 
-On the **client**:
+**On the client**, import the bundle and connect:
 
 ```sh
 sudo mkdir -p /etc/vpnclient /var/lib/vpnclient
 sudo vpnctl import alice.bundle
 sudo vpn-client -v                         # stays in the foreground
+```
 
-# in a second terminal
+Control it from a second terminal:
+
+```sh
 sudo vpnctl status
+sudo vpnctl watch                          # live events until Ctrl+C
+sudo vpnctl set tunnel.kill_switch true
 sudo vpnctl disconnect                     # or Ctrl+C in the vpn-client terminal
 ```
 
-The [server guide](docs/server.md) and the [client guide](docs/client.md) explain each step, the systemd units and the other commands.
+_For more, see the documentation:_
 
-## Development
+| Guide | |
+|---|---|
+| [Server guide](docs/server.md) | `server.conf`, users, `vpnserverctl`, systemd, firewall |
+| [Client guide](docs/client.md) | bundles, `vpnctl`, settings, kill switch, DNS, setup without a bundle |
+| [Try it on one machine](docs/try-locally.md) | server and client on one host, with a network namespace |
+| [Troubleshooting](docs/troubleshooting.md) | when something fails, and cleaning up after a crash |
+| [Security](SECURITY.md) | what is protected, what isn't, how to report a problem |
+| [Design (SRD)](SRD/docs/00-overview.md) | architecture, the wire protocol and the plan |
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- ROADMAP -->
+## Roadmap
+
+- [x] Shared library: protocol, crypto, TLS 1.3 login, codecs
+- [x] OS access: TUN, netlink routes, nftables, sysctl, crash-safe state file
+- [x] Server and client engines, fuzzing, threat model and ProVerif login model
+- [x] Programs: `vpn-server`, `vpnserverctl`, `vpn-client`, `vpnctl`
+- [ ] Full tests
+    - [ ] Loopback test without root
+    - [ ] End-to-end tests in network namespaces, systemd install rules
+    - [ ] 100-client load test
+- [ ] Post-quantum cryptography
+    - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
+    - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
+    - [ ] Post-quantum host and client keys (ML-DSA)
+- [ ] GUI, using the client's control socket
+
+The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- CONTRIBUTING -->
+## Contributing
+
+Contributions are welcome. If you have a suggestion that would make this better, please fork the repo and create a pull request. You can also simply open an issue with the tag "enhancement".
+
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
+3. Build and test (see below)
+4. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
+5. Push to the Branch (`git push origin feature/AmazingFeature`)
+6. Open a Pull Request
+
+Before you open a pull request, check that the Debug build has no warnings and that the tests and clang-tidy pass:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan and UBSan on
@@ -92,16 +256,72 @@ ctest --test-dir build --output-on-failure
 cmake --build build --target tidy
 ```
 
-| Folder | Holds |
-|---|---|
-| `common/` | `vpn_common`: protocol, crypto, TLS, codecs |
-| `loop/` | `vpn_loop`: libuv wrappers, thread bridge, line server |
-| `os/` | `vpn_os`: TUN, netlink, nftables, sysctl, state file |
-| `client/`, `server/` | the two programs |
-| `cli/` | `vpnctl` and `vpnserverctl` |
-| `config/` | example configs and systemd units |
-| `tests/` | unit tests, fuzz targets and ProVerif models |
-| `docs/` | user guides |
-| `SRD/` | requirements, design, protocol and the plan |
+The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first. Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 
-Coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The old C11 version is on `main` up to commit `3e1ec55`.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+### Top contributors:
+
+<a href="https://github.com/nadav26740/Useless-VPN/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=nadav26740/Useless-VPN" alt="contrib.rocks image" />
+</a>
+
+
+
+<!-- LICENSE -->
+## License
+
+No license has been chosen yet, so all rights are reserved by the author.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- CONTACT -->
+## Contact
+
+Nadav Mordechai - [@nadav26740](https://github.com/nadav26740)
+
+Project Link: [https://github.com/nadav26740/Useless-VPN](https://github.com/nadav26740/Useless-VPN)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- ACKNOWLEDGMENTS -->
+## Acknowledgments
+
+* [OpenSSH](https://www.openssh.com/), whose host-key trust model and fingerprint format this project follows
+* [OpenSSL](https://www.openssl.org/), [libuv](https://libuv.org/), [libmnl](https://netfilter.org/projects/libmnl/) and [nftables](https://netfilter.org/projects/nftables/)
+* [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/), used to check the login protocol
+* [Best-README-Template](https://github.com/othneildrew/Best-README-Template)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+
+
+<!-- MARKDOWN LINKS & IMAGES -->
+<!-- https://www.markdownguide.org/basic-syntax/#reference-style-links -->
+[contributors-shield]: https://img.shields.io/github/contributors/nadav26740/Useless-VPN.svg?style=for-the-badge
+[contributors-url]: https://github.com/nadav26740/Useless-VPN/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/nadav26740/Useless-VPN.svg?style=for-the-badge
+[forks-url]: https://github.com/nadav26740/Useless-VPN/network/members
+[stars-shield]: https://img.shields.io/github/stars/nadav26740/Useless-VPN.svg?style=for-the-badge
+[stars-url]: https://github.com/nadav26740/Useless-VPN/stargazers
+[issues-shield]: https://img.shields.io/github/issues/nadav26740/Useless-VPN.svg?style=for-the-badge
+[issues-url]: https://github.com/nadav26740/Useless-VPN/issues
+<!-- Shields.io badges -->
+[Cpp-shield]: https://img.shields.io/badge/C%2B%2B20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white
+[Cpp-url]: https://en.cppreference.com/w/cpp/20
+[CMake-shield]: https://img.shields.io/badge/CMake-064F8C?style=for-the-badge&logo=cmake&logoColor=white
+[CMake-url]: https://cmake.org/
+[OpenSSL-shield]: https://img.shields.io/badge/OpenSSL-721412?style=for-the-badge&logo=openssl&logoColor=white
+[OpenSSL-url]: https://www.openssl.org/
+[libuv-shield]: https://img.shields.io/badge/libuv-404040?style=for-the-badge
+[libuv-url]: https://libuv.org/
+[libmnl-shield]: https://img.shields.io/badge/libmnl-404040?style=for-the-badge
+[libmnl-url]: https://netfilter.org/projects/libmnl/
+[nftables-shield]: https://img.shields.io/badge/nftables-404040?style=for-the-badge
+[nftables-url]: https://netfilter.org/projects/nftables/
+[Linux-shield]: https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black
+[Linux-url]: https://kernel.org/
