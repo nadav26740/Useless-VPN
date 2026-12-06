@@ -7,13 +7,13 @@
 <div align="center">
 
 # Useless VPN
-
+<!--
 [![Contributors][contributors-shield]][contributors-url]
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
 [![License][license-shield]][license-url]
-
+-->
   <p align="center">
     A Linux VPN in C++20 with its own authenticated protocol: SSH-style host keys, a TLS 1.3 login and AES-256-GCM over TCP or UDP.
     <br />
