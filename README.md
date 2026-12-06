@@ -12,6 +12,7 @@
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
+[![License][license-shield]][license-url]
 
   <p align="center">
     A Linux VPN in C++20 with its own authenticated protocol: SSH-style host keys, a TLS 1.3 login and AES-256-GCM over TCP or UDP.
@@ -257,18 +258,12 @@ The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-bui
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-### Top contributors:
-
-<a href="https://github.com/nadav26740/Useless-VPN/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=nadav26740/Useless-VPN" alt="contrib.rocks image" />
-</a>
-
 
 
 <!-- LICENSE -->
 ## License
 
-No license has been chosen yet, so all rights are reserved by the author.
+Distributed under the Apache License 2.0. See [`LICENSE`](LICENSE) for more information.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -307,6 +302,8 @@ Project Link: [https://github.com/nadav26740/Useless-VPN](https://github.com/nad
 [stars-url]: https://github.com/nadav26740/Useless-VPN/stargazers
 [issues-shield]: https://img.shields.io/github/issues/nadav26740/Useless-VPN.svg?style=for-the-badge
 [issues-url]: https://github.com/nadav26740/Useless-VPN/issues
+[license-shield]: https://img.shields.io/github/license/nadav26740/Useless-VPN.svg?style=for-the-badge
+[license-url]: https://github.com/nadav26740/Useless-VPN/blob/main/LICENSE
 <!-- Shields.io badges -->
 [Cpp-shield]: https://img.shields.io/badge/C%2B%2B20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white
 [Cpp-url]: https://en.cppreference.com/w/cpp/20
