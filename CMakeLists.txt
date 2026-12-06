@@ -6,6 +6,22 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# std::format needs g++ 13 / libstdc++ 13 or newer (clang uses the system libstdc++ too).
+# Fail here with a clear message instead of halfway through the build.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#include <format>
+#include <string>
+int main() { std::string s = std::format(\"{}\", 1); return s.empty() ? 1 : 0; }
+" VPN_HAVE_STD_FORMAT)
+if (NOT VPN_HAVE_STD_FORMAT)
+    message(FATAL_ERROR
+        "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} has no usable <format>. "
+        "useless-vpn needs g++ 13 or newer (or clang 17 with libstdc++ 13+ / libc++ 17). "
+        "Install a newer compiler and configure a fresh build directory with "
+        "-DCMAKE_CXX_COMPILER=<path to g++ 13+>. See README.md, Installation prerequisites.")
+endif()
+
 option(VPN_BUILD_TESTS "Build the tests" ON)
 option(VPN_SANITIZERS  "Enable ASan and UBSan in Debug builds" ON)
 option(VPN_WERROR      "Treat compiler warnings as errors" ON)
