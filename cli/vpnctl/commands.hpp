@@ -6,6 +6,7 @@
 #define VPNCTL_COMMANDS_HPP
 
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace vpnctl
@@ -18,6 +19,9 @@ inline constexpr int EXIT_USAGE = 2; /**< Wrong usage, or no connection to the c
 
 /** Arguments after the command name. */
 using Args = std::span<const std::string_view>;
+
+/** The client's control socket when -s isn't given. */
+inline constexpr std::string_view DEFAULT_SOCKET = "/run/vpnclient/control.sock";
 
 /**
  * @brief Prints how to use the program to stderr.
@@ -39,6 +43,18 @@ int keygen(Args args);
  *         EXIT_USAGE.
  */
 int import_bundle(Args args);
+
+/**
+ * @brief The commands over the control socket (SRD/docs/04-config-and-control.md §4): status, get,
+ *        set, disconnect, fingerprint accept|reject, and watch, which subscribes and prints events
+ *        until the client stops.
+ * @param socket The socket path.
+ * @param command The command name.
+ * @param args Its arguments.
+ * @return EXIT_OK; EXIT_ERROR for an ERR reply, printed to stderr; EXIT_USAGE for wrong usage or
+ *         when the client can't be reached.
+ */
+int control(const std::string& socket, std::string_view command, Args args);
 
 } // namespace vpnctl
 

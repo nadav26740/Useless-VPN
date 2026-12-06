@@ -53,11 +53,13 @@ private:
 	void start_data(const net::StartData& command);
 	void apply(const net::ApplySetting& command);
 	void stop(const net::Stop& command);
+	void end_session() noexcept;
 	void post(net::Event event) noexcept;
 
 	// ISessionEvents
 	void established(const TunConfig& config, DataTransport transport) override;
 	void setting_result(bool applied, std::string_view reason) override;
+	void transport_changed(DataTransport transport, std::string_view reason) override;
 	void fingerprint(const TunConfig::Ip4& server_ip, const crypto::PublicKey& key) override;
 	void lost(std::string_view reason) override;
 	void fatal(std::string_view reason) override;
@@ -69,6 +71,7 @@ private:
 	BufferPool pool_{ POOL_SIZE };
 	Settings settings_;
 	std::unique_ptr<Session> session_;
+	PacketCounters totals_; // of the sessions that have ended
 };
 
 } // namespace vpn::client

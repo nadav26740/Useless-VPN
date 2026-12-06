@@ -37,8 +37,12 @@ public:
 	 *         which counts as a lost probe. */
 	virtual Err send_udp(const ctrl::Message& message) = 0;
 
-	/** @brief Sends IP packets over this transport from now on. */
-	virtual void use_transport(DataTransport transport) = 0;
+	/**
+	 * @brief Sends IP packets over this transport from now on.
+	 * @param transport The transport.
+	 * @param reason Why, for the user: "udp_enabled", "udp_disabled" or "fallback <CODE>".
+	 */
+	virtual void use_transport(DataTransport transport, std::string_view reason) = 0;
 
 	/** @brief Renews the TLS keys. @return Err::ok, or an error: the connection is lost. */
 	virtual Err update_tls_keys() = 0;

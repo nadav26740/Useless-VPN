@@ -64,6 +64,9 @@ public:
 	/** @return Packets dropped. */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
+	/** @return Packets written to tun0. */
+	[[nodiscard]] std::uint64_t written() const noexcept;
+
 private:
 	void read_burst() noexcept;
 
@@ -75,6 +78,7 @@ private:
 	BurstDone on_burst_done_;
 	Fatal on_fatal_;
 	std::uint64_t dropped_ = 0;
+	std::uint64_t written_ = 0;
 };
 
 } // namespace vpn::client

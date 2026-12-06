@@ -8,6 +8,7 @@
 
 #include "vpn/error.hpp"
 
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,6 +38,21 @@ struct LineReply
  */
 vpn::Err request(const std::string& path, std::span<const std::string_view> fields, bool list,
                  LineReply& reply, std::string& error);
+
+/**
+ * @brief Connects, sends one command, reads its reply and, after OK, passes every line that
+ *        follows to on_line until the other side closes. For `subscribe`: it waits without a
+ *        time limit after the reply.
+ * @param path Socket path.
+ * @param fields The command and its arguments, as for request().
+ * @param reply Receives the reply. Nothing follows an ERR.
+ * @param on_line Gets each line, e.g. "EVENT state RUNNING".
+ * @param error Receives a readable message on failure.
+ * @return Err::ok once the other side closed, or after an ERR reply; otherwise the failures of
+ *         request().
+ */
+vpn::Err stream(const std::string& path, std::span<const std::string_view> fields, LineReply& reply,
+                const std::function<void(std::string_view line)>& on_line, std::string& error);
 
 /**
  * @brief Formats rows of `key=value` fields as a table with a header, columns separated by two

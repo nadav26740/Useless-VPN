@@ -655,6 +655,15 @@ TEST(data_flows_over_tcp_after_start_data)
 
 	server.send_packet(in);
 	ASSERT_TRUE(in == client.tun_packet(server));
+
+	client.send(net::QueryStats{ 9 });
+	const auto* const stats = client.wait_for<net::Stats>(&server);
+
+	ASSERT_TRUE(nullptr != stats);
+	ASSERT_EQ(9U, stats->query);
+	ASSERT_EQ(1U, stats->counters.rx_packets);
+	ASSERT_EQ(1U, stats->counters.tx_packets);
+	ASSERT_EQ(1U, stats->counters.dropped); // the packet before START_DATA
 }
 
 TEST(data_flows_over_udp)
@@ -725,12 +734,20 @@ TEST(the_udp_setting_switches_a_running_session)
 	ASSERT_TRUE(on->applied);
 	ASSERT_EQ(std::string("tunnel.udp_enabled"), on->key);
 	ASSERT_EQ(1U, server.udp_messages.size());
+	const auto* const to_udp = client.wait_for<net::TransportChanged>(&server);
+
+	ASSERT_TRUE(nullptr != to_udp && DataTransport::udp == to_udp->transport);
+	ASSERT_EQ(std::string("udp_enabled"), to_udp->reason);
 
 	client.events.clear();
 	client.send(net::ApplySetting{ "tunnel.udp_enabled", "false" });
 	const auto* const off = client.wait_for<net::SettingResult>(&server);
 
 	ASSERT_TRUE(nullptr != off && off->applied);
+	const auto* const to_tcp = client.wait_for<net::TransportChanged>(&server);
+
+	ASSERT_TRUE(nullptr != to_tcp && DataTransport::tcp == to_tcp->transport);
+	ASSERT_EQ(std::string("udp_disabled"), to_tcp->reason);
 	ASSERT_TRUE(client.run_until([&] { return nullptr != server.find(ctrl::Type::fallback_notice); },
 	                             &server));
 	ASSERT_EQ(0U, std::get<ctrl::FallbackNotice>(server.find(ctrl::Type::fallback_notice)->body).reason);

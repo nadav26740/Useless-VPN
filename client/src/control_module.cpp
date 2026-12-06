@@ -126,7 +126,7 @@ void ControlModule::on_message(const ctrl::Message& message, std::uint64_t now_m
 				    switch_ = Switch::none;
 				    transport_ = DataTransport::udp;
 				    last_udp_ms_ = now_ms;
-				    out_.use_transport(DataTransport::udp);
+				    out_.use_transport(DataTransport::udp, "udp_enabled");
 				    out_.switch_done(true, true, {});
 			    }
 		    }
@@ -173,7 +173,7 @@ Err ControlModule::set_udp(bool on, std::uint64_t now_ms)
 	if (!on)
 	{
 		transport_ = DataTransport::tcp;
-		out_.use_transport(DataTransport::tcp);
+		out_.use_transport(DataTransport::tcp, "udp_disabled");
 		if (send_tcp({ next_request_id(), ctrl::FallbackNotice{ 0 } }))
 		{
 			out_.switch_done(false, true, {});
@@ -200,7 +200,7 @@ void ControlModule::fail_switch(ctrl::Code code, std::string_view reason)
 void ControlModule::fall_back(ctrl::Code code)
 {
 	transport_ = DataTransport::tcp;
-	out_.use_transport(DataTransport::tcp);
+	out_.use_transport(DataTransport::tcp, std::format("fallback {}", ctrl::to_string(code)));
 	(void)send_tcp({ next_request_id(), ctrl::FallbackNotice{ static_cast<std::uint16_t>(code) } });
 }
 

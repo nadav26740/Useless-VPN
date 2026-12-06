@@ -16,21 +16,20 @@ namespace
 struct Command
 {
 	std::string_view name;
-	int (*run)(Args args); /**< nullptr until the command is implemented. */
-	bool uses_socket;
+	int (*run)(Args args); /**< nullptr for a command over the control socket. */
 };
 
 constexpr std::array COMMANDS{
-	Command{ "status", nullptr, true },      Command{ "get", nullptr, true },
-	Command{ "set", nullptr, true },         Command{ "disconnect", nullptr, true },
-	Command{ "fingerprint", nullptr, true }, Command{ "watch", nullptr, true },
-	Command{ "keygen", keygen, false },      Command{ "import", import_bundle, false },
+	Command{ "status", nullptr },      Command{ "get", nullptr },   Command{ "set", nullptr },
+	Command{ "disconnect", nullptr },  Command{ "fingerprint", nullptr },
+	Command{ "watch", nullptr },       Command{ "keygen", keygen }, Command{ "import", import_bundle },
 };
 
 /** @brief Finds and runs the command. */
 int run(Args args)
 {
 	const bool has_socket = 2 <= args.size() && "-s" == args[0];
+	const std::string socket(has_socket ? args[1] : DEFAULT_SOCKET);
 
 	if (has_socket)
 	{
@@ -41,14 +40,13 @@ int run(Args args)
 		return usage();
 	}
 	const auto* const command = std::ranges::find(COMMANDS, args[0], &Command::name);
-	if (COMMANDS.end() == command || (has_socket && !command->uses_socket))
+	if (COMMANDS.end() == command || (has_socket && nullptr != command->run))
 	{
 		return usage();
 	}
 	if (nullptr == command->run)
 	{
-		std::cerr << "vpnctl: " << command->name << ": not implemented yet\n";
-		return EXIT_USAGE;
+		return control(socket, command->name, args.subspan(1));
 	}
 	return command->run(args.subspan(1));
 }

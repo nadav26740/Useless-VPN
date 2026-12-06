@@ -93,6 +93,7 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 			return Err::again;
 		}
 		udp_.queue(std::move(packet));
+		++sent_;
 		return Err::ok;
 	}
 	// Dropped here, before TLS: bytes that TLS has made can never be dropped.
@@ -102,7 +103,12 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 		++dropped_;
 		return Err::again;
 	}
-	return (Err::ok == tls_.write(packet->data())) ? Err::ok : Err::closed;
+	if (Err::ok != tls_.write(packet->data()))
+	{
+		return Err::closed;
+	}
+	++sent_;
+	return Err::ok;
 }
 
 Err Sender::flush() noexcept
@@ -124,6 +130,11 @@ Err Sender::flush() noexcept
 std::uint64_t Sender::dropped() const noexcept
 {
 	return dropped_;
+}
+
+std::uint64_t Sender::sent() const noexcept
+{
+	return sent_;
 }
 
 } // namespace vpn::client

@@ -109,6 +109,7 @@ Err OutgoingModule::write(std::span<const std::uint8_t> packet) noexcept
 	{
 		if (0 <= ::write(tun_fd_, packet.data(), packet.size()))
 		{
+			++written_;
 			return Err::ok;
 		}
 		if (EAGAIN == errno || EWOULDBLOCK == errno)
@@ -126,6 +127,11 @@ Err OutgoingModule::write(std::span<const std::uint8_t> packet) noexcept
 std::uint64_t OutgoingModule::dropped() const noexcept
 {
 	return dropped_;
+}
+
+std::uint64_t OutgoingModule::written() const noexcept
+{
+	return written_;
 }
 
 } // namespace vpn::client

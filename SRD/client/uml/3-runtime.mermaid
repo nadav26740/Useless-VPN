@@ -11,20 +11,23 @@ classDiagram
         -NetTimings timings
         -Settings settings
         -unique_ptr~Session~ session
+        -PacketCounters totals
         +start() Err
         -on_command(net_Command command) void
         -connect(Connect command) void
         -start_data(StartData command) void
         -apply(ApplySetting command) void
         -stop(Stop command) void
+        -end_session() void
         -post(net_Event event) void
     }
-    note for NetEngine "Network thread. Attaches the commands channel and turns ISessionEvents into bridge events. CONNECT loads client_key and starts a new Session. A Session is destroyed only from a command handler, never inside its own callback"
+    note for NetEngine "Network thread. Attaches the commands channel and turns ISessionEvents into bridge events. CONNECT loads client_key and starts a new Session. QUERY_STATS answers with the totals of ended sessions plus the current one. A Session is destroyed only from a command handler, never inside its own callback"
 
     class ISessionEvents {
         <<interface>>
         +established(TunConfig config, DataTransport transport)* void
         +setting_result(applied, reason)* void
+        +transport_changed(DataTransport transport, reason)* void
         +fingerprint(server_ip, key)* void
         +lost(reason)* void
         +fatal(reason)* void
@@ -63,6 +66,7 @@ classDiagram
         +stop(send_close, reason) void
         +phase() Phase
         +transport() DataTransport
+        +counters() PacketCounters
     }
     note for Session "One TCP connection and its TLS session. The first phases are the SessionEstablisher of 03 §3, each with a 10 s timeout. Unknown host key: fingerprint(). Changed key or AUTH_FAILED: fatal(). Anything else: lost(). On TUN_CONFIG it derives the UDP keys once"
     Session --> Phase
@@ -93,6 +97,8 @@ classDiagram
         +write(packet) Err
         +stop() void
         +started() bool
+        +written() uint64
+        +dropped() uint64
     }
     note for OutgoingModule "Reads tun0 up to 64 packets per burst into pool buffers. write(): EAGAIN drops, other errors are fatal"
 
@@ -120,7 +126,7 @@ classDiagram
         <<interface>>
         +send_tcp(Message message)* Err
         +send_udp(Message message)* Err
-        +use_transport(DataTransport transport)* void
+        +use_transport(DataTransport transport, reason)* void
         +update_tls_keys()* Err
         +switch_done(udp_wanted, applied, reason)* void
         +lost(reason)* void
@@ -152,6 +158,8 @@ classDiagram
         +send_udp_control(Message message) Err
         +send_packet(BufferPtr packet) Err
         +flush() Err
+        +sent() uint64
+        +dropped() uint64
     }
     note for Sender "The only writer. Control: framed into TLS, never dropped; UDP_PROBE sealed over UDP. TCP data dropped before SSL_write above TCP_HIGH_WATER. UDP data sealed in place; closed at the counter hard limit"
     Sender --> TcpTransport

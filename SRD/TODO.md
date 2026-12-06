@@ -28,7 +28,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 
 ## Stage 4: programs
 - [x] 16 Server program and `vpnserverctl`
-- [ ] 17 Client program and `vpnctl`
+- [x] 17 Client program and `vpnctl`
 
 ## Stage 5: full tests
 - [ ] 18 Loopback test, no root

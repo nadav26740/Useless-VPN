@@ -29,7 +29,7 @@ NetEngine::NetEngine(loop::EventLoop& loop, NetBridge& bridge, Logger& logger,
 NetEngine::~NetEngine()
 {
 	bridge_.commands.detach();
-	session_.reset();
+	end_session();
 }
 
 Err NetEngine::start()
@@ -75,6 +75,16 @@ void NetEngine::on_command(net::Command command) noexcept
 			    {
 				    apply(body);
 			    }
+			    else if constexpr (std::is_same_v<Body, net::QueryStats>)
+			    {
+				    PacketCounters counters = totals_;
+
+				    if (nullptr != session_)
+				    {
+					    counters += session_->counters();
+				    }
+				    post(net::Stats{ body.query, counters });
+			    }
 			    else
 			    {
 				    stop(body);
@@ -84,7 +94,7 @@ void NetEngine::on_command(net::Command command) noexcept
 	}
 	catch (...)
 	{
-		session_.reset();
+		end_session();
 		post(net::Fatal{ "the network thread failed" });
 	}
 }
@@ -93,7 +103,7 @@ void NetEngine::connect(const net::Connect& command)
 {
 	crypto::SecretKey seed;
 
-	session_.reset(); // a session left over after FINGERPRINT_REQUEST
+	end_session(); // a session left over after FINGERPRINT_REQUEST
 	settings_ = command.settings;
 	if (const Err err = keyfile::load_seed(settings_.client_key, command.key_owner, seed); Err::ok != err)
 	{
@@ -187,12 +197,21 @@ void NetEngine::stop(const net::Stop& command)
 	if (nullptr != session_)
 	{
 		session_->stop(command.send_close, command.reason);
-		session_.reset(); // the keys are wiped here
+		end_session(); // the keys are wiped here
 	}
 	post(net::Stopped{});
 	if (command.send_close)
 	{
 		bridge_.commands.detach(); // the loop ends once the last bytes are out
+	}
+}
+
+void NetEngine::end_session() noexcept
+{
+	if (nullptr != session_)
+	{
+		totals_ += session_->counters();
+		session_.reset();
 	}
 }
 
@@ -205,6 +224,11 @@ void NetEngine::established(const TunConfig& config, DataTransport transport)
 void NetEngine::setting_result(bool applied, std::string_view reason)
 {
 	post(net::SettingResult{ std::string(UDP_ENABLED), applied, std::string(reason) });
+}
+
+void NetEngine::transport_changed(DataTransport transport, std::string_view reason)
+{
+	post(net::TransportChanged{ transport, std::string(reason) });
 }
 
 void NetEngine::fingerprint(const TunConfig::Ip4& server_ip, const crypto::PublicKey& key)

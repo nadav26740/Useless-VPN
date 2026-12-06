@@ -49,6 +49,9 @@ public:
 	/** @brief A `tunnel.udp_enabled` change ended. */
 	virtual void setting_result(bool applied, std::string_view reason) = 0;
 
+	/** @brief A running session moved its IP packets to another transport. */
+	virtual void transport_changed(DataTransport transport, std::string_view reason) = 0;
+
 	/** @brief The server's key isn't known. The connection is closed. */
 	virtual void fingerprint(const TunConfig::Ip4& server_ip, const crypto::PublicKey& key) = 0;
 
@@ -126,11 +129,14 @@ public:
 	/** @return The transport of IP packets. */
 	[[nodiscard]] DataTransport transport() const noexcept;
 
+	/** @return This session's packets so far. */
+	[[nodiscard]] PacketCounters counters() const noexcept;
+
 private:
 	// IControlOutput
 	Err send_tcp(const ctrl::Message& message) override;
 	Err send_udp(const ctrl::Message& message) override;
-	void use_transport(DataTransport transport) override;
+	void use_transport(DataTransport transport, std::string_view reason) override;
 	Err update_tls_keys() override;
 	void switch_done(bool udp_wanted, bool applied, std::string_view reason) override;
 	void lost(std::string_view reason) override;

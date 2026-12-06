@@ -5,10 +5,17 @@ classDiagram
     direction TB
 
     class App {
-        <<planned, unit 17>>
         +main(argc, argv) int
     }
-    note for App "Composition root in client/src/main.cpp: creates every object and injects the interfaces"
+    note for App "client/src/main.cpp: parses -c and -v into ClientOptions, runs a Supervisor with the real ClientPlatform"
+
+    class ClientPlatform {
+        +function system
+        +string resolv_conf
+        +bool check_privileges
+        +NetTimings timings
+    }
+    note for ClientPlatform "Where the client meets the system. system() makes LinuxTun, NetlinkRoutes, ResolvConfDns and NftKillSwitch; tests pass fakes"
 
     class ClientState {
         <<enumeration>>
@@ -21,17 +28,22 @@ classDiagram
     }
 
     class Supervisor {
-        <<planned, unit 17>>
         -EventLoop loop
         -ClientState state
         -HandlePtr~uv_signal_t~ sigint
         -HandlePtr~uv_signal_t~ sigterm
-        -Timer backoff_timer
+        -HandlePtr~uv_timer_t~ backoff_timer
+        -HandlePtr~uv_timer_t~ stop_timer
+        -map~query, StatusDone~ status_queries
+        -optional~PendingSet~ pending_set
         +run() int
-        -on_event(net_Event event) void
+        -start(error) Err
         -connect() void
-        -reconnect(reason) void
-        -terminate(reason) void
+        -on_event(net_Event event) void
+        -on_lost(reason) void
+        -on_stopped() void
+        -terminate(exit_code, reason, code) void
+        -finish(timed_out) void
     }
     note for Supervisor "Main thread. Owns the main loop: signals, control socket, backoff timer, events from the network thread. Runs NetworkSetup. terminate() runs once. States in 5-state.mermaid"
 
@@ -47,12 +59,15 @@ classDiagram
         StartData(tun_fd)
         ApplySetting(key, value)
         Stop(send_close, reason)
+        QueryStats(query)
     }
     class net_Event {
         <<variant>>
         FingerprintRequest(server_ip, key)
         SessionEstablished(TunConfig, DataTransport)
         SettingResult(key, applied, reason)
+        TransportChanged(DataTransport, reason)
+        Stats(query, PacketCounters)
         ConnectionLost(reason)
         Fatal(reason)
         Stopped
@@ -61,11 +76,24 @@ classDiagram
     NetBridge ..> net_Event
 
     class ControlServer {
-        <<planned, unit 17>>
         -LineServer server
-        +open() Err
-        +broadcast_event(line) void
+        -ControlActions actions
+        +open(path, error) Err
+        +broadcast(text) void
+        +status_text(ClientStatus)$ string
     }
+    class ControlActions {
+        <<interface>>
+        +query_status(StatusDone done)* void
+        +get(key, value)* Err
+        +set(key, value, SetDone done)* void
+        +fingerprint(accept)* Err
+        +pending_event()* optional~string~
+        +disconnect()* void
+    }
+    note for ControlActions "status answers when STATS comes back; set tunnel.udp_enabled answers after SETTING_RESULT"
+    ControlServer --> ControlActions
+    Supervisor ..|> ControlActions
     note for ControlServer "Command table on the shared LineServer. Serves vpnctl and GUI clients (04-config-and-control.md §4). Socket 0600"
 
     class IFingerprintPrompt {
@@ -123,6 +151,7 @@ classDiagram
     }
 
     App --> Supervisor : creates
+    Supervisor --> ClientPlatform
     Supervisor --> ClientState
     Supervisor *-- NetBridge
     Supervisor *-- ControlServer

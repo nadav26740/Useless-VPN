@@ -32,6 +32,22 @@ enum class DataTransport : std::uint8_t
 /** @return "tcp" or "udp". */
 const char* to_string(DataTransport transport) noexcept;
 
+/** Packets of the sessions so far, for `status` (SRD/docs/04-config-and-control.md §4). */
+struct PacketCounters
+{
+	std::uint64_t rx_packets = 0; /**< Written to tun0. */
+	std::uint64_t tx_packets = 0; /**< Sent to the server. */
+	std::uint64_t dropped = 0;
+
+	PacketCounters& operator+=(const PacketCounters& more) noexcept
+	{
+		rx_packets += more.rx_packets;
+		tx_packets += more.tx_packets;
+		dropped += more.dropped;
+		return *this;
+	}
+};
+
 /** How long the network thread waits (SRD/docs/02-protocol.md §10). Tests shorten them. */
 struct NetTimings
 {
@@ -80,7 +96,13 @@ struct Stop
 	ctrl::Code reason = ctrl::Code::normal;
 };
 
-using Command = std::variant<Connect, StartData, ApplySetting, Stop>;
+/** Asks for the packet counters. The network thread answers with Stats. */
+struct QueryStats
+{
+	std::uint64_t query = 0; /**< Echoed in Stats. */
+};
+
+using Command = std::variant<Connect, StartData, ApplySetting, Stop, QueryStats>;
 
 /** The server isn't in known_hosts. The connection is closed. */
 struct FingerprintRequest
@@ -104,6 +126,20 @@ struct SettingResult
 	std::string reason; /**< Why it was rejected. */
 };
 
+/** A running session moved its IP packets to another transport: a UDP switch or a fallback. */
+struct TransportChanged
+{
+	DataTransport transport = DataTransport::tcp;
+	std::string reason; /**< "udp_enabled", "udp_disabled" or "fallback <CODE>". */
+};
+
+/** Answer to QueryStats: every session since the thread started. */
+struct Stats
+{
+	std::uint64_t query = 0;
+	PacketCounters counters;
+};
+
 /** The session ended and the client should reconnect. */
 struct ConnectionLost
 {
@@ -122,7 +158,8 @@ struct Stopped
 };
 
 using Event =
-    std::variant<FingerprintRequest, SessionEstablished, SettingResult, ConnectionLost, Fatal, Stopped>;
+    std::variant<FingerprintRequest, SessionEstablished, SettingResult, TransportChanged, Stats,
+                 ConnectionLost, Fatal, Stopped>;
 
 } // namespace net
 

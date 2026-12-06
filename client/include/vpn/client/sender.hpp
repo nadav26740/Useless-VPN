@@ -74,6 +74,9 @@ public:
 	/** @return IP packets dropped. */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
+	/** @return IP packets queued for the server. */
+	[[nodiscard]] std::uint64_t sent() const noexcept;
+
 private:
 	TcpTransport& tcp_;
 	UdpTransport& udp_;
@@ -84,6 +87,7 @@ private:
 	DataTransport transport_ = DataTransport::tcp;
 	std::vector<std::uint8_t> encoded_;
 	std::uint64_t dropped_ = 0;
+	std::uint64_t sent_ = 0;
 };
 
 } // namespace vpn::client

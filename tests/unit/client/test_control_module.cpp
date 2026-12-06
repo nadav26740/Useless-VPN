@@ -27,6 +27,7 @@ struct FakeOutput final : public IControlOutput
 	std::vector<ctrl::Message> tcp;
 	std::vector<ctrl::Message> udp;
 	std::vector<DataTransport> transports;
+	std::vector<std::string> transport_reasons;
 	int tls_updates = 0;
 	std::vector<std::tuple<bool, bool, std::string>> switches;
 	std::vector<std::string> lost_reasons;
@@ -44,9 +45,10 @@ struct FakeOutput final : public IControlOutput
 		return Err::ok;
 	}
 
-	void use_transport(DataTransport transport) override
+	void use_transport(DataTransport transport, std::string_view reason) override
 	{
 		transports.push_back(transport);
+		transport_reasons.emplace_back(reason);
 	}
 
 	Err update_tls_keys() override
@@ -158,6 +160,7 @@ TEST(the_udp_switch_registers_probes_and_moves_data)
 	f.switch_to_udp(T0);
 	ASSERT_EQ(1U, f.out.transports.size());
 	ASSERT_TRUE(DataTransport::udp == f.out.transports[0]);
+	ASSERT_EQ("udp_enabled", f.out.transport_reasons[0]);
 	ASSERT_EQ(1U, f.out.switches.size());
 	ASSERT_TRUE(std::make_tuple(true, true, std::string()) == f.out.switches[0]);
 	ASSERT_TRUE(!f.control.switching());
@@ -236,6 +239,7 @@ TEST(turning_udp_off_sends_fallback_reason_0)
 	ASSERT_EQ(Err::ok, f.control.set_udp(false, T0 + 10));
 	ASSERT_TRUE(DataTransport::tcp == f.control.transport());
 	ASSERT_TRUE(DataTransport::tcp == f.out.transports.back());
+	ASSERT_EQ("udp_disabled", f.out.transport_reasons.back());
 	ASSERT_TRUE(f.out.last_tcp_is(ctrl::Type::fallback_notice));
 	ASSERT_EQ(0U, std::get<ctrl::FallbackNotice>(f.out.tcp.back().body).reason);
 	ASSERT_TRUE(std::make_tuple(false, true, std::string()) == f.out.switches.back());
@@ -267,6 +271,8 @@ TEST(a_dead_udp_channel_falls_back_to_tcp_without_reconnecting)
 	ASSERT_TRUE(f.out.last_tcp_is(ctrl::Type::fallback_notice));
 	ASSERT_EQ(static_cast<std::uint16_t>(ctrl::Code::timeout),
 	          std::get<ctrl::FallbackNotice>(f.out.tcp.back().body).reason);
+	ASSERT_EQ(std::string("fallback ") + ctrl::to_string(ctrl::Code::timeout),
+	          f.out.transport_reasons.back());
 	ASSERT_TRUE(f.out.lost_reasons.empty());
 }
 

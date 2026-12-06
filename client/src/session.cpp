@@ -349,10 +349,14 @@ Err Session::send_udp(const ctrl::Message& message)
 	return err;
 }
 
-void Session::use_transport(DataTransport transport)
+void Session::use_transport(DataTransport transport, std::string_view reason)
 {
 	sender_->set_transport(transport);
-	logger_.info("data goes over {}", to_string(transport));
+	logger_.info("data goes over {} ({})", to_string(transport), reason);
+	if (Phase::running == phase_) // while connecting, established() says it
+	{
+		events_.transport_changed(transport, reason);
+	}
 }
 
 Err Session::update_tls_keys()
@@ -533,6 +537,22 @@ Session::Phase Session::phase() const noexcept
 DataTransport Session::transport() const noexcept
 {
 	return (nullptr == control_) ? DataTransport::tcp : control_->transport();
+}
+
+PacketCounters Session::counters() const noexcept
+{
+	PacketCounters counters{ outgoing_.written(), 0, outgoing_.dropped() };
+
+	if (nullptr != sender_)
+	{
+		counters.tx_packets = sender_->sent();
+		counters.dropped += sender_->dropped();
+	}
+	if (nullptr != incoming_)
+	{
+		counters.dropped += incoming_->dropped();
+	}
+	return counters;
 }
 
 } // namespace vpn::client
