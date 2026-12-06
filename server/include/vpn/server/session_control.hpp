@@ -54,6 +54,12 @@ public:
 	 */
 	void on_udp(DataSession& session, const ctrl::Message& message);
 
+	/**
+	 * @brief Test mode `--drop-heartbeats`: ignore the first HEARTBEATs of every session.
+	 * @param count How many to ignore per session.
+	 */
+	void set_drop_heartbeats(std::uint32_t count) noexcept;
+
 	/** @return UDP_PROBE_PONGs that couldn't be sent. */
 	[[nodiscard]] std::uint64_t dropped_pongs() const noexcept;
 
@@ -64,6 +70,7 @@ private:
 	ServerSender& sender_;
 	BufferPool& pool_;
 	bool udp_available_;
+	std::uint32_t drop_heartbeats_ = 0;
 	std::uint64_t dropped_pongs_ = 0;
 };
 

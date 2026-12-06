@@ -99,7 +99,7 @@ void setup_and_teardown()
 	std::string error;
 
 	ok(os::Sysctl().write(std::string(IPV4_FORWARD), "0", error), error);
-	ok(server.setup.setup(settings(), 2, error), error);
+	ok(server.setup.setup(settings(), 2, server::Routing::on, error), error);
 	ASSERT_EQ(2U, server.setup.queue_fds().size());
 	ASSERT_TRUE("uplink0" == server.setup.egress());
 	ASSERT_TRUE(vpns0_exists());
@@ -128,7 +128,7 @@ void a_crash_is_recovered()
 	{
 		// The process dies: its queues close, nothing else is undone.
 		Server crashed(dir);
-		ok(crashed.setup.setup(settings(), 3, error), error);
+		ok(crashed.setup.setup(settings(), 3, server::Routing::on, error), error);
 	}
 	ASSERT_TRUE(!vpns0_exists());
 	ASSERT_TRUE(nat_table_exists());
@@ -141,7 +141,7 @@ void a_crash_is_recovered()
 	ASSERT_TRUE("0" == sysctl(IPV4_FORWARD));
 
 	// And it can start again.
-	ok(next.setup.setup(settings(), 1, error), error);
+	ok(next.setup.setup(settings(), 1, server::Routing::on, error), error);
 	ok(next.setup.teardown(error), error);
 }
 
@@ -154,8 +154,8 @@ void a_second_server_is_refused()
 	Server second(other_dir);
 	std::string error;
 
-	ok(first.setup.setup(settings(), 1, error), error);
-	ASSERT_EQ(Err::io, second.setup.setup(settings(), 1, error)); // vpns0 is taken
+	ok(first.setup.setup(settings(), 1, server::Routing::on, error), error);
+	ASSERT_EQ(Err::io, second.setup.setup(settings(), 1, server::Routing::on, error)); // vpns0 is taken
 	ok(second.setup.teardown(error), error);
 	ASSERT_TRUE(vpns0_exists()); // the failed server left the running one's vpns0 alone
 	ASSERT_TRUE(server_address_is_local());

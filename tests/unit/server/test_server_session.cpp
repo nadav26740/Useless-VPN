@@ -304,7 +304,8 @@ struct Worker
 		                       [](const char* /*why*/) {}));
 		context.events.up = [this](const std::string& name, const TunConfig::Ip4& /*ip*/)
 		{ ups.push_back(name); };
-		context.events.down = [this](const std::string& name, ctrl::Code reason)
+		context.events.down =
+		    [this](const std::string& name, ctrl::Code reason, const server::SessionCounters& /*counters*/)
 		{ downs.emplace_back(name, reason); };
 		context.events.replaced_elsewhere = [this](const server::SessionPlace& place)
 		{ replaced.push_back(place); };
@@ -469,6 +470,46 @@ TEST(udp_register_is_refused_without_udp)
 	ASSERT_TRUE(ctrl::Code::udp_unavailable == std::get<ctrl::Error>(refused->body).code);
 	ASSERT_TRUE(!worker.table[CLIENT_SLOT]->udp_allowed);
 	ASSERT_TRUE(nullptr == alice->find(ctrl::Type::close)); // the session goes on
+}
+
+TEST(test_mode_drops_the_first_heartbeats)
+{
+	Worker worker;
+	auto alice = worker.peer(1);
+
+	worker.control.set_drop_heartbeats(2);
+	ASSERT_TRUE(worker.log_in(*alice));
+	alice->send({ 1, ctrl::Heartbeat{} });
+	alice->send({ 2, ctrl::Heartbeat{} });
+	alice->send({ 3, ctrl::Heartbeat{} });
+	ASSERT_TRUE(worker.run_until([&] { return nullptr != alice->reply(3, ctrl::Type::pong); },
+	                             { alice.get() }));
+	ASSERT_TRUE(nullptr == alice->reply(1, ctrl::Type::pong));
+	ASSERT_TRUE(nullptr == alice->reply(2, ctrl::Type::pong));
+}
+
+TEST(test_mode_blackhole_mutes_a_session_for_a_while)
+{
+	Worker worker;
+	auto alice = worker.peer(1);
+
+	worker.context.blackhole_ms = 5000;
+	ASSERT_TRUE(worker.log_in(*alice)); // TUN_CONFIG still arrives
+	server::DataSession& session = *worker.table[CLIENT_SLOT];
+	const std::uint64_t until = session.muted_until_ms;
+
+	ASSERT_TRUE(0 != until);
+	alice->send({ 4, ctrl::Heartbeat{} });
+	worker.settle({ alice.get() });
+	ASSERT_TRUE(nullptr == alice->reply(4, ctrl::Type::pong));
+
+	worker.sweeper.sweep(until - 1);
+	ASSERT_EQ(until, session.muted_until_ms);
+	worker.sweeper.sweep(until);
+	ASSERT_EQ(0U, session.muted_until_ms);
+	alice->send({ 5, ctrl::Heartbeat{} });
+	ASSERT_TRUE(worker.run_until([&] { return nullptr != alice->reply(5, ctrl::Type::pong); },
+	                             { alice.get() }));
 }
 
 TEST(a_rekey_installs_the_new_keys)

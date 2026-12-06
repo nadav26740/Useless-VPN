@@ -85,6 +85,13 @@ struct ServerNetworkOs
 	INatTable& nat;
 };
 
+/** Whether setup() also turns on forwarding and installs the NAT table. */
+enum class Routing
+{
+	on,
+	off /**< Only vpns0: test mode `--no-root` (SRD/docs/07-test-server.md). */
+};
+
 /** The server's network setup. Runs on the main thread. Errors put a readable message in error. */
 class ServerNetworkSetup
 {
@@ -111,10 +118,12 @@ public:
 	 *        undoes the steps that were made.
 	 * @param settings The settings.
 	 * @param workers Number of workers: one vpns0 queue each.
+	 * @param routing Routing::off skips the egress interface, forwarding and the NAT table.
 	 * @param error See above.
 	 * @return Err::ok, Err::invalid for a bad egress interface name, or Err::io.
 	 */
-	Err setup(const ServerSettings& settings, std::size_t workers, std::string& error);
+	Err setup(const ServerSettings& settings, std::size_t workers, Routing routing,
+	          std::string& error);
 
 	/**
 	 * @brief Undoes the setup, newest step first, and closes the queues.

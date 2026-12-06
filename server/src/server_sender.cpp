@@ -28,8 +28,18 @@ std::size_t ServerSender::tcp_backlog(const DataSession& session) noexcept
 	return queued + ((nullptr == session.tls) ? 0 : session.tls->output_size());
 }
 
+void ServerSender::set_logger(Logger* logger) noexcept
+{
+	logger_ = logger;
+}
+
 bool ServerSender::send_packet(DataSession& session, BufferPtr packet) noexcept
 {
+	if (0 != session.muted_until_ms) // test mode --blackhole
+	{
+		++session.counters.dropped;
+		return false;
+	}
 	if (Transport::udp == session.transport)
 	{
 		if (Err::ok != session.codec.seal(*packet, PacketKind::tunnel) ||
@@ -57,6 +67,10 @@ bool ServerSender::send_packet(DataSession& session, BufferPtr packet) noexcept
 
 Err ServerSender::send_control(DataSession& session, const ctrl::Message& message)
 {
+	if (0 != session.muted_until_ms) // test mode --blackhole
+	{
+		return Err::ok;
+	}
 	if (nullptr == session.tls)
 	{
 		return Err::invalid;
@@ -71,6 +85,11 @@ Err ServerSender::send_control(DataSession& session, const ctrl::Message& messag
 	header[proto::TCP_PREFIX_SIZE] = proto::FRAME_CONTROL;
 	encoded_.insert(encoded_.begin(), header.begin(), header.end());
 
+	if (nullptr != logger_)
+	{
+		logger_->debug("ctrl tx {} session={}", ctrl::to_string(ctrl::type_of(message.body)),
+		               session.session_id);
+	}
 	const Err err = session.tls->write(encoded_);
 
 	mark_tls_output(session); // a failed write may have made an alert
@@ -80,6 +99,15 @@ Err ServerSender::send_control(DataSession& session, const ctrl::Message& messag
 Err ServerSender::send_control_udp(DataSession& session, const ctrl::Message& message,
                                    BufferPtr buffer)
 {
+	if (0 != session.muted_until_ms) // test mode --blackhole
+	{
+		return Err::ok;
+	}
+	if (nullptr != logger_)
+	{
+		logger_->debug("ctrl tx {} session={}", ctrl::to_string(ctrl::type_of(message.body)),
+		               session.session_id);
+	}
 	if (Err::ok != ctrl::encode(message, encoded_))
 	{
 		return Err::invalid;

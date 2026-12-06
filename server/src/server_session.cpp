@@ -175,6 +175,11 @@ void ServerSession::login() noexcept
 			end(Ending::quiet, ctrl::Code::internal);
 			return;
 		}
+		since_ = std::chrono::system_clock::now();
+		if (0 != context_.blackhole_ms)
+		{
+			data_.muted_until_ms = now() + context_.blackhole_ms; // test mode
+		}
 		if (context_.events.up)
 		{
 			context_.events.up(name_, data_.tun_ip);
@@ -235,6 +240,8 @@ void ServerSession::on_frame(const Frame& frame) noexcept
 			end(Ending::error, ctrl::Code::protocol_error);
 			return;
 		}
+		context_.logger.debug("ctrl rx {} session={}", ctrl::to_string(ctrl::type_of(message.body)),
+		                      data_.session_id);
 		switch (context_.control.on_tcp(data_, message))
 		{
 		case ControlResult::keep:
@@ -303,7 +310,7 @@ void ServerSession::end(Ending how, ctrl::Code code) noexcept
 	{
 		try
 		{
-			context_.events.down(name_, code);
+			context_.events.down(name_, code, data_.counters);
 		}
 		catch (...)
 		{
@@ -337,6 +344,11 @@ const std::optional<crypto::PublicKey>& ServerSession::key() const noexcept
 const std::string& ServerSession::name() const noexcept
 {
 	return name_;
+}
+
+std::chrono::system_clock::time_point ServerSession::since() const noexcept
+{
+	return since_;
 }
 
 std::uint64_t ServerSession::started_ms() const noexcept

@@ -42,6 +42,10 @@ void Sweeper::sweep(std::uint64_t now_ms)
 			    return;
 		    }
 		    data.keys.expire(now_ms);
+		    if (0 != data.muted_until_ms && data.muted_until_ms <= now_ms)
+		    {
+			    data.muted_until_ms = 0; // test mode --blackhole is over
+		    }
 	    });
 	sessions_.context().sender.flush();
 }

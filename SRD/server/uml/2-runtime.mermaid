@@ -5,21 +5,37 @@ classDiagram
     direction TB
 
     class ServerEngine {
-        <<planned, unit 16>>
+        -EngineSetup setup
+        -EngineLinks links
         -EventLoop loop
-        -WorkerContext context
-        -Acceptor acceptor
-        -SessionSet sessions
+        -unique_ptr~EchoTun~ echo
+        -BufferPool pool
+        -SessionTable table
+        -ServerSender sender
         -TunRouter router
         -ClientReceiver receiver
-        -ServerSender sender
         -SessionControl control
+        -WorkerContext context
+        -SessionSet sessions
+        -Acceptor acceptor
         -Sweeper sweeper
-        -HandoverQueue handover
-        -BufferPool pool
+        -SessionCounters ended
+        +run() void
+        -start(reason) Err
         -on_command(WorkerCommand command) void
+        -stop() void
+        -status(query) StatusResult
+        -session_rows(query) SessionsResult
     }
-    note for ServerEngine "One per worker thread. Gets its listener, UDP socket and vpns0 queue from main. STOP: CLOSE SHUTDOWN to every session, close handles, wipe keys, post STOPPED"
+    note for ServerEngine "One per worker thread, built and run on it. Gets its listener, UDP socket and vpns0 queue from main (EngineSetup), and the shared TLS context, registry, handover queues and its bridge (EngineLinks). STOP: CLOSE SHUTDOWN to every session, close handles, post STOPPED. A start failure posts FATAL, then STOPPED"
+
+    class EchoTun {
+        +start(EventLoop loop) Err
+        +stop() void
+        +worker_fd() int
+        +answered() uint64
+    }
+    note for EchoTun "Test mode --no-tun: a socket pair in place of the vpns0 queue. make_echo_reply answers ICMP and ICMPv6 echo requests for the server address; everything else is dropped"
 
     class WorkerContext {
         +uint8 worker
@@ -34,6 +50,7 @@ classDiagram
         +SessionNetwork network
         +AuthorizedKeys authorized
         +SessionEvents events
+        +uint64 blackhole_ms
     }
     note for WorkerContext "What every ServerSession of the worker shares. authorized is this worker's snapshot (key → name)"
 
@@ -57,6 +74,7 @@ classDiagram
         +end(Ending how, Code code) void
         +state() State
         +data() DataSession
+        +since() time_point
         -continue_handshake() void
         -login() void
         -on_frame(Frame frame) void
@@ -96,6 +114,8 @@ classDiagram
         +sockaddr_in udp_peer
         +uint64 last_valid_ms
         +SessionCounters counters
+        +uint32 ignored_heartbeats
+        +uint64 muted_until_ms
     }
     note for DataSession "What the data path needs. SessionTable = array of 256 DataSession pointers, indexed by slot (the last octet)"
     ServerSession *-- DataSession
@@ -103,6 +123,7 @@ classDiagram
     class SessionControl {
         +on_tcp(DataSession session, Message message) ControlResult
         +on_udp(DataSession session, Message message) void
+        +set_drop_heartbeats(count) void
     }
     note for SessionControl "HEARTBEAT → PONG. REKEY → REKEY_ACK, or REKEY_FAILED while the last one is unconfirmed. UDP_REGISTER → ACK, or UDP_UNAVAILABLE. UDP_PROBE → pong if UDP is allowed. FALLBACK_NOTICE → TCP. CLOSE, ERROR 0 → close"
     class ControlResult {
@@ -138,6 +159,7 @@ classDiagram
         +send_control_udp(DataSession session, Message message, BufferPtr buffer) Err
         +write_now(DataSession session) void
         +flush() void
+        +set_logger(Logger logger) void
     }
     note for ServerSender "Sends on the channel the client last used. TCP: TCP_HIGH_WATER check before SSL_write, one uv_write per session per burst. UDP: one sendmmsg per burst"
 
@@ -187,7 +209,8 @@ classDiagram
     ServerEngine *-- ServerSender
     ServerEngine *-- SessionControl
     ServerEngine *-- Sweeper
-    ServerEngine *-- HandoverQueue
+    ServerEngine --> HandoverQueue : drains its own, pushes to others
+    ServerEngine *-- EchoTun : --no-tun
     ServerSession --> WorkerContext
     WorkerContext --> SessionRegistry
     Acceptor --> SessionSet

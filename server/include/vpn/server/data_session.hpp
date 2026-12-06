@@ -54,6 +54,9 @@ struct DataSession
 	sockaddr_in udp_peer{};               /**< Source of the last valid UDP packet. */
 	std::uint64_t last_valid_ms = 0;      /**< Loop time of the last valid packet or frame. */
 	SessionCounters counters;
+	// Test mode (SRD/docs/07-test-server.md).
+	std::uint32_t ignored_heartbeats = 0; /**< HEARTBEATs ignored so far, for --drop-heartbeats. */
+	std::uint64_t muted_until_ms = 0;     /**< Nothing is sent before this loop time: --blackhole. */
 };
 
 /** A worker's own sessions by slot. nullptr means none. It doesn't own them. */

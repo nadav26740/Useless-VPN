@@ -199,7 +199,7 @@ TEST(setup_builds_vpns0_forwarding_and_nat)
 {
 	Machine m;
 
-	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 3, m.error));
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 3, server::Routing::on, m.error));
 	ASSERT_EQ(3U, m.setup.queue_fds().size());
 	ASSERT_TRUE(0 <= m.setup.queue_fds()[2]);
 	ASSERT_TRUE(m.system.up);
@@ -226,7 +226,7 @@ TEST(ipv4_only_leaves_ipv6_forwarding_alone)
 	m.settings.ipv6_enabled = false;
 	m.settings.egress_interface = "ens3";
 	test::write_text(m.proc + "/net/ipv4/ip_forward", "1\n");
-	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 1, m.error));
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 1, server::Routing::on, m.error));
 	ASSERT_TRUE("ens3" == m.setup.egress());
 	ASSERT_TRUE((std::set<std::string>{ "10.8.0.1/24" } == m.system.addresses));
 	ASSERT_TRUE("0" == m.sysctl(IPV6_FORWARD));
@@ -241,13 +241,13 @@ TEST(the_egress_interface_must_exist_and_be_safe)
 	Machine m;
 
 	m.system.has_default = false;
-	ASSERT_EQ(Err::io, m.setup.setup(m.settings, 1, m.error));
+	ASSERT_EQ(Err::io, m.setup.setup(m.settings, 1, server::Routing::on, m.error));
 	ASSERT_TRUE(m.state.entries().empty());
 
 	for (const std::string bad : { "eth0\" accept", "a/b", "sixteen_chars_xx", "e th0" })
 	{
 		m.settings.egress_interface = bad;
-		ASSERT_EQ(Err::invalid, m.setup.setup(m.settings, 1, m.error));
+		ASSERT_EQ(Err::invalid, m.setup.setup(m.settings, 1, server::Routing::on, m.error));
 		ASSERT_TRUE(m.state.entries().empty());
 	}
 	ASSERT_TRUE(valid_interface_name("enp0s31f6"));
@@ -263,7 +263,7 @@ TEST(a_failed_setup_is_undone)
 		Machine m;
 
 		m.system.fail_on = step;
-		ASSERT_EQ(Err::io, m.setup.setup(m.settings, 2, m.error));
+		ASSERT_EQ(Err::io, m.setup.setup(m.settings, 2, server::Routing::on, m.error));
 		ASSERT_TRUE(step + " failed" == m.error);
 		ASSERT_EQ(Err::ok, m.setup.teardown(m.error));
 		m.expect_clean();
@@ -275,7 +275,7 @@ TEST(a_crash_is_undone_at_the_next_start)
 	Machine m;
 	bool recovered = false;
 
-	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 2, m.error));
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 2, server::Routing::on, m.error));
 	m.system.gone(); // the process died with its queues
 
 	os::StateFile state(m.dir.file("state"));
@@ -296,7 +296,7 @@ TEST(a_failed_restore_stays_recorded_for_cleanup)
 	{
 		SKIP("root ignores file permissions");
 	}
-	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 1, m.error));
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 1, server::Routing::on, m.error));
 	ASSERT_EQ(0, ::chmod((m.proc + "/net/ipv4/ip_forward").c_str(), 0444));
 	ASSERT_EQ(Err::io, m.setup.teardown(m.error));
 	ASSERT_TRUE(!m.system.nat && !m.system.link_exists); // the rest was undone
@@ -329,7 +329,7 @@ TEST(other_forward_drops_are_reported)
 	Machine m;
 
 	m.system.drops = { "ip filter FORWARD" };
-	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 1, m.error));
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 1, server::Routing::on, m.error));
 	ASSERT_TRUE((std::vector<std::string>{ "ip filter FORWARD" } == m.setup.forward_drops()));
 	ASSERT_EQ(Err::ok, m.setup.teardown(m.error));
 }

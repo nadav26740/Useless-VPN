@@ -99,7 +99,7 @@ flowchart TD
     subgraph Admin["6. Admin (main thread)"]
         M1["vpnserverctl over the admin socket (0600, vpnserver)"] --> M2{"Command"}
         M2 -- "status / sessions" --> M3["QUERY to every worker, combine the replies"]
-        M2 -- "kick name" --> M4["KICK to the owning worker → ERROR REVOKED + CLOSE"]
+        M2 -- "kick b64 pub" --> M4["KICK to the owning worker → ERROR REVOKED + CLOSE"]
         M2 -- "reload" --> M5["Re-read authorized_clients"]
         M5 --> M6{"Valid?"}
         M6 -- No --> M7["Keep the old list, reply ERR invalid line reason"]

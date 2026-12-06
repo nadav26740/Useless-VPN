@@ -90,13 +90,13 @@ Err ServerNetworkSetup::recover(bool& recovered, std::string& error)
 }
 
 Err ServerNetworkSetup::setup(const ServerSettings& settings, std::size_t workers,
-                              std::string& error)
+                              Routing routing, std::string& error)
 {
 	const std::string tun(SERVER_TUN_NAME);
 
 	// 1. The egress interface.
 	egress_ = settings.egress_interface;
-	if (egress_.empty())
+	if (Routing::on == routing && egress_.empty())
 	{
 		os::netlink::Route route;
 
@@ -107,7 +107,7 @@ Err ServerNetworkSetup::setup(const ServerSettings& settings, std::size_t worker
 		}
 		egress_ = route.interface;
 	}
-	if (!valid_interface_name(egress_))
+	if (Routing::on == routing && !valid_interface_name(egress_))
 	{
 		error = "bad egress interface name: " + egress_;
 		return Err::invalid;
@@ -146,6 +146,11 @@ Err ServerNetworkSetup::setup(const ServerSettings& settings, std::size_t worker
 	if (const Err err = os_.links.set_up(tun, settings.mtu, error); Err::ok != err)
 	{
 		return err;
+	}
+
+	if (Routing::off == routing)
+	{
+		return Err::ok;
 	}
 
 	// 3. Forwarding.

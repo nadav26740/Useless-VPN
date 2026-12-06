@@ -27,7 +27,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 - [x] 15 `SECURITY.md`, threat model, ProVerif login model, updated diagrams
 
 ## Stage 4: programs
-- [ ] 16 Server program and `vpnserverctl`
+- [x] 16 Server program and `vpnserverctl`
 - [ ] 17 Client program and `vpnctl`
 
 ## Stage 5: full tests

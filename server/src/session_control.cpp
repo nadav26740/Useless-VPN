@@ -34,6 +34,11 @@ ControlResult SessionControl::on_tcp(DataSession& session, const ctrl::Message& 
 
 		    if constexpr (std::is_same_v<Body, ctrl::Heartbeat>)
 		    {
+			    if (drop_heartbeats_ > session.ignored_heartbeats)
+			    {
+				    ++session.ignored_heartbeats; // test mode: no PONG
+				    return ControlResult::keep;
+			    }
 			    return reply(session, { id, ctrl::Pong{} });
 		    }
 		    else if constexpr (std::is_same_v<Body, ctrl::Rekey>)
@@ -109,6 +114,11 @@ void SessionControl::on_udp(DataSession& session, const ctrl::Message& message)
 	{
 		++dropped_pongs_;
 	}
+}
+
+void SessionControl::set_drop_heartbeats(std::uint32_t count) noexcept
+{
+	drop_heartbeats_ = count;
 }
 
 std::uint64_t SessionControl::dropped_pongs() const noexcept

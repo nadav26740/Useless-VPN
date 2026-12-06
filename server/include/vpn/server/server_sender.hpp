@@ -11,6 +11,7 @@
 #include "vpn/buffer.hpp"
 #include "vpn/control_msg.hpp"
 #include "vpn/error.hpp"
+#include "vpn/log.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/server/data_session.hpp"
 
@@ -37,6 +38,12 @@ public:
 
 	ServerSender(const ServerSender&) = delete;
 	ServerSender& operator=(const ServerSender&) = delete;
+
+	/**
+	 * @brief Logs every control message sent, at debug (SRD/docs/07-test-server.md §3).
+	 * @param logger The worker's logger, or nullptr for none. Must outlive the sender.
+	 */
+	void set_logger(Logger* logger) noexcept;
 
 	/**
 	 * @brief Queues an IP packet on the channel the client last sent data on. In TCP mode it's
@@ -104,6 +111,7 @@ private:
 	std::size_t datagram_count_ = 0;
 	std::vector<std::uint32_t> tcp_pending_; // session_ids with TLS output to write
 	std::vector<std::uint8_t> encoded_;      // reused for control messages
+	Logger* logger_ = nullptr;
 };
 
 } // namespace vpn::server

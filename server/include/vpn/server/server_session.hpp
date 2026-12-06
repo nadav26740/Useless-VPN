@@ -21,6 +21,7 @@
 #include "vpn/tun_config.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -49,7 +50,9 @@ struct SessionNetwork
 struct SessionEvents
 {
 	std::function<void(const std::string& name, const TunConfig::Ip4& ip)> up;
-	std::function<void(const std::string& name, ctrl::Code reason)> down;
+	/** A session that was open has ended. counters are its final totals. */
+	std::function<void(const std::string& name, ctrl::Code reason, const SessionCounters& counters)>
+	    down;
 	/** The same key logged in here: the worker that owns its old session must end it. */
 	std::function<void(const SessionPlace& old_place)> replaced_elsewhere;
 };
@@ -69,6 +72,7 @@ struct WorkerContext
 	SessionNetwork network;
 	AuthorizedKeys authorized;
 	SessionEvents events;
+	std::uint64_t blackhole_ms = 0; /**< Test mode --blackhole: silence after TUN_CONFIG. */
 };
 
 /** How a session ends. */
@@ -138,6 +142,9 @@ public:
 	/** @return The client's name after login. */
 	[[nodiscard]] const std::string& name() const noexcept;
 
+	/** @return When the login finished, for the admin socket. Epoch before that. */
+	[[nodiscard]] std::chrono::system_clock::time_point since() const noexcept;
+
 	/** @return When the connection was accepted. */
 	[[nodiscard]] std::uint64_t started_ms() const noexcept;
 
@@ -159,6 +166,7 @@ private:
 	std::optional<crypto::PublicKey> key_;
 	std::string name_;
 	std::uint64_t started_ms_;
+	std::chrono::system_clock::time_point since_{};
 	std::array<char, 16384> received_{};
 	std::array<std::uint8_t, 16384> plain_{};
 };

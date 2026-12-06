@@ -5,10 +5,23 @@ classDiagram
     direction TB
 
     class ServerApp {
-        <<planned, unit 16>>
         +main(argc, argv) int
     }
-    note for ServerApp "Composition root in server/src/main.cpp. 'vpn-server --cleanup' runs only the crash cleanup and exits"
+    note for ServerApp "Composition root in server/src/main.cpp: -c, -v, --cleanup, and in Debug builds the test flags of 07-test-server.md. 'vpn-server --cleanup' runs only the crash cleanup and exits"
+
+    class ServerOptions {
+        +string config_path
+        +bool verbose
+        +TestOptions test
+    }
+    class TestOptions {
+        +bool no_udp
+        +uint32 drop_heartbeats
+        +uint32 blackhole_s
+        +bool no_root
+        +bool no_tun
+    }
+    ServerOptions *-- TestOptions
 
     class ServerState {
         <<enumeration>>
@@ -18,49 +31,83 @@ classDiagram
     }
 
     class ServerSupervisor {
-        <<planned, unit 16>>
         -EventLoop loop
         -ServerState state
+        -ServerSettings settings
+        -unique_ptr~TlsContext~ tls
+        -unique_ptr~UserManager~ users
+        -UniqueFd lock
+        -unique_ptr~StateFile~ state_file
+        -unique_ptr~ServerNetworkSetup~ network
+        -unique_ptr~SessionRegistry~ registry
+        -SocketGroup tcp
+        -SocketGroup udp
+        -unique_ptr~AdminServer~ admin
+        -vector~HandoverQueue~ handovers
+        -vector~WorkerBridge~ bridges
+        -vector~thread~ threads
         -HandlePtr~uv_signal_t~ sigint
         -HandlePtr~uv_signal_t~ sigterm
-        -vector~WorkerBridge~ bridges
+        -HandlePtr~uv_timer_t~ stop_timer
         +run() int
+        +cleanup(ServerOptions options, FileLogger logger)$ int
+        -start(error) Err
         -on_event(worker, WorkerEvent event) void
-        -terminate(reason) void
+        -terminate(exit_code) void
+        -finish(timed_out) void
     }
-    note for ServerSupervisor "Main thread. Creates every socket and vpns0 queue as root, drops privileges before any worker starts, combines status replies from all workers. terminate() runs once"
+    note for ServerSupervisor "Main thread. Startup: root check, config, host key, authorized_clients, flock on <state_file>.lock, crash recovery, vpns0 + forwarding + NAT, sockets in worker order, admin socket bound and chowned, privilege drop, workers, admin listen. Combines the workers' STATUS and SESSIONS results. terminate() runs once: close handovers, STOP, wait 5 s for STOPPED, join, teardown, empty the state file"
 
     class WorkerBridge {
         +Channel~WorkerCommand~ commands
         +Channel~WorkerEvent~ events
     }
-    note for WorkerBridge "loop::Bridge, one per worker"
+    note for WorkerBridge "loop::Bridge, one per worker (worker_messages.hpp)"
     class WorkerCommand {
         <<variant>>
         SetAuthorized(keys)
-        Kick(slot)
-        QueryStatus
-        QuerySessions
+        EndSession(place, how, code)
+        QueryStatus(query)
+        QuerySessions(query)
         Stop
     }
+    note for WorkerCommand "EndSession: KICK (ERROR REVOKED + CLOSE), or CLOSE NORMAL for a session replaced on another worker"
     class WorkerEvent {
         <<variant>>
-        SessionUp
-        SessionDown
-        StatusResult
-        SessionsResult
+        SessionUp(name, tun_ip)
+        SessionDown(name, reason)
+        Replaced(old_place)
+        StatusResult(query, counters)
+        SessionsResult(query, rows)
         Fatal(reason)
         Stopped
     }
     WorkerBridge ..> WorkerCommand
     WorkerBridge ..> WorkerEvent
 
-    class AdminServer {
-        <<planned, unit 16>>
-        -LineServer server
-        +open() Err
+    class AdminActions {
+        <<interface>>
+        +query_status(StatusDone done)* void
+        +query_sessions(SessionsDone done)* void
+        +kick(PublicKey key)* bool
+        +reload(users, FileError error)* Err
+        +create_user(name, CreatedUser out, reason)* Err
+        +delete_user(name, reason)* Err
+        +list_users()* vector~string~
+        +shutdown()* void
     }
-    note for AdminServer "Command table on the shared LineServer. Socket 0600, owner vpnserver. Protocol: 10-server-config-and-admin.md"
+    ServerSupervisor ..|> AdminActions
+
+    class AdminServer {
+        -AdminActions actions
+        -unique_ptr~LineServer~ server
+        +bind(path, error) Err
+        +listen() Err
+        +status_text(AdminStatus status)$ string
+        +session_text(SessionRow row)$ string
+    }
+    note for AdminServer "Command table on the shared LineServer: parses, asks AdminActions, formats the replies. Socket 0600, chowned to vpnserver before the drop. Protocol: 10-server-config-and-admin.md §6"
+    AdminServer --> AdminActions
 
     class UserManager {
         +load(FileError error) Err
@@ -116,7 +163,7 @@ classDiagram
 
     class ServerNetworkSetup {
         +recover(recovered, error) Err
-        +setup(ServerSettings settings, workers, error) Err
+        +setup(ServerSettings settings, workers, Routing routing, error) Err
         +queue_fds() vector~int~
         +egress() string
         +teardown(error) Err
@@ -177,6 +224,7 @@ classDiagram
     }
 
     ServerApp --> ServerSupervisor : creates
+    ServerApp ..> ServerOptions
     ServerSupervisor --> ServerState
     ServerSupervisor *-- WorkerBridge
     ServerSupervisor *-- AdminServer
