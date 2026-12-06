@@ -1,6 +1,12 @@
 # useless-vpn, a Linux VPN in C++20
 
-A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-user client keys, a TLS 1.3 login, and AES-256-GCM for traffic. It runs over TCP, or over UDP when that's enabled and reachable. The server assigns addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet.
+A Linux VPN with its own authenticated protocol: an SSH-style host key and per-user client keys, a TLS 1.3 login, and AES-256-GCM for traffic. It runs over TCP, or over UDP when that's enabled and reachable. The server assigns addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet.
+
+- **Simple user setup.** `vpnserverctl create_user alice` makes one bundle file; `vpnctl import` turns it into a working client.
+- **Both ends authenticated.** The client pins the server's host key; the server accepts only keys listed in `authorized_clients`.
+- **No leaks by default.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
+- **Clean hosts.** Both programs record every network change before making it, and undo it on exit or after a crash.
+- **Scriptable.** Both programs have a line-based control socket and a command-line tool.
 
 | Part | Binary | Status |
 |---|---|---|
@@ -12,55 +18,30 @@ A Linux VPN with a custom authenticated protocol: an SSH-style host key and per-
 | Server admin tool | `vpnserverctl` | Implemented |
 | GUI | | Deferred |
 
-Start with `SRD/docs/00-overview.md`. The implementation plan is in `SRD/TODO.md`.
+> **Status:** the root path hasn't been tested end to end yet (stage 5 in [`SRD/TODO.md`](SRD/TODO.md)). If something fails, run with `-v` and keep the log.
 
-## Installation prerequisites
+## Documentation
 
-| Requirement | Minimum | Debian / Ubuntu | Fedora |
-|---|---|---|---|
-| C++ compiler, make | g++ 13 or clang 17 | `build-essential` | `gcc-c++ make` |
-| CMake | 3.20 | `cmake` | `cmake` |
-| pkg-config | | `pkg-config` | `pkgconf` |
-| libuv | 1.44 | `libuv1-dev` | `libuv-devel` |
-| OpenSSL | 3.0 | `libssl-dev` | `openssl-devel` |
-| libmnl | 1.0.4 | `libmnl-dev` | `libmnl-devel` |
-| libnftables | 1.0 | `libnftables-dev` | `nftables-devel` |
+| Guide | |
+|---|---|
+| [Install](docs/install.md) | prerequisites, build, tests, install |
+| [Server guide](docs/server.md) | set up `vpn-server`, `server.conf`, users, `vpnserverctl` |
+| [Client guide](docs/client.md) | import a bundle, connect, `vpnctl`, settings, kill switch |
+| [Try it on one machine](docs/try-locally.md) | server and client on one host, with a network namespace |
+| [Troubleshooting](docs/troubleshooting.md) | when something fails, and cleaning up after a crash |
+| [Security](SECURITY.md) | what is protected, what isn't, how to report a problem |
 
-Debian / Ubuntu:
+The design, the protocol and the plan are in [`SRD/`](SRD/docs/00-overview.md).
+
+## Quick start
+
+Linux only. You need g++ 13 or clang 17, CMake 3.20, and the development packages of libuv, OpenSSL 3, libmnl and libnftables. On Debian / Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake pkg-config libuv1-dev libssl-dev libmnl-dev libnftables-dev
 ```
 
-Fedora:
-
-```sh
-sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-devel nftables-devel
-```
-
-Install the `-dev` / `-devel` packages, not just the runtime libraries. Many systems already ship `libssl.so`, `libmnl.so` and `libnftables.so`, but the build also needs the headers and the `.pc` files. Check that pkg-config finds all four:
-
-```sh
-for p in libuv openssl libmnl libnftables; do echo -n "$p: "; pkg-config --modversion $p; done
-```
-
-If one of them is missing, `cmake` stops at configure time with `Package '<name>' not found`.
-
-## Quick build
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-```
-
-## Running it
-
-There's no installer yet (the systemd install rules come with unit 19 in `SRD/TODO.md`), so set it up by hand. Both programs need root: the server sets up its tunnel, NAT and forwarding, and the client sets up tun0, routes and DNS. The simplest setup is two Linux machines, a server and a client.
-
-The root path hasn't been tested end to end yet. If something fails, run with `-v` and keep the log.
-
-### 1. Build and install (both machines)
+Build and install (both machines):
 
 ```sh
 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
@@ -68,53 +49,59 @@ cmake --build build-release -j
 sudo cmake --install build-release        # vpn-server, vpnserverctl, vpn-client, vpnctl → /usr/local/bin
 ```
 
-### 2. Server
+On the **server**:
 
 ```sh
-sudo useradd --system --no-create-home vpnserver           # the config's process.user must exist
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin vpnserver
 sudo mkdir -p /etc/vpnserver/clients/bundles /var/lib/vpnserver
-sudo vpnctl keygen /etc/vpnserver/host_key                 # the server's host key, root 0600
+sudo vpnctl keygen /etc/vpnserver/host_key
 sudo touch /etc/vpnserver/clients/authorized_clients
 sudo chown -R vpnserver: /etc/vpnserver/clients
-sudo chmod 700 /etc/vpnserver/clients/bundles
+sudo chmod 700 /etc/vpnserver/clients /etc/vpnserver/clients/bundles
 sudo chmod 600 /etc/vpnserver/clients/authorized_clients
 sudo cp config/server.conf.example /etc/vpnserver/server.conf
-sudoedit /etc/vpnserver/server.conf                        # set public_address to this machine's IPv4
-sudo vpn-server -c /etc/vpnserver/server.conf -v           # stays in the foreground
+sudoedit /etc/vpnserver/server.conf        # set public_address to this machine's IPv4
+sudo vpn-server -v                         # stays in the foreground
+
+# in a second terminal
+sudo vpnserverctl create_user alice        # prints bundle=/etc/vpnserver/clients/bundles/alice.bundle
 ```
 
-In a second terminal, create a user:
+Open TCP 443 and UDP 52550 in the server's firewall. Copy `alice.bundle` to the client over a secure channel (for example scp), then delete it on the server.
+
+On the **client**:
 
 ```sh
-sudo vpnserverctl create_user alice    # prints bundle=/etc/vpnserver/clients/bundles/alice.bundle
-```
+sudo mkdir -p /etc/vpnclient /var/lib/vpnclient
+sudo vpnctl import alice.bundle
+sudo vpn-client -v                         # stays in the foreground
 
-Open the TCP port (443) and the UDP port (52550) in the server's firewall.
-
-### 3. Client
-
-Copy `alice.bundle` to the client over a secure channel (for example scp), then delete it on the server. On the client:
-
-```sh
-sudo vpnctl import alice.bundle          # writes client_key, client.conf and known_hosts to /etc/vpnclient
-sudo mkdir -p /var/lib/vpnclient
-sudo vpn-client -c /etc/vpnclient/client.conf -v
-```
-
-### 4. Control the client
-
-In a second terminal on the client:
-
-```sh
+# in a second terminal
 sudo vpnctl status
-sudo vpnctl watch                        # live events until Ctrl+C
-sudo vpnctl set tunnel.udp_enabled false
-sudo vpnctl disconnect                   # or Ctrl+C in the vpn-client terminal
+sudo vpnctl disconnect                     # or Ctrl+C in the vpn-client terminal
 ```
 
-On the server, `sudo vpnserverctl status` and `sudo vpnserverctl sessions` show who is connected.
+The [server guide](docs/server.md) and the [client guide](docs/client.md) explain each step, the systemd units and the other commands.
 
-### Notes
+## Development
 
-- **One machine:** put the client in its own network namespace. Otherwise its routes capture the traffic it sends to the server. See `SRD/docs/08-testing.md`.
-- **No root:** a Debug build has `vpn-server --no-root --no-tun`, a test mode that only answers pings (`SRD/docs/07-test-server.md`). The client has no such mode, so a real tunnel needs root on both sides.
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan and UBSan on
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+cmake --build build --target tidy
+```
+
+| Folder | Holds |
+|---|---|
+| `common/` | `vpn_common`: protocol, crypto, TLS, codecs |
+| `loop/` | `vpn_loop`: libuv wrappers, thread bridge, line server |
+| `os/` | `vpn_os`: TUN, netlink, nftables, sysctl, state file |
+| `client/`, `server/` | the two programs |
+| `cli/` | `vpnctl` and `vpnserverctl` |
+| `config/` | example configs and systemd units |
+| `tests/` | unit tests, fuzz targets and ProVerif models |
+| `docs/` | user guides |
+| `SRD/` | requirements, design, protocol and the plan |
+
+Coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The old C11 version is on `main` up to commit `3e1ec55`.
