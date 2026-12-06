@@ -3,19 +3,15 @@
 
 
 
-<!-- PROJECT SHIELDS -->
+<!-- PROJECT TITLE AND SHIELDS -->
+<div align="center">
+
+# Useless VPN
+
 [![Contributors][contributors-shield]][contributors-url]
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
-
-
-
-<!-- PROJECT LOGO -->
-<br />
-<div align="center">
-
-<h3 align="center">Useless VPN</h3>
 
   <p align="center">
     A Linux VPN in C++20 with its own authenticated protocol: SSH-style host keys, a TLS 1.3 login and AES-256-GCM over TCP or UDP.
@@ -98,13 +94,14 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 
 ### Built With
 
-* [![C++20][Cpp-shield]][Cpp-url]
-* [![CMake][CMake-shield]][CMake-url]
-* [![OpenSSL][OpenSSL-shield]][OpenSSL-url]
-* [![libuv][libuv-shield]][libuv-url]
-* [![libmnl][libmnl-shield]][libmnl-url]
-* [![nftables][nftables-shield]][nftables-url]
-* [![Linux][Linux-shield]][Linux-url]
+<div align="center">
+
+[![C++20][Cpp-shield]][Cpp-url]
+[![CMake][CMake-shield]][CMake-url]
+[![OpenSSL][OpenSSL-shield]][OpenSSL-url]
+[![Linux][Linux-shield]][Linux-url]
+
+</div>
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -317,11 +314,5 @@ Project Link: [https://github.com/nadav26740/Useless-VPN](https://github.com/nad
 [CMake-url]: https://cmake.org/
 [OpenSSL-shield]: https://img.shields.io/badge/OpenSSL-721412?style=for-the-badge&logo=openssl&logoColor=white
 [OpenSSL-url]: https://www.openssl.org/
-[libuv-shield]: https://img.shields.io/badge/libuv-404040?style=for-the-badge
-[libuv-url]: https://libuv.org/
-[libmnl-shield]: https://img.shields.io/badge/libmnl-404040?style=for-the-badge
-[libmnl-url]: https://netfilter.org/projects/libmnl/
-[nftables-shield]: https://img.shields.io/badge/nftables-404040?style=for-the-badge
-[nftables-url]: https://netfilter.org/projects/nftables/
 [Linux-shield]: https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black
 [Linux-url]: https://kernel.org/
