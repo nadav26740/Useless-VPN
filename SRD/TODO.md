@@ -41,5 +41,13 @@ Changes decision I5, protocol §1 and §7, and threat-model item A8. The owner a
 - [ ] 22 Hybrid UDP rekey (optional): X25519 + ML-KEM-768 in REKEY and REKEY_ACK, new KDF input, codec, fuzz corpus and `login_rekey.pv`
 - [ ] 23 Post-quantum authentication (separate decision): ML-DSA host and client keys, key file, known_hosts, authorized_clients and fingerprint formats
 
+## Stage 7: TUN offloads (IFF_VNET_HDR with GSO/GRO)
+Today each packet costs one TUN `read` and one TUN `write`, and that kernel work is most of the time per packet (`tests/bench`). With offloads one call carries up to 64 KB. This changes the design of the data path, so the owner approves each unit before it starts.
+- [ ] 24 Design: decision record in `01`, changes to `03`, `05`, `09` and `11` (virtio-net header, offload flags, MTU, fallback when the kernel lacks them), and a baseline from `netns_profile.sh`
+- [ ] 25 TUN with `IFF_VNET_HDR` and `TUNSETOFFLOAD` in `vpn_os`, virtio-net header parse and build, fallback to plain TUN
+- [ ] 26 GSO on read: split TCP and UDP super-packets into MTU-sized packets in user space (checksums, IP ID, TCP sequence and flags) before sealing, on the client and the server
+- [ ] 27 GRO on write: coalesce received TCP and UDP segments of one flow into one TUN write
+- [ ] 28 Fuzz targets for the virtio-net header and the segmenter, unit tests, and before/after numbers from `tests/bench`
+
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)

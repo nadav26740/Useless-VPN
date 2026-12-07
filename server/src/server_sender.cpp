@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace vpn::server
@@ -16,6 +17,7 @@ ServerSender::ServerSender(const SessionTable& sessions, int udp_fd)
     : sessions_(sessions), udp_fd_(udp_fd)
 {
 	tcp_pending_.reserve(SLOT_COUNT);
+	record_.reserve(TlsSession::MAX_RECORD);
 }
 
 std::size_t ServerSender::tcp_backlog(const DataSession& session) noexcept
@@ -53,16 +55,50 @@ bool ServerSender::send_packet(DataSession& session, BufferPtr packet) noexcept
 		return true;
 	}
 	// Dropped here, before SSL_write: bytes that TLS has made can never be dropped.
-	if (nullptr == session.tls || proto::TCP_HIGH_WATER < tcp_backlog(session) ||
-	    Err::ok != push_frame_header(*packet, proto::FRAME_DATA) ||
-	    Err::ok != session.tls->write(packet->data()))
+	if (nullptr == session.tls ||
+	    proto::TCP_HIGH_WATER < tcp_backlog(session) + record_size(session) ||
+	    Err::ok != push_frame_header(*packet, proto::FRAME_DATA))
 	{
 		++session.counters.dropped;
 		return false;
 	}
+	const std::span<const std::uint8_t> frame = packet->data();
+
+	static_assert(FRAME_HEADER_SIZE + MAX_FRAME_CONTENT <= TlsSession::MAX_RECORD);
+	if ((record_owner_ != session.session_id ||
+	     TlsSession::MAX_RECORD < record_.size() + frame.size()) &&
+	    Err::ok != write_record())
+	{
+		++session.counters.dropped;
+		return false;
+	}
+	// Fits in the capacity reserved by the constructor, so it never allocates.
+	record_owner_ = session.session_id;
+	record_.insert(record_.end(), frame.begin(), frame.end());
 	mark_tls_output(session);
 	++session.counters.tx_packets;
 	return true;
+}
+
+std::size_t ServerSender::record_size(const DataSession& session) const noexcept
+{
+	return (record_owner_ == session.session_id) ? record_.size() : 0;
+}
+
+Err ServerSender::write_record() noexcept
+{
+	if (record_.empty())
+	{
+		return Err::ok;
+	}
+	DataSession* const owner = sessions_[slot_of(record_owner_)];
+	// The owner may have ended since, and then its frames have nowhere to go.
+	const Err err = (nullptr == owner || record_owner_ != owner->session_id || nullptr == owner->tls)
+	                    ? Err::ok
+	                    : owner->tls->write(record_);
+
+	record_.clear();
+	return err;
 }
 
 Err ServerSender::send_control(DataSession& session, const ctrl::Message& message)
@@ -84,6 +120,14 @@ Err ServerSender::send_control(DataSession& session, const ctrl::Message& messag
 	bytes::put(header.data(), static_cast<std::uint16_t>(encoded_.size() + 1));
 	header[proto::TCP_PREFIX_SIZE] = proto::FRAME_CONTROL;
 	encoded_.insert(encoded_.begin(), header.begin(), header.end());
+	if (0 != record_size(session))
+	{
+		if (const Err err = write_record(); Err::ok != err)
+		{
+			mark_tls_output(session); // a failed write may have made an alert
+			return err;
+		}
+	}
 
 	if (nullptr != logger_)
 	{
@@ -151,7 +195,11 @@ void ServerSender::queue_datagram(DataSession& session, BufferPtr buffer) noexce
 
 void ServerSender::flush() noexcept
 {
-	flush_udp();
+	if (0 != datagram_count_)
+	{
+		flush_udp();
+	}
+	(void)write_record(); // a refused record ends its session, which TLS reports on its next read
 	for (const std::uint32_t id : tcp_pending_)
 	{
 		DataSession* const session = sessions_[slot_of(id)];
@@ -173,6 +221,10 @@ void ServerSender::write_now(DataSession& session) noexcept
 	{
 		return;
 	}
+	if (0 != record_size(session))
+	{
+		(void)write_record();
+	}
 	try
 	{
 		session.tls->take_output(output);
@@ -189,8 +241,9 @@ void ServerSender::write_now(DataSession& session) noexcept
 
 void ServerSender::flush_udp() noexcept
 {
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
-	std::array<iovec, proto::IO_BATCH> parts{};
+	// Only the entries in use are filled in: zeroing both arrays cost more than the rest of a flush.
+	std::array<mmsghdr, proto::IO_BATCH> messages;
+	std::array<iovec, proto::IO_BATCH> parts;
 
 	for (std::size_t i = 0; datagram_count_ > i; ++i)
 	{
@@ -198,6 +251,7 @@ void ServerSender::flush_udp() noexcept
 		const std::span<std::uint8_t> bytes = datagram.buffer->data();
 
 		parts[i] = { bytes.data(), bytes.size() };
+		messages[i] = {};
 		messages[i].msg_hdr.msg_name = &datagram.peer;
 		messages[i].msg_hdr.msg_namelen = sizeof(datagram.peer);
 		messages[i].msg_hdr.msg_iov = &parts[i];

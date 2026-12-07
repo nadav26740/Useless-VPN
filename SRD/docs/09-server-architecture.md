@@ -81,7 +81,7 @@ When a session ends, it calls `SessionRegistry::release(slot, generation)`. An o
 
 **Sending** (`ServerSender`)
 - UDP: one `sendmmsg` for the whole burst.
-- TCP: check `TCP_HIGH_WATER` **before** `SSL_write`, then one `uv_write` with all the TLS output of the burst.
+- TCP: check `TCP_HIGH_WATER` **before** `SSL_write`, then one `uv_write` with all the TLS output of the burst. Data frames in a row for the same session are gathered into one TLS record of up to 16 KB (`TlsSession::MAX_RECORD`). The record goes to TLS when a frame for another session comes, when it is full, before a control message or a direct write for that session, and at the flush. If its session has ended by then, the record is dropped.
 - Control messages use TCP, except UDP_PROBE_PONG.
 
 ## 6. Session control (worker)

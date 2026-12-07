@@ -193,8 +193,8 @@ Err UdpTransport::open(const sockaddr_in& server, Received on_received)
 void UdpTransport::read_burst() noexcept
 {
 	std::array<BufferPtr, proto::IO_BATCH> buffers;
-	std::array<iovec, proto::IO_BATCH> parts{};
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
+	std::array<iovec, proto::IO_BATCH> parts;
+	std::array<mmsghdr, proto::IO_BATCH> messages;
 	std::size_t count = 0;
 
 	for (; buffers.size() > count; ++count)
@@ -207,6 +207,7 @@ void UdpTransport::read_burst() noexcept
 		const std::span<std::uint8_t> room = buffers[count]->tailroom();
 
 		parts[count] = { room.data(), room.size() };
+		messages[count] = {};
 		messages[count].msg_hdr.msg_iov = &parts[count];
 		messages[count].msg_hdr.msg_iovlen = 1;
 	}
@@ -257,14 +258,20 @@ void UdpTransport::queue(BufferPtr datagram) noexcept
 
 void UdpTransport::flush() noexcept
 {
-	std::array<iovec, proto::IO_BATCH> parts{};
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
+	// The client flushes after every datagram it receives, so an empty queue must cost nothing.
+	if (0 == queued_count_)
+	{
+		return;
+	}
+	std::array<iovec, proto::IO_BATCH> parts;
+	std::array<mmsghdr, proto::IO_BATCH> messages;
 
 	for (std::size_t i = 0; queued_count_ > i; ++i)
 	{
 		const std::span<std::uint8_t> bytes = queued_[i]->data();
 
 		parts[i] = { bytes.data(), bytes.size() };
+		messages[i] = {};
 		messages[i].msg_hdr.msg_iov = &parts[i];
 		messages[i].msg_hdr.msg_iovlen = 1;
 	}

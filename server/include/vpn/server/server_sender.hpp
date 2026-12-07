@@ -4,6 +4,10 @@
  *
  * Packets are collected during one burst and sent by flush(): UDP with one sendmmsg, TCP with one
  * uv_write per session. Call flush() before the callback that sent them returns.
+ *
+ * TCP data frames in a row for the same session are gathered into one TLS record of up to
+ * TlsSession::MAX_RECORD bytes, so a burst of small packets costs a few SSL_write calls instead of
+ * one each. The record goes to TLS before anything else is written for that session.
  */
 #ifndef VPN_SERVER_SERVER_SENDER_HPP
 #define VPN_SERVER_SERVER_SENDER_HPP
@@ -104,6 +108,13 @@ private:
 
 	void queue_datagram(DataSession& session, BufferPtr buffer) noexcept;
 	void flush_udp() noexcept;
+	[[nodiscard]] std::size_t record_size(const DataSession& session) const noexcept;
+	/**
+	 * @brief Gives the gathered frames to their session's TLS. They are dropped when that session
+	 *        has ended.
+	 * @return Err::ok, or the error of TlsSession::write(), which ends the session.
+	 */
+	Err write_record() noexcept;
 
 	const SessionTable& sessions_;
 	int udp_fd_;
@@ -111,6 +122,8 @@ private:
 	std::size_t datagram_count_ = 0;
 	std::vector<std::uint32_t> tcp_pending_; // session_ids with TLS output to write
 	std::vector<std::uint8_t> encoded_;      // reused for control messages
+	std::vector<std::uint8_t> record_;       // data frames for one SSL_write; never reallocates
+	std::uint32_t record_owner_ = 0;         // session_id the frames in record_ are for
 	Logger* logger_ = nullptr;
 };
 

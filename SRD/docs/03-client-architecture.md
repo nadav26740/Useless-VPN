@@ -62,7 +62,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 - **SessionEstablisher:** an async state machine: `TCP_CONNECT → TLS → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG.
 - **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes to `Sender.send_data_batch`. A read error other than EAGAIN or EINTR means FATAL.
 - **Sender:** the only writer to the sockets.
-  - Data in TCP mode: dropped **before** `SSL_write` when more than `TCP_HIGH_WATER` is queued. The TLS output of the whole batch goes out in one `uv_write`.
+  - Data in TCP mode: dropped **before** `SSL_write` when more than `TCP_HIGH_WATER` is queued. The data frames of a batch are gathered into TLS records of up to 16 KB (`TlsSession::MAX_RECORD`), so a batch costs a few `SSL_write` calls instead of one per packet. A control frame first writes the data frames queued before it. The TLS output of the whole batch goes out in one `uv_write`.
   - Data in UDP mode: the batch is sent with one `sendmmsg`. Datagrams that aren't sent (EAGAIN) are dropped.
   - Control frames: always `uv_write` on TCP, never dropped. UDP_PROBE is the exception: it goes over UDP.
   - A write error means CONNECTION_LOST.

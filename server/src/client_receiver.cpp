@@ -181,9 +181,9 @@ void ClientReceiver::forward(DataSession& session, BufferPtr packet) noexcept
 void ClientReceiver::read_burst() noexcept
 {
 	std::array<BufferPtr, proto::IO_BATCH> buffers;
-	std::array<sockaddr_in, proto::IO_BATCH> sources{};
-	std::array<iovec, proto::IO_BATCH> parts{};
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
+	std::array<sockaddr_in, proto::IO_BATCH> sources;
+	std::array<iovec, proto::IO_BATCH> parts;
+	std::array<mmsghdr, proto::IO_BATCH> messages;
 	std::size_t count = 0;
 
 	for (; buffers.size() > count; ++count)
@@ -196,6 +196,8 @@ void ClientReceiver::read_burst() noexcept
 		const std::span<std::uint8_t> room = buffers[count]->tailroom();
 
 		parts[count] = { room.data(), room.size() };
+		sources[count] = {};
+		messages[count] = {};
 		messages[count].msg_hdr.msg_name = &sources[count];
 		messages[count].msg_hdr.msg_namelen = sizeof(sources[count]);
 		messages[count].msg_hdr.msg_iov = &parts[count];

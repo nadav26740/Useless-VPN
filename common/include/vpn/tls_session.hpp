@@ -75,6 +75,9 @@ class TlsSession
 	};
 
 public:
+	/** Largest plaintext of one TLS record (RFC 8446 §5.1). Bigger writes make several records. */
+	static constexpr std::size_t MAX_RECORD = 16384;
+
 	TlsSession(Token token, ossl::SslPtr ssl,
 	           const std::optional<crypto::PublicKey>& host_key) noexcept;
 	~TlsSession() = default;

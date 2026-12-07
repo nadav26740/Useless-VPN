@@ -3,7 +3,9 @@
  * @brief The only writer to the client's sockets (SRD/docs/03-client-architecture.md §3).
  *
  * - IP packets in TCP mode are dropped **before** TLS when more than TCP_HIGH_WATER is queued.
- *   The TLS output of a burst goes out in one write.
+ *   Their frames are gathered into records of up to TlsSession::MAX_RECORD bytes, so a burst of
+ *   small packets costs a few SSL_write calls instead of one each. The TLS output of a burst goes
+ *   out in one write.
  * - IP packets in UDP mode are sealed in place and sent with one sendmmsg per burst.
  * - Control messages go over TCP at once and are never dropped. UDP_PROBE goes over UDP.
  */
@@ -28,7 +30,10 @@ namespace vpn::client
 class Sender
 {
 public:
-	/** All references must outlive the sender. */
+	/**
+	 * All references must outlive the sender.
+	 * @throws std::bad_alloc when the record buffer can't be allocated.
+	 */
 	Sender(TcpTransport& tcp, UdpTransport& udp, TlsSession& tls, PacketCodec& codec,
 	       BufferPool& pool);
 
@@ -42,7 +47,7 @@ public:
 	void set_transport(DataTransport transport) noexcept;
 
 	/**
-	 * @brief Sends a control message over TCP now.
+	 * @brief Sends a control message over TCP now, after the data frames queued before it.
 	 * @param message The message.
 	 * @return Err::ok; Err::invalid when it can't be encoded; Err::closed when TLS or the
 	 *         connection refuses it: the connection is lost.
@@ -66,8 +71,8 @@ public:
 	Err send_packet(BufferPtr packet) noexcept;
 
 	/**
-	 * @brief Sends what was queued: the TLS output and the UDP burst.
-	 * @return Err::ok, or Err::closed when the TCP connection refuses the write.
+	 * @brief Sends what was queued: the gathered frames, the TLS output and the UDP burst.
+	 * @return Err::ok, or Err::closed when TLS or the TCP connection refuses the write.
 	 */
 	Err flush() noexcept;
 
@@ -78,6 +83,12 @@ public:
 	[[nodiscard]] std::uint64_t sent() const noexcept;
 
 private:
+	/**
+	 * @brief Gives the gathered frames to TLS as one record.
+	 * @return Err::ok, or Err::closed when TLS refuses them.
+	 */
+	Err write_record() noexcept;
+
 	TcpTransport& tcp_;
 	UdpTransport& udp_;
 	TlsSession& tls_;
@@ -86,6 +97,7 @@ private:
 	std::uint32_t session_id_ = 0;
 	DataTransport transport_ = DataTransport::tcp;
 	std::vector<std::uint8_t> encoded_;
+	std::vector<std::uint8_t> record_; // data frames for the next SSL_write; never reallocates
 	std::uint64_t dropped_ = 0;
 	std::uint64_t sent_ = 0;
 };

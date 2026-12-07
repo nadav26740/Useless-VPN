@@ -241,3 +241,76 @@ TEST(a_full_tcp_queue_drops_packets_before_tls)
 	const std::vector<Frame> frames = peers.frames_of(output, plain);
 	ASSERT_EQ(accepted + 1, frames.size()); // every accepted packet is complete
 }
+
+namespace
+{
+
+/** @return How many TLS records @p bytes holds. */
+std::size_t records_in(const Bytes& bytes)
+{
+	constexpr std::size_t RECORD_HEADER = 5;
+	std::size_t count = 0;
+
+	for (std::size_t at = 0; at + RECORD_HEADER <= bytes.size(); ++count)
+	{
+		at += RECORD_HEADER + bytes::get<std::uint16_t>(bytes.data() + at + 3);
+	}
+	return count;
+}
+
+} // namespace
+
+TEST(tcp_frames_of_a_burst_share_one_record)
+{
+	Peers peers;
+	BufferPool pool(4);
+	ServerSender sender(peers.table, -1);
+	Bytes output;
+	Bytes plain;
+
+	for (int i = 0; 20 > i; ++i)
+	{
+		ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, Bytes(100, 0x45))));
+	}
+	ASSERT_EQ(4U, pool.available()); // the frames were copied out of the buffers
+	ASSERT_EQ(0U, peers.session.tls->output_size()); // nothing goes to TLS before the flush
+	sender.flush();
+	peers.session.tls->take_output(output);
+	ASSERT_EQ(1U, records_in(output));
+	ASSERT_EQ(20U, peers.frames_of(output, plain).size());
+}
+
+TEST(a_full_record_starts_another)
+{
+	Peers peers;
+	BufferPool pool(4);
+	ServerSender sender(peers.table, -1);
+	Bytes output;
+	Bytes plain;
+
+	// 15 frames of 1403 bytes don't fit into one record of 16384.
+	for (int i = 0; 15 > i; ++i)
+	{
+		ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, Bytes(1400, 0x45))));
+	}
+	sender.flush();
+	peers.session.tls->take_output(output);
+	ASSERT_EQ(2U, records_in(output));
+	const std::vector<Frame> frames = peers.frames_of(output, plain);
+	ASSERT_EQ(15U, frames.size());
+	ASSERT_TRUE(std::ranges::all_of(frames, [](const Frame& frame) { return 1400 == frame.content.size(); }));
+}
+
+TEST(gathered_frames_of_an_ended_session_are_dropped)
+{
+	Peers peers;
+	BufferPool pool(4);
+	ServerSender sender(peers.table, -1);
+	Bytes output;
+
+	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, Bytes(100, 0x45))));
+	peers.table[SLOT] = nullptr; // the session ends before the flush
+	sender.flush();
+	peers.session.tls->take_output(output);
+	ASSERT_TRUE(output.empty());
+}

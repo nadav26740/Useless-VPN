@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <new>
+#include <span>
 #include <utility>
 
 namespace vpn::client
@@ -15,6 +16,7 @@ Sender::Sender(TcpTransport& tcp, UdpTransport& udp, TlsSession& tls, PacketCode
                BufferPool& pool)
     : tcp_(tcp), udp_(udp), tls_(tls), codec_(codec), pool_(pool)
 {
+	record_.reserve(TlsSession::MAX_RECORD);
 }
 
 void Sender::set_session_id(std::uint32_t session_id) noexcept
@@ -38,7 +40,7 @@ Err Sender::send_control(const ctrl::Message& message)
 	bytes::put(header.data(), static_cast<std::uint16_t>(encoded_.size() + 1));
 	header[proto::TCP_PREFIX_SIZE] = proto::FRAME_CONTROL;
 	encoded_.insert(encoded_.begin(), header.begin(), header.end());
-	if (Err::ok != tls_.write(encoded_))
+	if (Err::ok != write_record() || Err::ok != tls_.write(encoded_))
 	{
 		return Err::closed;
 	}
@@ -97,18 +99,35 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 		return Err::ok;
 	}
 	// Dropped here, before TLS: bytes that TLS has made can never be dropped.
-	if (proto::TCP_HIGH_WATER < tcp_.queued() + tls_.output_size() ||
+	if (proto::TCP_HIGH_WATER < tcp_.queued() + tls_.output_size() + record_.size() ||
 	    Err::ok != push_frame_header(*packet, proto::FRAME_DATA))
 	{
 		++dropped_;
 		return Err::again;
 	}
-	if (Err::ok != tls_.write(packet->data()))
+	const std::span<const std::uint8_t> frame = packet->data();
+
+	static_assert(FRAME_HEADER_SIZE + MAX_FRAME_CONTENT <= TlsSession::MAX_RECORD);
+	if (TlsSession::MAX_RECORD < record_.size() + frame.size() && Err::ok != write_record())
 	{
 		return Err::closed;
 	}
+	// Fits in the capacity reserved by the constructor, so it never allocates.
+	record_.insert(record_.end(), frame.begin(), frame.end());
 	++sent_;
 	return Err::ok;
+}
+
+Err Sender::write_record() noexcept
+{
+	if (record_.empty())
+	{
+		return Err::ok;
+	}
+	const Err err = tls_.write(record_);
+
+	record_.clear();
+	return (Err::ok == err) ? Err::ok : Err::closed;
 }
 
 Err Sender::flush() noexcept
@@ -116,6 +135,10 @@ Err Sender::flush() noexcept
 	std::vector<std::uint8_t> output;
 
 	udp_.flush();
+	if (Err::ok != write_record())
+	{
+		return Err::closed;
+	}
 	try
 	{
 		tls_.take_output(output);
