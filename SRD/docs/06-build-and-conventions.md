@@ -20,7 +20,7 @@ useless-vpn/
     ├── fuzz/            # libFuzzer targets, -DVPN_FUZZ=ON with clang++
     ├── proverif/        # ProVerif models of the login, label "proverif" when proverif is installed
     ├── e2e/             # network-namespace tests, need root
-    └── bench/           # load tests, need root
+    └── bench/           # benchmarks and profiling, -DVPN_BENCH=ON, not run by ctest (08 §5)
 ```
 
 Each library has `include/vpn/...` for headers and `src/*.cpp` for code:

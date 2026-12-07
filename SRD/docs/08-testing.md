@@ -81,3 +81,12 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - `ctest` passes in a Debug build with ASan and UBSan.
 - `valgrind --leak-check=full` shows no leaks for the unit tests (Release build, sanitizers off).
 - Fuzz targets in `tests/fuzz` cover every parser of untrusted input.
+
+## 5. Benchmarks and profiling (`tests/bench`, not run by `ctest`)
+
+Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no sanitizers. `tests/bench/README.md` has the commands.
+
+- `bench_data_path` (no root): the real client and server data-path modules on one loop, joined by loopback UDP or TCP, with `SOCK_SEQPACKET` pairs as TUN devices. Modes `udp`, `tcp` and `crypto` (seal and open only). It reports packets per second and nanoseconds per packet. It is the input for `perf`, callgrind and `strace -c`.
+- `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
+
+A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.
