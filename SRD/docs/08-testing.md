@@ -29,6 +29,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_session_registry.cpp` | SessionRegistry | Same-key replacement across workers, `release` with an old generation is ignored, owner array follows, limits |
 | `test_rate_limit.cpp` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
 | `test_admin_proto.cpp` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
+| `test_offload.cpp` | `vpn/offload.hpp` | Checksums against a slow RFC 1071 reference, partial checksum completion, splitting like `tcp_gso_segment` (lengths, IDs, sequence, FIN/PSH/CWR), split(coalesce(x)) = x for IPv4 and IPv6, every field that must stop joining, bad checksums never joined, the 64 KB limit |
+| `test_tun_offload.cpp` | TunRouter and ClientReceiver with offloads, on a fake vpns0 that carries virtio-net headers | A super-packet reaches the client as segments, a partial checksum is completed, UDP GSO and bad checksum positions are dropped, a UDP burst and the TCP frames of one read become one write, other packets get an empty header, a refused write falls back to segments and stops joining |
 | `test_privilege.cpp` | PrivilegeDropper (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
 
 ## 2. Integration test (no root): client network thread vs server engine on loopback
@@ -80,13 +82,13 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - The build has zero warnings with the flags in `CMakeLists.txt`, and `clang-tidy` is clean.
 - `ctest` passes in a Debug build with ASan and UBSan.
 - `valgrind --leak-check=full` shows no leaks for the unit tests (Release build, sanitizers off).
-- Fuzz targets in `tests/fuzz` cover every parser of untrusted input.
+- Fuzz targets in `tests/fuzz` cover every parser of untrusted input. `fuzz_offload` covers the virtio-net header, the splitter and the coalescer: every segment it splits has right checksums, and whatever is joined splits back into the same segments.
 
 ## 5. Benchmarks and profiling (`tests/bench`, not run by `ctest`)
 
 Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no sanitizers. `tests/bench/README.md` has the commands.
 
-- `bench_data_path` (no root): the real client and server data-path modules on one loop, joined by loopback UDP or TCP, with `SOCK_SEQPACKET` pairs as TUN devices. Modes `udp`, `tcp` and `crypto` (seal and open only). It reports packets per second and nanoseconds per packet. It is the input for `perf`, callgrind and `strace -c`.
+- `bench_data_path` (no root): the real client and server data-path modules on one loop, joined by loopback UDP or TCP, with `SOCK_SEQPACKET` pairs as TUN devices. Modes `udp`, `tcp` and `crypto` (seal and open only). `--offload 1` gives the server's vpns0 TCP offloads: the internet writes super-packets and the client sends consecutive TCP segments. It reports packets per second and nanoseconds per packet. It is the input for `perf`, callgrind and `strace -c`.
 - `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
 
 A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.

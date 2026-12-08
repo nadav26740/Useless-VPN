@@ -155,7 +155,8 @@ Err ServerEngine::start(std::string& reason)
 		}
 		tun_fd = echo_->worker_fd();
 	}
-	if (Err::ok != router_.start(loop_, tun_fd, on_fatal))
+	const bool offload = setup_.tun_offload && nullptr == echo_; // the echo stand-in is plain
+	if (Err::ok != router_.start(loop_, tun_fd, on_fatal, offload))
 	{
 		reason = "can't watch vpns0";
 		return Err::io;
@@ -163,7 +164,7 @@ Err ServerEngine::start(std::string& reason)
 	if (Err::ok != receiver_.start(loop_, setup_.udp_fd, tun_fd,
 	                               [this](DataSession& session, const ctrl::Message& message)
 	                               { control_.on_udp(session, message); },
-	                               on_fatal))
+	                               on_fatal, offload))
 	{
 		reason = "can't watch the UDP socket";
 		return Err::io;

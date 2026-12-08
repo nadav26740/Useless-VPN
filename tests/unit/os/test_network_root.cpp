@@ -2,7 +2,9 @@
 // with its own empty network namespace, so nothing here can touch the machine's real network.
 
 #include "netns_util.hpp"
+#include "tcp_util.hpp"
 #include "test_main.hpp"
+#include "vpn/offload.hpp"
 #include "vpn/os/netlink.hpp"
 #include "vpn/os/nft.hpp"
 #include "vpn/os/privilege.hpp"
@@ -18,6 +20,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -117,6 +120,36 @@ void tun_queues()
 	ASSERT_TRUE(!open_tun({ .name = "vpnt0", .multi_queue = true, .exclusive = true }, error));
 	ASSERT_EQ(std::string("can't open TUN device vpnt0: Device or resource busy"), error);
 	ASSERT_TRUE(!open_tun({ .name = "vpnt0" }, error));
+}
+
+/** The kernel takes the virtio-net headers that ClientReceiver writes. */
+void tun_offloads()
+{
+	std::string error;
+	const Tun queue =
+	    open_or_fail({ .name = "vpnt1", .multi_queue = true, .exclusive = true, .vnet_header = true });
+
+	ok(enable_tcp_offload(queue.fd.get(), error), error);
+	const Tun second =
+	    open_or_fail({ .name = "vpnt1", .multi_queue = true, .vnet_header = true });
+	ok(netlink::set_link_up("vpnt1", 1400, error), error);
+
+	// Three segments joined into one write, and one segment alone after an empty header.
+	offload::TcpCoalescer coalescer;
+	for (std::uint32_t i = 0; 3 > i; ++i)
+	{
+		ASSERT_TRUE(coalescer.add(test::tcp::segment(
+		    { .sequence = 1000 + i * 1000, .id = static_cast<std::uint16_t>(7 + i) })));
+	}
+	const std::span<const std::uint8_t> joined = coalescer.finish();
+	ASSERT_EQ(static_cast<ssize_t>(joined.size()),
+	          ::write(queue.fd.get(), joined.data(), joined.size()));
+
+	std::array<std::uint8_t, offload::VNET_HEADER_SIZE> none{};
+	std::vector<std::uint8_t> alone = test::tcp::segment({});
+	std::array<iovec, 2> parts{ { { none.data(), none.size() }, { alone.data(), alone.size() } } };
+	ASSERT_EQ(static_cast<ssize_t>(none.size() + alone.size()),
+	          ::writev(second.fd.get(), parts.data(), static_cast<int>(parts.size())));
 }
 
 void links()
@@ -272,6 +305,11 @@ void privilege_drop()
 TEST(tun_queues)
 {
 	in_private_network(tun_queues);
+}
+
+TEST(tun_offloads)
+{
+	in_private_network(tun_offloads);
 }
 
 TEST(links)

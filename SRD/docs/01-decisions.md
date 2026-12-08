@@ -81,6 +81,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | S15 | Anti-spoofing | Data from a client must have that session's assigned source IP, otherwise it's dropped |
 | S16 | Revocation | Removing a user or kicking sends `ERROR REVOKED` (code 0x000C) + CLOSE |
 | S17 | Shared code | `vpn_os` holds the TUN, netlink, nftables, sysctl and state-file helpers. `vpn_loop` holds the Bridge and the LineServer. Both programs use them |
+| S18 | TUN offloads | `vpns0` is opened with `IFF_VNET_HDR` and TCP offloads (`TUN_F_CSUM`, `TSO4`, `TSO6`, `TSO_ECN`) when `tun_offload = true` (default). A read can be a TCP super-packet of up to 64 KB, which the worker cuts into MTU-sized segments before sealing. Consecutive TCP segments of one flow from clients are joined into one write. On the wire nothing changes, so no protocol change and the client needs nothing. A kernel that refuses the offloads gets plain queues (warning in the log). UDP offloads and the client side come later (`TODO.md` stage 7) |
 
 ## Deferred
 

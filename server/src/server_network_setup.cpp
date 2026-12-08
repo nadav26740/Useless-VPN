@@ -27,14 +27,15 @@ void keep_first(Err& result, std::string& error, Err err, const std::string& mes
 
 } // namespace
 
-Err LinuxServerLinks::open_queues(const std::string& name, std::size_t count,
+Err LinuxServerLinks::open_queues(const std::string& name, std::size_t count, bool vnet_header,
                                   std::vector<UniqueFd>& queues, std::string& error)
 {
 	queues.clear();
 	for (std::size_t i = 0; count > i; ++i)
 	{
-		std::optional<os::Tun> queue =
-		    os::open_tun({ .name = name, .multi_queue = true, .exclusive = 0 == i }, error);
+		std::optional<os::Tun> queue = os::open_tun(
+		    { .name = name, .multi_queue = true, .exclusive = 0 == i, .vnet_header = vnet_header },
+		    error);
 
 		if (!queue)
 		{
@@ -44,6 +45,11 @@ Err LinuxServerLinks::open_queues(const std::string& name, std::size_t count,
 		queues.push_back(std::move(queue->fd));
 	}
 	return Err::ok;
+}
+
+Err LinuxServerLinks::enable_offload(int queue, std::string& error)
+{
+	return os::enable_tcp_offload(queue, error);
 }
 
 Err LinuxServerLinks::set_up(const std::string& name, std::uint32_t mtu, std::string& error)
@@ -119,7 +125,7 @@ Err ServerNetworkSetup::setup(const ServerSettings& settings, std::size_t worker
 		error = "can't record tun_created in the state file";
 		return Err::io;
 	}
-	if (const Err err = os_.links.open_queues(tun, workers, queues_, error); Err::ok != err)
+	if (const Err err = open_queues(tun, workers, settings.tun_offload, error); Err::ok != err)
 	{
 		return err;
 	}
@@ -196,7 +202,40 @@ Err ServerNetworkSetup::teardown(std::string& error)
 
 	keep_first(result, error, err, "can't update the state file");
 	queues_.clear();
+	tun_offload_ = false;
 	return result;
+}
+
+Err ServerNetworkSetup::open_queues(const std::string& tun, std::size_t workers, bool offload,
+                                       std::string& error)
+{
+	tun_offload_ = false;
+	offload_error_.clear();
+	if (offload)
+	{
+		std::string why;
+
+		if (Err::ok == os_.links.open_queues(tun, workers, true, queues_, why) &&
+		    Err::ok == os_.links.enable_offload(queues_.front().get(), why))
+		{
+			tun_offload_ = true;
+			return Err::ok;
+		}
+		// Plain queues work everywhere. Closing the last queue deletes the device first.
+		offload_error_ = why;
+		queues_.clear();
+	}
+	return os_.links.open_queues(tun, workers, false, queues_, error);
+}
+
+bool ServerNetworkSetup::tun_offload() const noexcept
+{
+	return tun_offload_;
+}
+
+const std::string& ServerNetworkSetup::offload_error() const noexcept
+{
+	return offload_error_;
 }
 
 std::vector<int> ServerNetworkSetup::queue_fds() const

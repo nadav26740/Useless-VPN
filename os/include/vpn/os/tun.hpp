@@ -5,6 +5,7 @@
 #ifndef VPN_OS_TUN_HPP
 #define VPN_OS_TUN_HPP
 
+#include "vpn/error.hpp"
 #include "vpn/unique_fd.hpp"
 
 #include <optional>
@@ -18,12 +19,15 @@ struct TunOptions
 	std::string name;         /**< Interface name. "tun%d" lets the kernel pick the number. */
 	bool multi_queue = false; /**< Allow more than one queue. All queues must set it. */
 	bool exclusive = false;   /**< Fail when the interface exists. */
+	/** Put a virtio-net header (vpn/offload.hpp) before each packet. All queues must set it. */
+	bool vnet_header = false;
 };
 
 /** One queue of a TUN device. The device disappears when its last queue is closed. */
 struct Tun
 {
-	UniqueFd fd; /**< Non-blocking. One raw IP packet per read or write. */
+	UniqueFd fd; /**< Non-blocking. One IP packet per read or write, after a virtio-net header if
+	                  asked for. */
 	std::string name;
 };
 
@@ -35,6 +39,16 @@ struct Tun
  * @return The queue and the interface's real name, or nothing on failure.
  */
 std::optional<Tun> open_tun(const TunOptions& options, std::string& error);
+
+/**
+ * @brief Lets the kernel give a TUN device opened with a virtio-net header TCP packets of up to
+ *        64 KB and packets whose checksum is left to complete (TUN_F_CSUM, TUN_F_TSO4,
+ *        TUN_F_TSO6, TUN_F_TSO_ECN). It applies to the whole device, every queue.
+ * @param fd A queue of the device.
+ * @param error Receives a readable message on failure.
+ * @return Err::ok, or Err::io when the kernel refuses: then the device works without offloads.
+ */
+Err enable_tcp_offload(int fd, std::string& error);
 
 } // namespace vpn::os
 

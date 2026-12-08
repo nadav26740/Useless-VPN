@@ -16,10 +16,10 @@ It runs the real client modules (`OutgoingModule`, `Sender`, `UdpTransport` or `
 
 ```sh
 build-prof/tests/bench/bench_data_path --mode udp|tcp|crypto --dir up|down|both \
-                                       --size 1400 --count 200000 --burst 32
+                                       --size 1400 --count 200000 --burst 32 [--offload 1]
 ```
 
-`crypto` measures sealing and opening only. The output gives packets per second and nanoseconds per packet.
+`crypto` measures sealing and opening only. `--offload 1` gives the server's vpns0 TCP offloads (`vpn/offload.hpp`): the packets are segments of one TCP flow, the internet writes one super-packet of `--burst` segments, and the server joins the client's segments. Counts stay in segments. The output gives packets per second and nanoseconds per packet.
 
 This CPU has performance and efficiency cores, so pin the run to one core with `taskset -c 2`. Ways to profile it:
 

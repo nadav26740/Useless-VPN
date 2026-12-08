@@ -28,6 +28,10 @@ std::optional<Tun> open_tun(const TunOptions& options, std::string& error)
 	{
 		flags |= IFF_TUN_EXCL;
 	}
+	if (options.vnet_header)
+	{
+		flags |= IFF_VNET_HDR;
+	}
 	options.name.copy(request.ifr_name, IFNAMSIZ - 1);
 	request.ifr_flags = static_cast<short>(flags);
 	UniqueFd fd(::open("/dev/net/tun", O_RDWR | O_NONBLOCK | O_CLOEXEC));
@@ -42,6 +46,18 @@ std::optional<Tun> open_tun(const TunOptions& options, std::string& error)
 		return std::nullopt;
 	}
 	return Tun{ std::move(fd), request.ifr_name };
+}
+
+Err enable_tcp_offload(int fd, std::string& error)
+{
+	const unsigned long offloads = TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6 | TUN_F_TSO_ECN;
+
+	if (0 != ::ioctl(fd, TUNSETOFFLOAD, offloads))
+	{
+		error = std::string("can't turn on TUN offloads: ") + std::strerror(errno);
+		return Err::io;
+	}
+	return Err::ok;
 }
 
 } // namespace vpn::os

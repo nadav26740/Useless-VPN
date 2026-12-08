@@ -11,6 +11,7 @@
 #include "vpn/buffer.hpp"
 #include "vpn/error.hpp"
 #include "vpn/loop/uv.hpp"
+#include "vpn/offload.hpp"
 #include "vpn/server/data_session.hpp"
 #include "vpn/server/server_sender.hpp"
 #include "vpn/server/slots.hpp"
@@ -21,6 +22,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace vpn::server
 {
@@ -73,9 +75,12 @@ public:
 	 * @param loop The worker's loop.
 	 * @param tun_fd Non-blocking TUN queue. The router doesn't own it.
 	 * @param on_fatal Called when reading fails with anything but EAGAIN or EINTR.
-	 * @return Err::ok, or Err::io when libuv fails.
+	 * @param tun_offload The queue has TCP offloads (ServerNetworkSetup::tun_offload()): packets
+	 *        come after a virtio-net header, TCP packets of up to 64 KB are cut into segments, and
+	 *        checksums the kernel left are completed.
+	 * @return Err::ok; Err::io when libuv fails; Err::no_memory without the 64 KB read buffer.
 	 */
-	Err start(loop::EventLoop& loop, int tun_fd, FatalHandler on_fatal);
+	Err start(loop::EventLoop& loop, int tun_fd, FatalHandler on_fatal, bool tun_offload = false);
 
 	/** @brief Stops reading. Call on the worker's thread before the loop ends. */
 	void stop() noexcept;
@@ -106,6 +111,12 @@ public:
 
 private:
 	void read_burst() noexcept;
+	void read_burst_offload() noexcept;
+	/**
+	 * @brief Routes the segments of a super-packet read into super_.
+	 * @return How many segments it had, routed or dropped; 1 when it isn't one.
+	 */
+	std::size_t route_segments(const offload::VnetHeader& header, std::size_t size) noexcept;
 
 	std::uint8_t worker_;
 	VpnNetwork network_;
@@ -118,6 +129,8 @@ private:
 	int tun_fd_ = -1;
 	loop::HandlePtr<uv_poll_t> poll_;
 	std::uint64_t dropped_ = 0;
+	std::vector<std::uint8_t> super_; // with offloads: a read too big for a pool buffer
+	offload::GsoSplitter splitter_;
 };
 
 } // namespace vpn::server

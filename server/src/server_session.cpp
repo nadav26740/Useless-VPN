@@ -81,6 +81,7 @@ void ServerSession::on_read(ssize_t size) noexcept
 	{
 		read_frames();
 	}
+	context_.receiver.flush_tun(); // with offloads, the data frames of this read in few writes
 	context_.sender.flush();
 }
 

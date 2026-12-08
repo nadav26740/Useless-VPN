@@ -3,6 +3,7 @@
 # iperf3 through the tunnel, and perf on the whole system (kernel included). Needs root.
 #
 #   sudo tests/bench/netns_profile.sh [build dir] [output dir]
+#   sudo TUN_OFFLOAD=false tests/bench/netns_profile.sh ...   # the server without vpns0 offloads
 #
 # Build dir: a build with frame pointers, e.g.
 #   cmake -S . -B build-prof -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fno-omit-frame-pointer
@@ -13,6 +14,7 @@ set -euo pipefail
 BUILD=$(realpath "${1:-build-prof}")
 OUT=$(realpath -m "${2:-/tmp/uvpn-profile}")
 SECONDS_PER_TEST=${SECONDS_PER_TEST:-10}
+TUN_OFFLOAD=${TUN_OFFLOAD:-true}
 SRV=uvpn-prof-srv
 CLI=uvpn-prof-cli
 D=$(mktemp -d /tmp/uvpn-prof.XXXXXX)
@@ -77,6 +79,7 @@ subnet6 = fd00:8::/64
 egress_interface = veth-prof-s
 dns_servers =
 allow_client_to_client = false
+tun_offload = ${TUN_OFFLOAD}
 [limits]
 handshakes_in_progress = 16
 handshakes_per_ip = 5

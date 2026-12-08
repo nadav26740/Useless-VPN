@@ -74,6 +74,7 @@ The format is INI: `[section]` headers and `key = value` lines. Comments start w
 | `egress_interface` | empty | where client traffic leaves for the internet. Empty means the interface of the IPv4 default route |
 | `dns_servers` | `1.1.1.1, 9.9.9.9` | up to 3 IPv4 DNS servers pushed to clients. Empty pushes none |
 | `allow_client_to_client` | `false` | let clients reach each other's tunnel addresses |
+| `tun_offload` | `true` | let the kernel hand `vpns0` TCP packets of up to 64 KB, and join the clients' TCP segments before writing them. Fewer system calls per byte; clients see no difference. If the kernel refuses, the server uses a plain `vpns0` and logs a warning |
 
 ### `[limits]`
 

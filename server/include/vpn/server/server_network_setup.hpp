@@ -42,11 +42,15 @@ public:
 	 * @brief Creates a multi-queue TUN device. The first queue fails when the device exists.
 	 * @param name Device name.
 	 * @param count Number of queues, at least 1.
+	 * @param vnet_header Open every queue with a virtio-net header (vpn/offload.hpp).
 	 * @param queues Receives the non-blocking queues. Empty on failure.
 	 * @return Err::ok or Err::io.
 	 */
-	virtual Err open_queues(const std::string& name, std::size_t count,
+	virtual Err open_queues(const std::string& name, std::size_t count, bool vnet_header,
 	                        std::vector<UniqueFd>& queues, std::string& error) = 0;
+
+	/** @brief As os::enable_tcp_offload(). */
+	virtual Err enable_offload(int queue, std::string& error) = 0;
 
 	/** @brief As os::netlink::set_link_up(). */
 	virtual Err set_up(const std::string& name, std::uint32_t mtu, std::string& error) = 0;
@@ -68,8 +72,9 @@ class LinuxServerLinks final : public IServerLinks
 public:
 	LinuxServerLinks() = default;
 
-	Err open_queues(const std::string& name, std::size_t count, std::vector<UniqueFd>& queues,
-	                std::string& error) override;
+	Err open_queues(const std::string& name, std::size_t count, bool vnet_header,
+	                std::vector<UniqueFd>& queues, std::string& error) override;
+	Err enable_offload(int queue, std::string& error) override;
 	Err set_up(const std::string& name, std::uint32_t mtu, std::string& error) override;
 	Err add_address(const std::string& name, const std::string& address,
 	                std::string& error) override;
@@ -135,6 +140,15 @@ public:
 	/** @return One vpns0 queue per worker, or nothing while it's down. Owned by this object. */
 	[[nodiscard]] std::vector<int> queue_fds() const;
 
+	/**
+	 * @return true when the queues have TCP offloads: each packet comes after a virtio-net header,
+	 *         and reads and writes may carry TCP packets of up to 64 KB (vpn/offload.hpp).
+	 */
+	[[nodiscard]] bool tun_offload() const noexcept;
+
+	/** @return Why offloads are off although the settings asked for them, or empty. */
+	[[nodiscard]] const std::string& offload_error() const noexcept;
+
 	/** @return The egress interface in use. */
 	[[nodiscard]] const std::string& egress() const noexcept;
 
@@ -143,10 +157,13 @@ public:
 
 private:
 	Err undo(const os::StateFile::Entry& entry, std::string& error);
+	Err open_queues(const std::string& tun, std::size_t workers, bool offload, std::string& error);
 
 	ServerNetworkOs os_;
 	os::StateFile& state_;
 	std::vector<UniqueFd> queues_;
+	bool tun_offload_ = false;
+	std::string offload_error_;
 	std::string egress_;
 	std::vector<std::string> forward_drops_;
 };

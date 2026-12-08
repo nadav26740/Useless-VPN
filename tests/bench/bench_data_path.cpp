@@ -7,15 +7,21 @@
  * over loopback UDP or TCP. Each TUN device is a SOCK_SEQPACKET pair: the benchmark writes IP
  * packets into one end and counts what comes out of the other.
  *
+ * With --offload 1 the server's vpns0 has TCP offloads (vpn/offload.hpp): the packets are TCP
+ * segments of one flow, the internet writes super-packets of --burst segments, and the server joins
+ * the client's segments before it writes them. Counts are always in segments.
+ *
  * Usage: bench_data_path [--mode udp|tcp|crypto] [--dir up|down|both] [--size BYTES]
- *                        [--count PACKETS] [--burst PACKETS]
+ *                        [--count PACKETS] [--burst PACKETS] [--offload 0|1]
  */
+#include "tcp_util.hpp"
 #include "vpn/client/incoming.hpp"
 #include "vpn/client/outgoing.hpp"
 #include "vpn/client/sender.hpp"
 #include "vpn/client/transport.hpp"
 #include "vpn/framing.hpp"
 #include "vpn/loop/uv.hpp"
+#include "vpn/offload.hpp"
 #include "vpn/packet.hpp"
 #include "vpn/server/client_receiver.hpp"
 #include "vpn/server/server_sender.hpp"
@@ -68,6 +74,7 @@ struct Options
 	std::size_t size = 1400;
 	std::size_t count = 200000;
 	std::size_t burst = 32;
+	bool offload = false;
 };
 
 [[noreturn]] void die(const char* what)
@@ -137,6 +144,40 @@ std::size_t inject(int fd, const Bytes& packet, std::size_t count)
 	const int sent = ::sendmmsg(fd, messages.data(), static_cast<unsigned>(batch), MSG_DONTWAIT);
 
 	return (0 < sent) ? static_cast<std::size_t>(sent) : 0;
+}
+
+/** @return How many segments a message read from vpns0 with offloads holds. */
+std::size_t segments_of(std::span<const std::uint8_t> message)
+{
+	if (offload::VNET_HEADER_SIZE > message.size())
+	{
+		return 0;
+	}
+	const offload::VnetHeader header =
+	    offload::VnetHeader::read(message.first<offload::VNET_HEADER_SIZE>());
+	const std::size_t payload = message.size() - offload::VNET_HEADER_SIZE - header.hdr_len;
+
+	return (offload::VnetHeader::GSO_NONE == header.gso_type || 0 == header.gso_size)
+	           ? 1
+	           : (payload + header.gso_size - 1) / header.gso_size;
+}
+
+/** @brief Reads every waiting message of a vpns0 with offloads. @return How many segments. */
+std::size_t drain_offload(int fd)
+{
+	static std::array<std::uint8_t, offload::VNET_HEADER_SIZE + offload::MAX_SUPER_READ> message{};
+	std::size_t total = 0;
+
+	while (true)
+	{
+		const ssize_t got = ::recv(fd, message.data(), message.size(), MSG_DONTWAIT);
+
+		if (0 >= got)
+		{
+			return total;
+		}
+		total += segments_of(std::span(message).first(static_cast<std::size_t>(got)));
+	}
 }
 
 /** @brief Reads every waiting packet. @return How many, and checks their size. */
@@ -218,6 +259,14 @@ void handshake(TlsSession& client, TlsSession& server)
 class Rig final : public client::IIncomingSink
 {
 public:
+	explicit Rig(bool tcp, bool offload) : Rig(tcp)
+	{
+		offload_ = offload;
+		router_.stop();
+		receiver_.stop();
+		start_server();
+	}
+
 	explicit Rig(bool tcp)
 	    : client_tls_ctx_(TlsContext::create(TlsRole::client, secret_of(1))),
 	      server_tls_ctx_(TlsContext::create(TlsRole::server, secret_of(2))),
@@ -291,7 +340,7 @@ public:
 		for (int i = 0; 1000 > i && 0 == session_.udp_peer.sin_port; ++i)
 		{
 			spin();
-			(void)drain(internet(), 64);
+			(void)(offload_ ? drain_offload(internet()) : drain(internet(), 64));
 		}
 		check(0 != session_.udp_peer.sin_port, "the server never saw a client datagram");
 	}
@@ -342,13 +391,13 @@ private:
 
 	void start_server()
 	{
-		check(Err::ok == router_.start(loop_, server_tun_[0].get(),
-		                               [](const char* why) { die(why); }),
+		check(Err::ok == router_.start(
+		                     loop_, server_tun_[0].get(), [](const char* why) { die(why); }, offload_),
 		      "router start");
 		check(Err::ok == receiver_.start(
 		                     loop_, server_udp_.get(), server_tun_[0].get(),
 		                     [](server::DataSession&, const ctrl::Message&) {},
-		                     [](const char* why) { die(why); }),
+		                     [](const char* why) { die(why); }, offload_),
 		      "receiver start");
 
 		listener_ = loop::make_handle<uv_tcp_t>([this](uv_tcp_t* tcp)
@@ -426,6 +475,7 @@ private:
 				receiver_.on_tcp_data(session_, frame.content);
 			}
 		}
+		receiver_.flush_tun(); // what ServerSession::on_read does
 		server_sender_.flush();
 	}
 
@@ -471,6 +521,7 @@ private:
 		      "outgoing start");
 	}
 
+	bool offload_ = false;
 	loop::EventLoop loop_;
 	BufferPool client_pool_{ POOL_SIZE };
 	BufferPool server_pool_{ POOL_SIZE };
@@ -514,8 +565,14 @@ struct Result
 };
 
 /** @brief Pushes packets through the rig in bursts, in one or both directions at once. */
+Result pump_offload(Rig& rig, const Options& options);
+
 Result pump(Rig& rig, const Options& options)
 {
+	if (options.offload)
+	{
+		return pump_offload(rig, options);
+	}
 	const Bytes up = ipv4(CLIENT_IP, INTERNET, options.size);
 	const Bytes down = ipv4(INTERNET, CLIENT_IP, options.size);
 	const std::size_t directions = (options.up ? 1U : 0U) + (options.down ? 1U : 0U);
@@ -550,6 +607,87 @@ Result pump(Rig& rig, const Options& options)
 		if (0 == round_sent)
 		{
 			rig.spin(); // the fake TUN is full: let the loop catch up
+		}
+	}
+	result.seconds = std::chrono::duration<double>(Clock::now() - start).count();
+	return result;
+}
+
+/** @brief Writes each packet once. @return How many went in. */
+std::size_t inject_all(int fd, const std::vector<Bytes>& packets)
+{
+	std::array<iovec, proto::IO_BATCH> parts{};
+	std::array<mmsghdr, proto::IO_BATCH> messages{};
+	const std::size_t batch = std::min(packets.size(), parts.size());
+
+	for (std::size_t i = 0; batch > i; ++i)
+	{
+		parts[i] = { const_cast<std::uint8_t*>(packets[i].data()), packets[i].size() };
+		messages[i].msg_hdr.msg_iov = &parts[i];
+		messages[i].msg_hdr.msg_iovlen = 1;
+	}
+	const int sent = ::sendmmsg(fd, messages.data(), static_cast<unsigned>(batch), MSG_DONTWAIT);
+
+	return (0 < sent) ? static_cast<std::size_t>(sent) : 0;
+}
+
+/**
+ * @brief pump() with a vpns0 that has TCP offloads: the client sends a run of consecutive segments
+ *        each round, and the internet one super-packet of the same segments.
+ */
+Result pump_offload(Rig& rig, const Options& options)
+{
+	const std::size_t headers = test::tcp::IP4 + test::tcp::TCP;
+	const std::size_t payload = std::max(options.size, headers + 1) - headers;
+	std::vector<Bytes> up;
+	std::size_t burst = options.burst;
+
+	burst = std::min(burst, (offload::MAX_SUPER_PACKET - headers) / payload);
+	for (std::size_t i = 0; burst > i; ++i)
+	{
+		up.push_back(test::tcp::segment({ .sequence = static_cast<std::uint32_t>(1 + i * payload),
+		                                  .id = static_cast<std::uint16_t>(i),
+		                                  .payload = payload }));
+	}
+	// The internet's super-packet: the same bytes towards the client.
+	Bytes super = test::tcp::segment({ .sequence = 1, .payload = payload * burst });
+	std::swap_ranges(super.begin() + 12, super.begin() + 16, super.begin() + 16);
+	Bytes down(offload::VNET_HEADER_SIZE + super.size());
+	offload::VnetHeader{ 0, offload::VnetHeader::GSO_TCPV4, static_cast<std::uint16_t>(headers),
+		                 static_cast<std::uint16_t>(payload), test::tcp::IP4, 16 }
+	    .write(std::span(down).first<offload::VNET_HEADER_SIZE>());
+	std::ranges::copy(super, down.begin() + offload::VNET_HEADER_SIZE);
+
+	Result result;
+	const auto start = Clock::now();
+
+	while (result.sent < options.count)
+	{
+		std::size_t round_sent = 0;
+		std::size_t round_got = 0;
+
+		if (options.up)
+		{
+			round_sent += inject_all(rig.client_app(), up);
+		}
+		if (options.down)
+		{
+			round_sent += burst * inject(rig.internet(), down, 1);
+		}
+		for (int idle = 0; round_got < round_sent && IDLE_SPINS > idle;)
+		{
+			rig.spin();
+			const std::size_t got = (options.up ? drain_offload(rig.internet()) : 0) +
+			                        (options.down ? drain(rig.client_app(), options.size) : 0);
+
+			round_got += got;
+			idle = (0 == got) ? idle + 1 : 0;
+		}
+		result.sent += round_sent;
+		result.delivered += round_got;
+		if (0 == round_sent)
+		{
+			rig.spin();
 		}
 	}
 	result.seconds = std::chrono::duration<double>(Clock::now() - start).count();
@@ -623,6 +761,10 @@ Options parse(int argc, char** argv)
 		{
 			options.burst = std::clamp<std::size_t>(number(), 1, proto::IO_BATCH);
 		}
+		else if ("--offload" == key)
+		{
+			options.offload = "0" != value;
+		}
 		else
 		{
 			std::fprintf(stderr, "bench: unknown option %s\n", argv[i]);
@@ -649,7 +791,7 @@ int main(int argc, char** argv)
 	}
 	else
 	{
-		Rig rig(Mode::tcp == options.mode);
+		Rig rig(Mode::tcp == options.mode, options.offload);
 
 		if (options.down && Mode::udp == options.mode)
 		{
@@ -660,9 +802,9 @@ int main(int argc, char** argv)
 	}
 	const double pps = static_cast<double>(result.delivered) / result.seconds;
 
-	std::printf("mode=%s dir=%s size=%zu sent=%zu delivered=%zu drops=%llu time=%.3fs "
+	std::printf("mode=%s%s dir=%s size=%zu sent=%zu delivered=%zu drops=%llu time=%.3fs "
 	            "pps=%.0f ns/pkt=%.0f Mbit/s=%.0f\n",
-	            mode, dir, options.size, result.sent, result.delivered,
+	            mode, options.offload ? "+offload" : "", dir, options.size, result.sent, result.delivered,
 	            static_cast<unsigned long long>(drops), result.seconds, pps, 1e9 / pps,
 	            pps * static_cast<double>(options.size) * 8 / 1e6);
 	return 0;

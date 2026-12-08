@@ -42,12 +42,15 @@ Changes decision I5, protocol §1 and §7, and threat-model item A8. The owner a
 - [ ] 23 Post-quantum authentication (separate decision): ML-DSA host and client keys, key file, known_hosts, authorized_clients and fingerprint formats
 
 ## Stage 7: TUN offloads (IFF_VNET_HDR with GSO/GRO)
-Today each packet costs one TUN `read` and one TUN `write`, and that kernel work is most of the time per packet (`tests/bench`). With offloads one call carries up to 64 KB. This changes the design of the data path, so the owner approves each unit before it starts.
-- [ ] 24 Design: decision record in `01`, changes to `03`, `05`, `09` and `11` (virtio-net header, offload flags, MTU, fallback when the kernel lacks them), and a baseline from `netns_profile.sh`
-- [ ] 25 TUN with `IFF_VNET_HDR` and `TUNSETOFFLOAD` in `vpn_os`, virtio-net header parse and build, fallback to plain TUN
-- [ ] 26 GSO on read: split TCP and UDP super-packets into MTU-sized packets in user space (checksums, IP ID, TCP sequence and flags) before sealing, on the client and the server
-- [ ] 27 GRO on write: coalesce received TCP and UDP segments of one flow into one TUN write
-- [ ] 28 Fuzz targets for the virtio-net header and the segmenter, unit tests, and before/after numbers from `tests/bench`
+Today each packet costs one TUN `read` and one TUN `write`, and that kernel work is most of the time per packet (`tests/bench`). With offloads one call carries up to 64 KB. Nothing changes on the wire, so the server and the client can each have them alone. Server TCP first. The owner approves each unit before it starts.
+- [x] 24 Design for server TCP: decision S18 in `01`, `09` §5, `11` §1, `10` (`tun_offload`)
+- [x] 25 TUN with `IFF_VNET_HDR` and `TUNSETOFFLOAD` in `vpn_os`, virtio-net header in `vpn/offload.hpp`, fallback to plain queues
+- [x] 26 Server GSO on read: split TCP super-packets into MTU-sized segments before sealing (checksums, IP ID, TCP sequence and flags)
+- [x] 27 Server GRO on write: join the clients' consecutive TCP segments of one flow into one vpns0 write, with the fallback when the kernel refuses it
+- [x] 28 `fuzz_offload`, unit tests, root test, `bench_data_path --offload`
+- [x] 29 Before/after numbers from `netns_profile.sh` on a real vpns0 (root), 2 workers, MTU 1400, offloads off → on: UDP tunnel up 2563 → 3623 Mbit/s, down 2724 → 3409; TCP tunnel up 3255 → 6419, down 4301 → 6622. Server CPU per Gbit/s 20–47% lower. 64-byte UDP unchanged
+- [ ] 30 Client TCP offloads (`03`, `05`)
+- [ ] 31 UDP offloads (`TUN_F_USO4/6`, kernel 6.2+) on the server and the client
 
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)

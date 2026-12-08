@@ -43,6 +43,7 @@ struct EngineSetup
 	bool allow_client_to_client = false;
 	AuthorizedKeys authorized;
 	TestOptions test;
+	bool tun_offload = false; /**< The vpns0 queue has TCP offloads (vpn/offload.hpp). */
 };
 
 /** What the workers share with main. Everything must outlive the engine. */

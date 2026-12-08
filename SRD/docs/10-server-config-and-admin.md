@@ -22,6 +22,7 @@ subnet6 = fd00:8::/64             ; server takes ::1, used only if ipv6_enabled
 egress_interface =                ; empty = interface of the IPv4 default route
 dns_servers = 1.1.1.1, 9.9.9.9    ; pushed to clients in TUN_CONFIG, max 3, empty = push nothing
 allow_client_to_client = false
+tun_offload = true                ; TCP offloads on vpns0; plain vpns0 if the kernel refuses them
 
 [limits]
 handshakes_in_progress = 16

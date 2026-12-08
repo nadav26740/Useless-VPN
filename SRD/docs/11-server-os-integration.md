@@ -5,7 +5,7 @@ These are the server-side implementations of the shared `vpn_os` helpers (TUN, n
 ## 1. Setup order (`ServerNetworkSetup.setup`, as root)
 
 1. Find the egress interface: `egress_interface`, or the output interface of the IPv4 default route (`RTM_GETROUTE`). If neither exists, setup fails.
-2. Create TUN `vpns0` (`IFF_TUN | IFF_NO_PI | IFF_MULTI_QUEUE`, the first queue also `IFF_TUN_EXCL`, one queue per worker, `O_NONBLOCK | O_CLOEXEC`). Add `<subnet .1>/<prefix>`, plus `<subnet6>::1/64` if `ipv6_enabled`. Set the MTU and bring the link up. The kernel adds the connected routes for the VPN subnets.
+2. Create TUN `vpns0` (`IFF_TUN | IFF_NO_PI | IFF_MULTI_QUEUE`, the first queue also `IFF_TUN_EXCL`, one queue per worker, `O_NONBLOCK | O_CLOEXEC`). With `tun_offload = true` every queue also has `IFF_VNET_HDR`, and `TUNSETOFFLOAD` turns on `TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6 | TUN_F_TSO_ECN` (the flags are per device). If that fails, the queues are closed and opened again without offloads, and the server logs a warning (decision S18). Add `<subnet .1>/<prefix>`, plus `<subnet6>::1/64` if `ipv6_enabled`. Set the MTU and bring the link up. The kernel adds the connected routes for the VPN subnets.
 3. Forwarding: record the old values, then write `1` to `/proc/sys/net/ipv4/ip_forward`, and to `/proc/sys/net/ipv6/conf/all/forwarding` if `ipv6_enabled`.
 4. Install the NAT table (§2).
 

@@ -149,7 +149,7 @@ struct DataPath
 	server::ClientReceiver receiver;
 	std::vector<ctrl::Message> udp_control;
 
-	explicit DataPath(bool allow_client_to_client = false)
+	explicit DataPath(bool allow_client_to_client = false, bool tun_offload = false)
 	    : router(0, { SUBNET, std::array<std::uint8_t, 16>{ 0xFD, 0, 0, 8 } }, owners, table, pool,
 	             sender,
 	             [this](std::uint8_t worker, std::span<const std::uint8_t> packet)
@@ -166,12 +166,13 @@ struct DataPath
 		tun.reset(ends[0]);
 		internet.reset(ends[1]);
 		EXPECT_EQ(Err::ok,
-		          router.start(loop, tun.get(), [this](const char* why) { fatal.emplace_back(why); }));
+		          router.start(
+		              loop, tun.get(), [this](const char* why) { fatal.emplace_back(why); }, tun_offload));
 		EXPECT_EQ(Err::ok, receiver.start(
 		                       loop, server_udp.get(), tun.get(),
 		                       [this](server::DataSession&, const ctrl::Message& message)
 		                       { udp_control.push_back(message); },
-		                       [this](const char* why) { fatal.emplace_back(why); }));
+		                       [this](const char* why) { fatal.emplace_back(why); }, tun_offload));
 	}
 
 	~DataPath()

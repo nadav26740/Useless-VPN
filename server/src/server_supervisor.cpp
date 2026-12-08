@@ -357,6 +357,14 @@ Err ServerSupervisor::open_network(std::size_t workers, std::string& error)
 			logger_.warn("forward chain {} has policy drop: it may drop the clients' traffic",
 			             chain);
 		}
+		if (network_->tun_offload())
+		{
+			logger_.info("vpns0 has TCP offloads");
+		}
+		else if (settings_.tun_offload)
+		{
+			logger_.warn("vpns0 has no TCP offloads: {}", network_->offload_error());
+		}
 	}
 	if (const Err err = open_socket_group(SocketKind::tcp, settings_.listen, settings_.tcp_port,
 	                                      workers, tcp_, error);
@@ -430,7 +438,8 @@ Err ServerSupervisor::start_workers(std::size_t workers, std::string& error)
 			               network,
 			               settings_.allow_client_to_client,
 			               keys,
-			               options_.test };
+			               options_.test,
+			               !options_.test.no_tun && network_->tun_offload() };
 
 		try
 		{

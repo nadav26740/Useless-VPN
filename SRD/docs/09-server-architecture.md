@@ -84,6 +84,12 @@ When a session ends, it calls `SessionRegistry::release(slot, generation)`. An o
 - TCP: check `TCP_HIGH_WATER` **before** `SSL_write`, then one `uv_write` with all the TLS output of the burst. Data frames in a row for the same session are gathered into one TLS record of up to 16 KB (`TlsSession::MAX_RECORD`). The record goes to TLS when a frame for another session comes, when it is full, before a control message or a direct write for that session, and at the flush. If its session has ended by then, the record is dropped.
 - Control messages use TCP, except UDP_PROBE_PONG.
 
+**With TUN offloads** (decision S18, `vpn/offload.hpp`). Every read and write of `vpns0` starts with a 10-byte virtio-net header.
+- Read (`TunRouter`): one `readv` into a pool buffer, then a 64 KB buffer for whatever doesn't fit. A packet without GSO has its checksum completed if the kernel marked it `NEEDS_CSUM`, then goes on as before. A TCP super-packet is cut by `GsoSplitter` into pool buffers the way the kernel's `tcp_gso_segment` would (IP length and ID, IPv4 header checksum, sequence number, FIN and PSH only on the last segment, CWR only on the first, full TCP checksum). A header the server never asked for (UDP GSO, a checksum position outside the packet) or a packet that doesn't parse is dropped and counted. A wakeup reads until it has about 64 packets (segments, not reads), as without offloads: 64 reads of 64 KB would pass `TCP_HIGH_WATER` before the flush and drop most of it.
+- Write (`ClientReceiver`): `TcpCoalescer` joins TCP segments that continue the open packet exactly (same addresses, ports, IP fields, ACK, window and options, next sequence number and IPv4 ID, only ACK and PSH, right checksums, payload at most the first one's). The joined packet is written with `NEEDS_CSUM` and a GSO header, at most 64 KB. Other packets are written alone after an empty header. The open packet is written before any packet that doesn't continue it, at the end of a UDP burst, and at the end of each TLS read (`flush_tun()`), so packets keep their order.
+- Segments with a wrong checksum are never joined: otherwise the kernel's checksum of the joined packet would hide the damage.
+- If the kernel refuses a joined packet (`EINVAL`), its segments are written one by one and the worker stops joining for good. Any other write error is fatal as before.
+
 ## 6. Session control (worker)
 
 | Message | Response |
