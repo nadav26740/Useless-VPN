@@ -314,3 +314,37 @@ TEST(gathered_frames_of_an_ended_session_are_dropped)
 	peers.session.tls->take_output(output);
 	ASSERT_TRUE(output.empty());
 }
+
+TEST(a_udp_burst_with_gso_arrives_as_separate_sealed_datagrams)
+{
+	Peers peers;
+	BufferPool pool(64);
+	sockaddr_in server_address{};
+	const UniqueFd server_fd = udp_socket(server_address);
+	const UniqueFd client_fd = udp_socket(peers.session.udp_peer);
+	ServerSender sender(peers.table, server_fd.get());
+	std::vector<Bytes> sent;
+
+	ASSERT_TRUE(os::udp_gso_supported(server_fd.get()));
+	sender.set_udp_gso(true);
+	peers.session.transport = server::Transport::udp;
+	for (std::size_t i = 0; 41 > i; ++i)
+	{
+		// Same sizes make one GSO message; the last, shorter one ends it.
+		Bytes packet(40 == i ? 300 : 1200, static_cast<std::uint8_t>(i));
+
+		packet[0] = 0x45;
+		sent.push_back(packet);
+		ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, packet)));
+	}
+	sender.flush();
+	ASSERT_TRUE(sender.udp_gso());
+	ASSERT_EQ(64U, pool.available());
+	for (const Bytes& packet : sent)
+	{
+		PacketKind kind = PacketKind::control;
+
+		ASSERT_TRUE(packet == receive_udp(client_fd.get(), peers, kind));
+		ASSERT_TRUE(PacketKind::tunnel == kind);
+	}
+}

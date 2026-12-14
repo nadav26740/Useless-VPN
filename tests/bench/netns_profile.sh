@@ -3,7 +3,10 @@
 # iperf3 through the tunnel, and perf on the whole system (kernel included). Needs root.
 #
 #   sudo tests/bench/netns_profile.sh [build dir] [output dir]
-#   sudo TUN_OFFLOAD=false tests/bench/netns_profile.sh ...   # the server without vpns0 offloads
+#   sudo TUN_OFFLOAD=false tests/bench/netns_profile.sh ...   # no TUN offloads on either side
+#   sudo CLIENT_TUN_OFFLOAD=false tests/bench/netns_profile.sh ...   # only the server has them
+#   (SERVER_TUN_OFFLOAD likewise; each defaults to TUN_OFFLOAD, which defaults to true)
+#   sudo UDP_OFFLOAD=false tests/bench/netns_profile.sh ...   # no UDP GSO/GRO on the sockets
 #
 # Build dir: a build with frame pointers, e.g.
 #   cmake -S . -B build-prof -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fno-omit-frame-pointer
@@ -15,6 +18,9 @@ BUILD=$(realpath "${1:-build-prof}")
 OUT=$(realpath -m "${2:-/tmp/uvpn-profile}")
 SECONDS_PER_TEST=${SECONDS_PER_TEST:-10}
 TUN_OFFLOAD=${TUN_OFFLOAD:-true}
+SERVER_TUN_OFFLOAD=${SERVER_TUN_OFFLOAD:-$TUN_OFFLOAD}
+CLIENT_TUN_OFFLOAD=${CLIENT_TUN_OFFLOAD:-$TUN_OFFLOAD}
+UDP_OFFLOAD=${UDP_OFFLOAD:-true}
 SRV=uvpn-prof-srv
 CLI=uvpn-prof-cli
 D=$(mktemp -d /tmp/uvpn-prof.XXXXXX)
@@ -79,7 +85,8 @@ subnet6 = fd00:8::/64
 egress_interface = veth-prof-s
 dns_servers =
 allow_client_to_client = false
-tun_offload = ${TUN_OFFLOAD}
+tun_offload = ${SERVER_TUN_OFFLOAD}
+udp_offload = ${UDP_OFFLOAD}
 [limits]
 handshakes_in_progress = 16
 handshakes_per_ip = 5
@@ -106,7 +113,8 @@ echo "== client"
 "$BUILD/cli/vpnctl" import "$D/clients/bundles/prof.bundle" --dir "$D/client" >/dev/null
 sed -i "s|^control_socket *=.*|control_socket = $D/client/control.sock|; \
         s|^state_file *=.*|state_file = $D/client/state|; \
-        s|^level *=.*|level = warn|" "$D/client/client.conf"
+        s|^level *=.*|level = warn|; \
+        s|^\[tunnel\]|[tunnel]\ntun_offload = $CLIENT_TUN_OFFLOAD\nudp_offload = $UDP_OFFLOAD|" "$D/client/client.conf"
 ip netns exec $CLI "$BUILD/client/vpn-client" -c "$D/client/client.conf" &
 CLIENT_PID=$!
 VPNCTL=("$BUILD/cli/vpnctl" -s "$D/client/control.sock")

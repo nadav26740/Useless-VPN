@@ -16,10 +16,11 @@ It runs the real client modules (`OutgoingModule`, `Sender`, `UdpTransport` or `
 
 ```sh
 build-prof/tests/bench/bench_data_path --mode udp|tcp|crypto --dir up|down|both \
-                                       --size 1400 --count 200000 --burst 32 [--offload 1]
+                                       --size 1400 --count 200000 --burst 32 \
+                                       [--offload none|server|client|both] [--udp-offload 0|1]
 ```
 
-`crypto` measures sealing and opening only. `--offload 1` gives the server's vpns0 TCP offloads (`vpn/offload.hpp`): the packets are segments of one TCP flow, the internet writes one super-packet of `--burst` segments, and the server joins the client's segments. Counts stay in segments. The output gives packets per second and nanoseconds per packet.
+`crypto` measures sealing and opening only. `--offload server|client|both` (`1` means both) gives the server's vpns0, the client's tun0 or both TCP offloads (`vpn/offload.hpp`): the packets are segments of one TCP flow, a side with offloads writes one super-packet of `--burst` segments, and segments are joined before they are written to a TUN with offloads. Counts stay in segments. `--udp-offload 1` gives both UDP sockets GSO and GRO (`vpn/os/udp_io.hpp`). The output gives packets per second and nanoseconds per packet.
 
 This CPU has performance and efficiency cores, so pin the run to one core with `taskset -c 2`. Ways to profile it:
 
@@ -40,6 +41,10 @@ It runs `vpn-server` and `vpn-client` in two network namespaces joined by a veth
 
 ```sh
 sudo tests/bench/netns_profile.sh build-prof /tmp/uvpn-profile
+# TUN offloads: TUN_OFFLOAD=false turns them off on both sides; SERVER_TUN_OFFLOAD and
+# CLIENT_TUN_OFFLOAD set one side each. UDP_OFFLOAD=false turns off UDP GSO/GRO on the sockets.
+sudo TUN_OFFLOAD=false tests/bench/netns_profile.sh build-prof /tmp/uvpn-prof-off
+sudo UDP_OFFLOAD=false tests/bench/netns_profile.sh build-prof /tmp/uvpn-prof-no-udp
 ```
 
 For each test it writes the throughput and the CPU that `vpn-server` and `vpn-client` used to `summary.txt`. It also writes the hottest functions of both processes to `<test>.top.txt`.

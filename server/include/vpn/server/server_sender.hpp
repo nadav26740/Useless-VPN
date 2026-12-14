@@ -17,6 +17,7 @@
 #include "vpn/error.hpp"
 #include "vpn/log.hpp"
 #include "vpn/protocol.hpp"
+#include "vpn/os/udp_io.hpp"
 #include "vpn/server/data_session.hpp"
 
 #include <array>
@@ -48,6 +49,15 @@ public:
 	 * @param logger The worker's logger, or nullptr for none. Must outlive the sender.
 	 */
 	void set_logger(Logger* logger) noexcept;
+
+	/**
+	 * @brief Joins the datagrams for one client into UDP GSO messages (vpn/os/udp_io.hpp).
+	 * @param on Only when os::udp_gso_supported() says the kernel has it.
+	 */
+	void set_udp_gso(bool on) noexcept;
+
+	/** @return Whether UDP GSO is on: asked for, and the kernel never refused it. */
+	[[nodiscard]] bool udp_gso() const noexcept;
 
 	/**
 	 * @brief Queues an IP packet on the channel the client last sent data on. In TCP mode it's
@@ -118,6 +128,7 @@ private:
 
 	const SessionTable& sessions_;
 	int udp_fd_;
+	os::UdpSender udp_sender_{ false };
 	std::array<Datagram, proto::IO_BATCH> datagrams_;
 	std::size_t datagram_count_ = 0;
 	std::vector<std::uint32_t> tcp_pending_; // session_ids with TLS output to write

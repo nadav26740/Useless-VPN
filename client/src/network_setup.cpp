@@ -50,9 +50,9 @@ void keep_first(Err& result, std::string& error, Err err, const std::string& mes
 
 } // namespace
 
-Err LinuxTun::open(const std::string& name, std::string& error)
+Err LinuxTun::open(const std::string& name, bool vnet_header, std::string& error)
 {
-	std::optional<os::Tun> tun = os::open_tun({ name }, error);
+	std::optional<os::Tun> tun = os::open_tun({ .name = name, .vnet_header = vnet_header }, error);
 
 	if (!tun)
 	{
@@ -60,6 +60,11 @@ Err LinuxTun::open(const std::string& name, std::string& error)
 	}
 	fd_ = std::move(tun->fd);
 	return Err::ok;
+}
+
+Err LinuxTun::enable_offload(std::string& error)
+{
+	return os::enable_tcp_offload(fd_.get(), error);
 }
 
 int LinuxTun::fd() const noexcept
@@ -183,7 +188,7 @@ Err NetworkSetup::setup(const Settings& settings, const TunConfig& config, std::
 	{
 		return Err::io;
 	}
-	if (const Err err = os_.tun.open(tun, error); Err::ok != err)
+	if (const Err err = open_tun(tun, settings.tun_offload, error); Err::ok != err)
 	{
 		return err;
 	}
@@ -385,6 +390,7 @@ Err NetworkSetup::teardown(bool keep_for_kill_switch, std::string& error)
 	    });
 	keep_first(result, error, err, "can't update the state file");
 	active_ = false;
+	tun_offload_ = false;
 	config_ = TunConfig{};
 	return result;
 }
@@ -460,6 +466,37 @@ Err NetworkSetup::apply_kill_switch(const Settings& settings, std::string& error
 bool NetworkSetup::active() const noexcept
 {
 	return active_;
+}
+
+Err NetworkSetup::open_tun(const std::string& tun, bool offload, std::string& error)
+{
+	tun_offload_ = false;
+	offload_error_.clear();
+	if (offload)
+	{
+		std::string why;
+
+		if (Err::ok == os_.tun.open(tun, true, why) && Err::ok == os_.tun.enable_offload(why))
+		{
+			tun_offload_ = true;
+			return Err::ok;
+		}
+		// A plain tun0 works everywhere. Closing the descriptor deletes the device first.
+		offload_error_ = why;
+		std::string ignored;
+		(void)os_.tun.destroy(tun, ignored);
+	}
+	return os_.tun.open(tun, false, error);
+}
+
+bool NetworkSetup::tun_offload() const noexcept
+{
+	return active_ && tun_offload_;
+}
+
+const std::string& NetworkSetup::offload_error() const noexcept
+{
+	return offload_error_;
 }
 
 int NetworkSetup::tun_fd() const noexcept

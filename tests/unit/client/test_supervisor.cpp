@@ -194,7 +194,11 @@ private:
 	// Nothing reaches NetworkSetup::setup() here, since there is no server.
 	struct Tun final : public ITunDevice
 	{
-		Err open(const std::string& /*name*/, std::string& /*error*/) override { return Err::ok; }
+		Err open(const std::string& /*name*/, bool /*vnet_header*/, std::string& /*error*/) override
+		{
+			return Err::ok;
+		}
+		Err enable_offload(std::string& /*error*/) override { return Err::ok; }
 		[[nodiscard]] int fd() const noexcept override { return -1; }
 		Err set_up(const std::string& /*name*/, std::uint32_t /*mtu*/, std::string& /*error*/) override
 		{

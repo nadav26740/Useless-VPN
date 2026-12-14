@@ -3,11 +3,7 @@
 #include "vpn/protocol.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
 #include <new>
-#include <sys/uio.h>
-#include <unistd.h>
 #include <utility>
 
 namespace vpn::server
@@ -70,7 +66,12 @@ Err TunRouter::start(loop::EventLoop& loop, int tun_fd, FatalHandler on_fatal, b
 {
 	try
 	{
-		super_.assign(tun_offload ? offload::MAX_SUPER_READ : 0, 0);
+		reader_ = std::make_unique<os::TunReader>(pool_, tun_offload,
+		                                          [this](BufferPtr packet)
+		                                          {
+			                                          (void)route(std::move(packet));
+			                                          return nullptr != poll_;
+		                                          });
 	}
 	catch (const std::bad_alloc&)
 	{
@@ -90,13 +91,9 @@ Err TunRouter::start(loop::EventLoop& loop, int tun_fd, FatalHandler on_fatal, b
 	                       {
 		                       auto* const router = static_cast<TunRouter*>(poll->data);
 
-		                       if (0 == status && router->super_.empty())
+		                       if (0 == status)
 		                       {
 			                       router->read_burst();
-		                       }
-		                       else if (0 == status)
-		                       {
-			                       router->read_burst_offload();
 		                       }
 	                       }))
 	{
@@ -163,135 +160,19 @@ const VpnNetwork& TunRouter::network() const noexcept
 
 std::uint64_t TunRouter::dropped() const noexcept
 {
-	return dropped_;
+	return dropped_ + ((nullptr == reader_) ? 0 : reader_->dropped());
 }
 
-/** @brief Reads up to IO_BATCH packets, routes them, then sends them in one go. */
+/** @brief Reads about IO_BATCH packets, routes them, then sends them in one go. */
 void TunRouter::read_burst() noexcept
 {
-	for (std::size_t i = 0; proto::IO_BATCH > i; ++i)
+	if (Err::ok != reader_->read_burst(tun_fd_))
 	{
-		BufferPtr buffer = pool_.acquire();
-
-		if (nullptr == buffer)
-		{
-			break; // every buffer waits to be sent: read again on the next wakeup
-		}
-		const std::span<std::uint8_t> room = buffer->tailroom();
-		const ssize_t size = ::read(tun_fd_, room.data(), room.size());
-
-		if (0 > size && EINTR == errno)
-		{
-			continue;
-		}
-		if (0 > size && EAGAIN != errno)
-		{
-			stop();
-			on_fatal_("vpns0 read error");
-			return;
-		}
-		if (0 >= size)
-		{
-			break;
-		}
-		(void)buffer->append(static_cast<std::size_t>(size));
-		(void)route(std::move(buffer));
+		stop();
+		on_fatal_("vpns0 read error");
+		return;
 	}
 	sender_.flush();
-}
-
-void TunRouter::read_burst_offload() noexcept
-{
-	// The budget is packets, as in read_burst(), not reads: one read can be 45 segments, and a
-	// burst of 64 of them would fill the TCP backlog (TCP_HIGH_WATER) and drop most of it.
-	for (std::size_t packets = 0; proto::IO_BATCH > packets;)
-	{
-		BufferPtr buffer = pool_.acquire();
-
-		if (nullptr == buffer)
-		{
-			break; // every buffer waits to be sent: read again on the next wakeup
-		}
-		// A packet that fits lands in the pool buffer. A bigger one goes on into super_, at the
-		// offset where it follows on, so it can be made whole with one copy.
-		std::array<std::uint8_t, offload::VNET_HEADER_SIZE> vnet{};
-		const std::span<std::uint8_t> room = buffer->tailroom().first(
-		    std::min(buffer->tailroom().size(), super_.size()));
-		std::array<iovec, 3> parts{ { { vnet.data(), vnet.size() },
-			                          { room.data(), room.size() },
-			                          { super_.data() + room.size(), super_.size() - room.size() } } };
-		const ssize_t size = ::readv(tun_fd_, parts.data(), static_cast<int>(parts.size()));
-
-		if (0 > size && EINTR == errno)
-		{
-			continue;
-		}
-		if (0 > size && EAGAIN != errno)
-		{
-			stop();
-			on_fatal_("vpns0 read error");
-			return;
-		}
-		if (0 >= size)
-		{
-			break;
-		}
-		++packets; // a read that is dropped counts too
-		const auto read = static_cast<std::size_t>(size);
-		const std::size_t length = (vnet.size() < read) ? read - vnet.size() : 0;
-		const offload::VnetHeader header = offload::VnetHeader::read(vnet);
-
-		if (offload::VnetHeader::GSO_NONE != header.gso_type)
-		{
-			std::copy_n(room.data(), std::min(length, room.size()), super_.data());
-			buffer.reset();
-			packets += std::max<std::size_t>(route_segments(header, length), 1) - 1;
-			continue;
-		}
-		if (room.size() < length ||
-		    Err::ok != offload::complete_checksum(header, room.first(length)))
-		{
-			++dropped_;
-			continue;
-		}
-		(void)buffer->append(length);
-		(void)route(std::move(buffer));
-	}
-	sender_.flush();
-}
-
-std::size_t TunRouter::route_segments(const offload::VnetHeader& header, std::size_t size) noexcept
-{
-	if (Err::ok != splitter_.start(header, std::span(super_).first(size)))
-	{
-		++dropped_; // not a TCP packet the splitter knows: UDP_L4 is never asked for
-		return 1;
-	}
-	const std::size_t segments = splitter_.remaining();
-
-	while (0 != splitter_.remaining())
-	{
-		BufferPtr segment = pool_.acquire();
-
-		if (nullptr == segment)
-		{
-			dropped_ += splitter_.remaining(); // TCP sends them again
-			return segments;
-		}
-		// Leave room for the tag that sealing adds.
-		const std::span<std::uint8_t> room = segment->tailroom();
-		const std::size_t written =
-		    splitter_.next(room.first(room.size() - std::min(room.size(), proto::TAG_SIZE)));
-
-		if (0 == written)
-		{
-			++dropped_; // a segment bigger than a buffer: the splitter drops the rest
-			return segments;
-		}
-		(void)segment->append(written);
-		(void)route(std::move(segment));
-	}
-	return segments;
 }
 
 } // namespace vpn::server

@@ -239,39 +239,27 @@ void ServerSender::write_now(DataSession& session) noexcept
 	}
 }
 
+void ServerSender::set_udp_gso(bool on) noexcept
+{
+	udp_sender_ = os::UdpSender(on);
+}
+
+bool ServerSender::udp_gso() const noexcept
+{
+	return udp_sender_.gso();
+}
+
 void ServerSender::flush_udp() noexcept
 {
-	// Only the entries in use are filled in: zeroing both arrays cost more than the rest of a flush.
-	std::array<mmsghdr, proto::IO_BATCH> messages;
-	std::array<iovec, proto::IO_BATCH> parts;
+	// Only the entries in use are filled in: zeroing the array cost more than the rest of a flush.
+	std::array<os::OutDatagram, proto::IO_BATCH> out;
 
 	for (std::size_t i = 0; datagram_count_ > i; ++i)
 	{
-		Datagram& datagram = datagrams_[i];
-		const std::span<std::uint8_t> bytes = datagram.buffer->data();
-
-		parts[i] = { bytes.data(), bytes.size() };
-		messages[i] = {};
-		messages[i].msg_hdr.msg_name = &datagram.peer;
-		messages[i].msg_hdr.msg_namelen = sizeof(datagram.peer);
-		messages[i].msg_hdr.msg_iov = &parts[i];
-		messages[i].msg_hdr.msg_iovlen = 1;
+		out[i] = { datagrams_[i].buffer->data(), &datagrams_[i].peer };
 	}
-	for (std::size_t sent = 0; datagram_count_ > sent;)
-	{
-		const int result = ::sendmmsg(udp_fd_, messages.data() + sent,
-		                              static_cast<unsigned>(datagram_count_ - sent), 0);
-
-		if (0 > result && EINTR == errno)
-		{
-			continue;
-		}
-		if (0 >= result)
-		{
-			break; // EAGAIN or an error: the rest is dropped, as UDP allows
-		}
-		sent += static_cast<std::size_t>(result);
-	}
+	// A full socket buffer or an error drops the rest, as UDP allows.
+	(void)udp_sender_.send(udp_fd_, std::span(out).first(datagram_count_));
 	for (std::size_t i = 0; datagram_count_ > i; ++i)
 	{
 		datagrams_[i].buffer.reset();

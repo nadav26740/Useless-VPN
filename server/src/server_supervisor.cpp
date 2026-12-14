@@ -4,6 +4,7 @@
 #include "vpn/keyfile.hpp"
 #include "vpn/os/privilege.hpp"
 #include "vpn/os/sysctl.hpp"
+#include "vpn/os/udp_io.hpp"
 #include "vpn/server/address_pool.hpp"
 #include "vpn/server/server_engine.hpp"
 #include "vpn/values.hpp"
@@ -372,8 +373,28 @@ Err ServerSupervisor::open_network(std::size_t workers, std::string& error)
 	{
 		return err;
 	}
-	return open_socket_group(SocketKind::udp, settings_.listen, settings_.udp_port, workers, udp_,
-	                         error);
+	if (const Err err = open_socket_group(SocketKind::udp, settings_.listen, settings_.udp_port,
+	                                      workers, udp_, error);
+	    Err::ok != err)
+	{
+		return err;
+	}
+	udp_gso_ = settings_.udp_offload && os::udp_gso_supported(udp_.sockets.front().get());
+	udp_gro_ = settings_.udp_offload;
+	for (const UniqueFd& socket : udp_.sockets)
+	{
+		udp_gro_ = udp_gro_ && os::enable_udp_gro(socket.get());
+	}
+	if (udp_gso_ && udp_gro_)
+	{
+		logger_.info("the UDP sockets have GSO and GRO");
+	}
+	else if (settings_.udp_offload)
+	{
+		logger_.warn("the UDP sockets have no {}: datagrams go through the kernel one by one",
+		             udp_gso_ ? "GRO" : (udp_gro_ ? "GSO" : "GSO or GRO"));
+	}
+	return Err::ok;
 }
 
 Err ServerSupervisor::watch_signals(std::string& error)
@@ -439,7 +460,9 @@ Err ServerSupervisor::start_workers(std::size_t workers, std::string& error)
 			               settings_.allow_client_to_client,
 			               keys,
 			               options_.test,
-			               !options_.test.no_tun && network_->tun_offload() };
+			               !options_.test.no_tun && network_->tun_offload(),
+			               udp_gso_,
+			               udp_gro_ };
 
 		try
 		{

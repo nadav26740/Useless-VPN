@@ -39,7 +39,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 | Command | Fields | Effect |
 |---|---|---|
 | CONNECT | settings snapshot (server ip, ports, udp_enabled, rekey_interval_s, udp_silent_drop), client key path, the known_hosts entry for the server ip (if any) | Start the session state machine |
-| START_DATA | tun_fd | Start `uv_poll` on tun0 and enable data forwarding |
+| START_DATA | tun_fd, tun_offload | Start `uv_poll` on tun0 and enable data forwarding. `tun_offload` says whether tun0 has TCP offloads (`05` §2) |
 | APPLY_SETTING | key, value | `tunnel.udp_enabled`: run the UDP switch (`02` §8). `tunnel.udp_silent_drop`, `tunnel.rekey_interval_s`: apply locally |
 | STOP | send_close: bool, reason code | Send CLOSE if asked, `uv_close` every handle, zeroize keys, post STOPPED. If `send_close`, the loop exits afterwards |
 | QUERY_STATS | query id | Post STATS with the packet counters of every session since the thread started |
@@ -60,13 +60,15 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 ## 3. Network-thread modules
 
 - **SessionEstablisher:** an async state machine: `TCP_CONNECT → TLS → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG.
-- **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes to `Sender.send_data_batch`. A read error other than EAGAIN or EINTR means FATAL.
+- **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes to `Sender.send_data_batch`. A read error other than EAGAIN or EINTR means FATAL. It also writes the server's packets to tun0 (dropped on EAGAIN).
+  - The reads and writes are the shared `TunReader` and `TunWriter` (`vpn/os/tun_io.hpp`), which the server's workers use too.
+  - **With TUN offloads** (decision C14, START_DATA says whether tun0 has them): every read and write starts with a virtio-net header. A read of up to 64 KB is cut into segments, and the burst ends after about `IO_BATCH` segments. TCP segments from the server that continue one another are joined into one write. The joined packet is written before any packet that doesn't continue it, after each UDP read burst and after each TCP read (`Session::flush_tun`), so packets keep their order. The rules are the server's (`09` §5): checksums are checked before joining, and if the kernel refuses a joined write, its segments go one by one and joining stops.
 - **Sender:** the only writer to the sockets.
   - Data in TCP mode: dropped **before** `SSL_write` when more than `TCP_HIGH_WATER` is queued. The data frames of a batch are gathered into TLS records of up to 16 KB (`TlsSession::MAX_RECORD`), so a batch costs a few `SSL_write` calls instead of one per packet. A control frame first writes the data frames queued before it. The TLS output of the whole batch goes out in one `uv_write`.
-  - Data in UDP mode: the batch is sent with one `sendmmsg`. Datagrams that aren't sent (EAGAIN) are dropped.
+  - Data in UDP mode: the batch is sent with one `sendmmsg`. Datagrams that aren't sent (EAGAIN) are dropped. With UDP offloads (decision C15) datagrams of the same size in a row go as one `UDP_SEGMENT` message (`os::UdpSender`, `vpn/os/udp_io.hpp`).
   - Control frames: always `uv_write` on TCP, never dropped. UDP_PROBE is the exception: it goes over UDP.
   - A write error means CONNECTION_LOST.
-- **IncomingModule:** TCP bytes go through TLS to `TcpFramer`, which yields frames. UDP is read with `uv_poll` and `recvmmsg` into pool buffers, and each datagram is checked for the session_id and opened in place (`02` §5). Tunnel data then goes to `write(tun_fd)` (dropped on EAGAIN) and control to `ControlModule.handle`.
+- **IncomingModule:** TCP bytes go through TLS to `TcpFramer`, which yields frames. UDP is read with `uv_poll` and `recvmmsg` into pool buffers (`os::UdpReceiver`). With `UDP_GRO` (C15) a read is up to 64 KB of datagrams of the same size, cut into pool buffers, and the burst-done handler also runs after every 64 of them. Each datagram is checked for the session_id and opened in place (`02` §5). Tunnel data then goes to `OutgoingModule.write` and control to `ControlModule.handle`.
   - Bad UDP is dropped silently when `udp_silent_drop` is on.
   - A TLS error triggers CONNECTION_LOST.
   - EOF, a read error, CLOSE from the server, or an ERROR with request_id 0 also triggers CONNECTION_LOST.

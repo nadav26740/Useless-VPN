@@ -31,6 +31,7 @@ public:
 	// The machine
 	bool tun_exists = false;
 	bool tun_up = false;
+	bool vnet = false; // opened with IFF_VNET_HDR
 	std::uint32_t mtu = 0;
 	std::set<std::string> addresses;
 	std::set<std::string> routes;
@@ -52,13 +53,23 @@ public:
 	}
 
 	// ITunDevice
-	Err open(const std::string& name, std::string& error) override
+	Err open(const std::string& name, bool vnet_header, std::string& error) override
 	{
 		if (failing("open " + name, error))
 		{
 			return Err::io;
 		}
 		tun_exists = true;
+		vnet = vnet_header;
+		return Err::ok;
+	}
+
+	Err enable_offload(std::string& error) override
+	{
+		if (failing("enable_offload", error) || !tun_exists || !vnet)
+		{
+			return Err::io;
+		}
 		return Err::ok;
 	}
 
@@ -238,6 +249,7 @@ private:
 	{
 		tun_exists = false;
 		tun_up = false;
+		vnet = false;
 		addresses.clear();
 		std::erase_if(routes, [](const std::string& route) { return route.ends_with(" dev tun0"); });
 	}
@@ -417,6 +429,57 @@ TEST(a_failed_undo_stays_recorded_for_later)
 	ASSERT_TRUE(m.state.get("network", "orig_gateway"));
 
 	m.system.fail_on.clear();
+	ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+	m.expect_clean();
+}
+
+TEST(tun0_gets_tcp_offloads_unless_the_setting_or_the_kernel_says_no)
+{
+	{
+		Machine m;
+
+		ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+		ASSERT_TRUE(m.system.vnet);
+		ASSERT_TRUE(m.setup.tun_offload());
+		ASSERT_TRUE(m.setup.offload_error().empty());
+		ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+		ASSERT_TRUE(!m.setup.tun_offload());
+		m.expect_clean();
+	}
+	{
+		Machine m;
+
+		m.settings.tun_offload = false;
+		ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+		ASSERT_TRUE(!m.system.vnet);
+		ASSERT_TRUE(!m.setup.tun_offload());
+		ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+		m.expect_clean();
+	}
+	{
+		Machine m;
+
+		m.system.fail_on = "enable_offload";
+		ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+		ASSERT_TRUE(!m.system.vnet); // opened again, plain
+		ASSERT_TRUE(m.system.tun_up);
+		ASSERT_TRUE(!m.setup.tun_offload());
+		ASSERT_TRUE("enable_offload failed" == m.setup.offload_error());
+		ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+		m.expect_clean();
+	}
+}
+
+TEST(a_kept_tunnel_keeps_its_offloads)
+{
+	Machine m;
+
+	m.settings.kill_switch = true;
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+	ASSERT_EQ(Err::ok, m.setup.teardown(true, m.error));
+	ASSERT_TRUE(m.setup.tun_offload());
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+	ASSERT_TRUE(m.setup.tun_offload() && m.system.vnet);
 	ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
 	m.expect_clean();
 }

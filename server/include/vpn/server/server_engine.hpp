@@ -44,6 +44,8 @@ struct EngineSetup
 	AuthorizedKeys authorized;
 	TestOptions test;
 	bool tun_offload = false; /**< The vpns0 queue has TCP offloads (vpn/offload.hpp). */
+	bool udp_gso = false;     /**< Send with UDP GSO (vpn/os/udp_io.hpp). */
+	bool udp_gro = false;     /**< udp_fd has UDP_GRO. */
 };
 
 /** What the workers share with main. Everything must outlive the engine. */

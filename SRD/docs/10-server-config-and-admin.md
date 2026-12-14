@@ -23,6 +23,7 @@ egress_interface =                ; empty = interface of the IPv4 default route
 dns_servers = 1.1.1.1, 9.9.9.9    ; pushed to clients in TUN_CONFIG, max 3, empty = push nothing
 allow_client_to_client = false
 tun_offload = true                ; TCP offloads on vpns0; plain vpns0 if the kernel refuses them
+udp_offload = true                ; UDP GSO and GRO on the UDP sockets, if the kernel has them (S19)
 
 [limits]
 handshakes_in_progress = 16

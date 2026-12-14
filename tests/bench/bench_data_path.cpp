@@ -7,12 +7,14 @@
  * over loopback UDP or TCP. Each TUN device is a SOCK_SEQPACKET pair: the benchmark writes IP
  * packets into one end and counts what comes out of the other.
  *
- * With --offload 1 the server's vpns0 has TCP offloads (vpn/offload.hpp): the packets are TCP
+ * With --offload server|client|both the server's vpns0, the client's tun0 or both have TCP
+ * offloads (vpn/offload.hpp; 1 means both). Then the packets are TCP
  * segments of one flow, the internet writes super-packets of --burst segments, and the server joins
  * the client's segments before it writes them. Counts are always in segments.
  *
  * Usage: bench_data_path [--mode udp|tcp|crypto] [--dir up|down|both] [--size BYTES]
- *                        [--count PACKETS] [--burst PACKETS] [--offload 0|1]
+ *                        [--count PACKETS] [--burst PACKETS] [--offload none|server|client|both]
+ *                        [--udp-offload 0|1]
  */
 #include "tcp_util.hpp"
 #include "vpn/client/incoming.hpp"
@@ -22,6 +24,7 @@
 #include "vpn/framing.hpp"
 #include "vpn/loop/uv.hpp"
 #include "vpn/offload.hpp"
+#include "vpn/os/udp_io.hpp"
 #include "vpn/packet.hpp"
 #include "vpn/server/client_receiver.hpp"
 #include "vpn/server/server_sender.hpp"
@@ -74,7 +77,9 @@ struct Options
 	std::size_t size = 1400;
 	std::size_t count = 200000;
 	std::size_t burst = 32;
-	bool offload = false;
+	bool server_offload = false;
+	bool client_offload = false;
+	bool udp_offload = false;
 };
 
 [[noreturn]] void die(const char* what)
@@ -259,12 +264,25 @@ void handshake(TlsSession& client, TlsSession& server)
 class Rig final : public client::IIncomingSink
 {
 public:
-	explicit Rig(bool tcp, bool offload) : Rig(tcp)
+	Rig(bool tcp, bool server_offload, bool client_offload, bool udp_offload) : Rig(tcp)
 	{
-		offload_ = offload;
+		offload_ = server_offload;
+		udp_offload_ = udp_offload;
+		if (udp_offload)
+		{
+			check(os::enable_udp_gro(server_udp_.get()) && os::udp_gso_supported(server_udp_.get()),
+			      "UDP GSO and GRO");
+			server_sender_.set_udp_gso(true);
+		}
 		router_.stop();
 		receiver_.stop();
 		start_server();
+		client_offload_ = client_offload;
+		outgoing_.stop();
+		start_outgoing();
+		udp_.close();
+		open_client_udp();
+		check(udp_offload == udp_.offload(), "client UDP offload");
 	}
 
 	explicit Rig(bool tcp)
@@ -334,8 +352,12 @@ public:
 	/** @brief For download: the server learns the client's UDP address from its first packet. */
 	void prime_udp_peer()
 	{
-		const Bytes packet = ipv4(CLIENT_IP, INTERNET, 64);
+		Bytes packet = ipv4(CLIENT_IP, INTERNET, 64);
 
+		if (client_offload_)
+		{
+			packet.insert(packet.begin(), offload::VNET_HEADER_SIZE, 0); // GSO_NONE
+		}
 		(void)inject(client_app(), packet, 1);
 		for (int i = 0; 1000 > i && 0 == session_.udp_peer.sin_port; ++i)
 		{
@@ -397,7 +419,7 @@ private:
 		check(Err::ok == receiver_.start(
 		                     loop_, server_udp_.get(), server_tun_[0].get(),
 		                     [](server::DataSession&, const ctrl::Message&) {},
-		                     [](const char* why) { die(why); }, offload_),
+		                     [](const char* why) { die(why); }, offload_, udp_offload_),
 		      "receiver start");
 
 		listener_ = loop::make_handle<uv_tcp_t>([this](uv_tcp_t* tcp)
@@ -484,13 +506,7 @@ private:
 		sender_.set_session_id(SESSION_ID);
 		sender_.set_transport(tcp ? client::DataTransport::tcp : client::DataTransport::udp);
 		incoming_.set_session_id(SESSION_ID);
-		check(Err::ok == udp_.open(server_address_,
-		                           [this](BufferPtr datagram)
-		                           {
-			                           (void)incoming_.on_datagram(*datagram, uv_now(loop_.get()));
-			                           (void)sender_.flush();
-		                           }),
-		      "client UDP");
+		open_client_udp();
 		if (tcp)
 		{
 			bool connected = false;
@@ -503,6 +519,7 @@ private:
 				                     // What client::Session::on_tcp_bytes does while running.
 				                     check(Err::ok == client_tls_->feed(bytes), "client feed");
 				                     incoming_.read_frames();
+				                     (void)outgoing_.flush();
 				                     (void)sender_.flush();
 			                     },
 			                     [](const char* why) { die(why); }),
@@ -513,15 +530,36 @@ private:
 			}
 			check(connected && nullptr != session_.tcp, "TCP connect");
 		}
+		start_outgoing();
+	}
+
+	void open_client_udp()
+	{
+		check(Err::ok == udp_.open(
+		                     server_address_,
+		                     [this](BufferPtr datagram)
+		                     {
+			                     (void)incoming_.on_datagram(*datagram, uv_now(loop_.get()));
+			                     (void)sender_.flush();
+		                     },
+		                     [this] { (void)outgoing_.flush(); }, udp_offload_),
+		      "client UDP");
+	}
+
+	void start_outgoing()
+	{
 		check(Err::ok == outgoing_.start(
 		                     client_tun_[0].get(),
 		                     [this](BufferPtr packet)
 		                     { (void)sender_.send_packet(std::move(packet)); },
-		                     [this] { (void)sender_.flush(); }, [](const char* why) { die(why); }),
+		                     [this] { (void)sender_.flush(); }, [](const char* why) { die(why); },
+		                     client_offload_),
 		      "outgoing start");
 	}
 
-	bool offload_ = false;
+	bool offload_ = false; // the server's
+	bool client_offload_ = false;
+	bool udp_offload_ = false; // GSO and GRO on both UDP sockets
 	loop::EventLoop loop_;
 	BufferPool client_pool_{ POOL_SIZE };
 	BufferPool server_pool_{ POOL_SIZE };
@@ -569,7 +607,7 @@ Result pump_offload(Rig& rig, const Options& options);
 
 Result pump(Rig& rig, const Options& options)
 {
-	if (options.offload)
+	if (options.server_offload || options.client_offload)
 	{
 		return pump_offload(rig, options);
 	}
@@ -632,8 +670,8 @@ std::size_t inject_all(int fd, const std::vector<Bytes>& packets)
 }
 
 /**
- * @brief pump() with a vpns0 that has TCP offloads: the client sends a run of consecutive segments
- *        each round, and the internet one super-packet of the same segments.
+ * @brief pump() with TCP segments of one flow: each round the client's app and the internet send
+ *        a run of consecutive segments, as one super-packet where their side has offloads.
  */
 Result pump_offload(Rig& rig, const Options& options)
 {
@@ -649,14 +687,29 @@ Result pump_offload(Rig& rig, const Options& options)
 		                                  .id = static_cast<std::uint16_t>(i),
 		                                  .payload = payload }));
 	}
-	// The internet's super-packet: the same bytes towards the client.
-	Bytes super = test::tcp::segment({ .sequence = 1, .payload = payload * burst });
-	std::swap_ranges(super.begin() + 12, super.begin() + 16, super.begin() + 16);
-	Bytes down(offload::VNET_HEADER_SIZE + super.size());
-	offload::VnetHeader{ 0, offload::VnetHeader::GSO_TCPV4, static_cast<std::uint16_t>(headers),
-		                 static_cast<std::uint16_t>(payload), test::tcp::IP4, 16 }
-	    .write(std::span(down).first<offload::VNET_HEADER_SIZE>());
-	std::ranges::copy(super, down.begin() + offload::VNET_HEADER_SIZE);
+	const auto super_of = [&](bool towards_client)
+	{
+		Bytes super = test::tcp::segment({ .sequence = 1, .payload = payload * burst });
+		Bytes message(offload::VNET_HEADER_SIZE + super.size());
+
+		if (towards_client)
+		{
+			std::swap_ranges(super.begin() + 12, super.begin() + 16, super.begin() + 16);
+		}
+		offload::VnetHeader{ 0, offload::VnetHeader::GSO_TCPV4, static_cast<std::uint16_t>(headers),
+			                 static_cast<std::uint16_t>(payload), test::tcp::IP4, 16 }
+		    .write(std::span(message).first<offload::VNET_HEADER_SIZE>());
+		std::ranges::copy(super, message.begin() + offload::VNET_HEADER_SIZE);
+		return message;
+	};
+	std::vector<Bytes> down;
+	for (const Bytes& segment : up)
+	{
+		down.push_back(segment);
+		std::swap_ranges(down.back().begin() + 12, down.back().begin() + 16, down.back().begin() + 16);
+	}
+	const Bytes up_super = super_of(false);
+	const Bytes down_super = super_of(true);
 
 	Result result;
 	const auto start = Clock::now();
@@ -668,17 +721,23 @@ Result pump_offload(Rig& rig, const Options& options)
 
 		if (options.up)
 		{
-			round_sent += inject_all(rig.client_app(), up);
+			round_sent += options.client_offload ? burst * inject(rig.client_app(), up_super, 1)
+			                                     : inject_all(rig.client_app(), up);
 		}
 		if (options.down)
 		{
-			round_sent += burst * inject(rig.internet(), down, 1);
+			round_sent += options.server_offload ? burst * inject(rig.internet(), down_super, 1)
+			                                     : inject_all(rig.internet(), down);
 		}
+		const auto drain_side = [&](int fd, bool offload)
+		{ return offload ? drain_offload(fd) : drain(fd, options.size); };
+
 		for (int idle = 0; round_got < round_sent && IDLE_SPINS > idle;)
 		{
 			rig.spin();
-			const std::size_t got = (options.up ? drain_offload(rig.internet()) : 0) +
-			                        (options.down ? drain(rig.client_app(), options.size) : 0);
+			const std::size_t got =
+			    (options.up ? drain_side(rig.internet(), options.server_offload) : 0) +
+			    (options.down ? drain_side(rig.client_app(), options.client_offload) : 0);
 
 			round_got += got;
 			idle = (0 == got) ? idle + 1 : 0;
@@ -761,9 +820,14 @@ Options parse(int argc, char** argv)
 		{
 			options.burst = std::clamp<std::size_t>(number(), 1, proto::IO_BATCH);
 		}
+		else if ("--udp-offload" == key)
+		{
+			options.udp_offload = "1" == value || "true" == value || "on" == value;
+		}
 		else if ("--offload" == key)
 		{
-			options.offload = "0" != value;
+			options.server_offload = "server" == value || "both" == value || "1" == value;
+			options.client_offload = "client" == value || "both" == value || "1" == value;
 		}
 		else
 		{
@@ -791,7 +855,8 @@ int main(int argc, char** argv)
 	}
 	else
 	{
-		Rig rig(Mode::tcp == options.mode, options.offload);
+		Rig rig(Mode::tcp == options.mode, options.server_offload, options.client_offload,
+		        options.udp_offload);
 
 		if (options.down && Mode::udp == options.mode)
 		{
@@ -802,9 +867,13 @@ int main(int argc, char** argv)
 	}
 	const double pps = static_cast<double>(result.delivered) / result.seconds;
 
-	std::printf("mode=%s%s dir=%s size=%zu sent=%zu delivered=%zu drops=%llu time=%.3fs "
+	const char* const offload = options.server_offload
+	                                ? (options.client_offload ? "+offload" : "+server-offload")
+	                                : (options.client_offload ? "+client-offload" : "");
+
+	std::printf("mode=%s%s%s dir=%s size=%zu sent=%zu delivered=%zu drops=%llu time=%.3fs "
 	            "pps=%.0f ns/pkt=%.0f Mbit/s=%.0f\n",
-	            mode, options.offload ? "+offload" : "", dir, options.size, result.sent, result.delivered,
+	            mode, offload, options.udp_offload ? "+udp-offload" : "", dir, options.size, result.sent, result.delivered,
 	            static_cast<unsigned long long>(drops), result.seconds, pps, 1e9 / pps,
 	            pps * static_cast<double>(options.size) * 8 / 1e6);
 	return 0;

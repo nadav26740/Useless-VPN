@@ -93,6 +93,8 @@ sudo vpnctl set tunnel.kill_switch true
 | `tunnel.kill_switch` | `false` | yes | block all other traffic while connected or reconnecting (section 5) |
 | `tunnel.udp_silent_drop` | `true` | yes | drop bad UDP packets without answering |
 | `tunnel.rekey_interval_s` | `300` | yes | seconds between UDP key changes, 60–3600 |
+| `tunnel.tun_offload` | `true` | no: edit the file and restart | let the kernel hand `tun0` TCP packets of up to 64 KB, and join the server's TCP segments before writing them. Fewer system calls per byte; the server sees no difference. If the kernel refuses, the client uses a plain `tun0` and logs a warning |
+| `tunnel.udp_offload` | `true` | no: edit the file and restart | send datagrams to the kernel in batches of up to 64 KB (UDP GSO) and take them back the same way (UDP GRO). The datagrams on the wire are the same; it only saves system calls and kernel work. Without kernel support (Linux 5.0 or later) the client sends them one by one |
 | `logging.level` | `info` | yes | `error`, `warn`, `info` or `debug` |
 | `logging.file` | empty | yes | log file. Empty means stderr |
 | `paths.client_key` | `/etc/vpnclient/client_key` | no | |

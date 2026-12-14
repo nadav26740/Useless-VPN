@@ -13,14 +13,14 @@
 #include "vpn/control_msg.hpp"
 #include "vpn/error.hpp"
 #include "vpn/loop/uv.hpp"
-#include "vpn/offload.hpp"
+#include "vpn/os/tun_io.hpp"
+#include "vpn/os/udp_io.hpp"
 #include "vpn/server/data_session.hpp"
 #include "vpn/server/tun_router.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <sys/uio.h>
 #include <span>
 
 namespace vpn::server
@@ -65,10 +65,12 @@ public:
 	 * @param tun_offload The queue has TCP offloads (ServerNetworkSetup::tun_offload()): packets go
 	 *        after a virtio-net header, and consecutive segments of one TCP flow are joined into
 	 *        one write. They are written by flush_tun(), which start() calls after every burst.
-	 * @return Err::ok; Err::io when libuv fails; Err::no_memory without the 64 KB write buffer.
+	 * @param udp_gro The UDP socket has UDP_GRO (os::enable_udp_gro()): a read can hold many
+	 *        datagrams of one client.
+	 * @return Err::ok; Err::io when libuv fails; Err::no_memory without the offload buffers.
 	 */
 	Err start(loop::EventLoop& loop, int udp_fd, int tun_fd, UdpControlHandler on_control,
-	          FatalHandler on_fatal, bool tun_offload = false);
+	          FatalHandler on_fatal, bool tun_offload = false, bool udp_gro = false);
 
 	/** @brief Stops reading. Call on the worker's thread before the loop ends. */
 	void stop() noexcept;
@@ -106,14 +108,6 @@ public:
 private:
 	void forward(DataSession& session, BufferPtr packet) noexcept;
 	void write_tun(std::span<const std::uint8_t> packet) noexcept;
-	void write_alone(std::span<const std::uint8_t> packet, bool refusable) noexcept;
-	/**
-	 * @brief Writes one packet to vpns0. A full queue drops it, as a full link would.
-	 * @param refusable EINVAL is returned instead of being fatal.
-	 * @return 0, or EINVAL when @p refusable and the kernel refused it. Other errors stop the
-	 *         receiver and call on_fatal.
-	 */
-	int write_parts(std::span<iovec> parts, bool refusable) noexcept;
 	void read_burst() noexcept;
 
 	SessionTable& sessions_;
@@ -126,8 +120,8 @@ private:
 	int tun_fd_ = -1;
 	loop::HandlePtr<uv_poll_t> poll_;
 	std::uint64_t dropped_ = 0;
-	std::unique_ptr<offload::TcpCoalescer> coalescer_; // only with offloads
-	bool coalesce_ = true;
+	std::unique_ptr<os::TunWriter> writer_;
+	std::unique_ptr<os::UdpReceiver> udp_reader_;
 };
 
 } // namespace vpn::server

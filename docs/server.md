@@ -75,6 +75,7 @@ The format is INI: `[section]` headers and `key = value` lines. Comments start w
 | `dns_servers` | `1.1.1.1, 9.9.9.9` | up to 3 IPv4 DNS servers pushed to clients. Empty pushes none |
 | `allow_client_to_client` | `false` | let clients reach each other's tunnel addresses |
 | `tun_offload` | `true` | let the kernel hand `vpns0` TCP packets of up to 64 KB, and join the clients' TCP segments before writing them. Fewer system calls per byte; clients see no difference. If the kernel refuses, the server uses a plain `vpns0` and logs a warning |
+| `udp_offload` | `true` | send each client's datagrams to the kernel in batches of up to 64 KB (UDP GSO), and take them back the same way (UDP GRO). The datagrams on the wire are the same; it only saves system calls and kernel work. Without kernel support (Linux 5.0 or later) the server logs a warning and sends them one by one |
 
 ### `[limits]`
 
