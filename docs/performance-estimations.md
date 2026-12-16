@@ -66,7 +66,7 @@ CPU is the share of one core. "UDP tunnel" and "TCP tunnel" mean the transport b
 
 ## How to read this
 
-- **The comparison is rough.** The link between the two namespaces carries about 10 Gbit/s on this laptop, and useless-vpn reaches it, so its real limit may be higher. WireGuard might hit the same limit on this machine too.
+- **The comparison is rough.** The WireGuard and OpenVPN ranges come from other machines. In useless-vpn's runs both processes used nearly a full core, so the CPU is the likely limit here, and a faster or slower machine would give different numbers.
 - **The remaining gap is the cost per packet.** WireGuard runs entirely in the kernel, so it never copies packets between the kernel and a program. useless-vpn still does, though in batches: up to 64 KB per system call with the offloads. That's why the gap shows only with small packets.
 - **One connection uses one core.** Each useless-vpn session runs on one worker thread, and both processes are near 100% CPU in every test. Kernel WireGuard spreads one connection's encryption over all cores, so it scales further on bigger machines.
 - **Speed isn't everything.** WireGuard and OpenVPN have years of security review and run on many platforms. useless-vpn is Linux-only and hasn't been reviewed.
