@@ -12,6 +12,7 @@
 #include "vpn/buffer.hpp"
 #include "vpn/error.hpp"
 #include "vpn/loop/uv.hpp"
+#include "vpn/os/udp_io.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/unique_fd.hpp"
 
@@ -19,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <netinet/in.h>
 #include <span>
 #include <vector>
@@ -100,6 +102,8 @@ class UdpTransport
 public:
 	/** A datagram from the server, in a pool buffer. */
 	using Received = std::function<void(BufferPtr datagram)>;
+	/** The datagrams of one read are all handled. */
+	using BurstDone = std::function<void()>;
 
 	/**
 	 * @param loop The network thread's loop. Must outlive the transport.
@@ -114,9 +118,14 @@ public:
 	 * @brief Opens the socket, connects it to the server and starts reading.
 	 * @param server Server address and UDP port.
 	 * @param on_received Called for every datagram.
-	 * @return Err::ok; Err::invalid when already open; Err::io when a system call fails.
+	 * @param on_burst_done Called after the datagrams of each read, and after every IO_BATCH of a
+	 *        bigger GRO read, unless the transport closed meanwhile. May be empty.
+	 * @param offload Use UDP GSO and GRO when the kernel has them (vpn/os/udp_io.hpp).
+	 * @return Err::ok; Err::invalid when already open; Err::io when a system call fails;
+	 *         Err::no_memory without the GRO read buffers.
 	 */
-	Err open(const sockaddr_in& server, Received on_received);
+	Err open(const sockaddr_in& server, Received on_received, BurstDone on_burst_done = {},
+	         bool offload = false);
 
 	/**
 	 * @brief Queues a datagram for the next flush(). A full batch is sent at once.
@@ -136,14 +145,24 @@ public:
 	/** @return Datagrams dropped: not sent, or truncated on receive. */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
+	/** @return Whether datagrams are sent with UDP GSO and received with UDP GRO. */
+	[[nodiscard]] bool offload() const noexcept;
+
 private:
 	void read_burst() noexcept;
+	/** @return false once the transport closed. @p count: datagrams received so far. */
+	bool deliver(BufferPtr datagram, std::size_t count) noexcept;
+	void burst_done() noexcept;
 
 	loop::EventLoop& loop_;
 	BufferPool& pool_;
 	UniqueFd fd_;
 	loop::HandlePtr<uv_poll_t> poll_;
 	Received on_received_;
+	BurstDone on_burst_done_;
+	os::UdpSender sender_{ false };
+	std::unique_ptr<os::UdpReceiver> receiver_;
+	bool gro_ = false;
 	std::array<BufferPtr, proto::IO_BATCH> queued_;
 	std::size_t queued_count_ = 0;
 	std::uint64_t dropped_ = 0;

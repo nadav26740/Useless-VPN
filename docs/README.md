@@ -29,4 +29,4 @@ The bundle carries the server's host key, so the first connect needs no fingerpr
 
 ## Status
 
-The client and the server are implemented and pass their unit tests. **Nobody has run them together, or as root, yet**: the loopback and end-to-end tests are stage 5 in `SRD/TODO.md`. Expect rough edges on a real host. Run with `-v` and keep the log when something fails.
+The client and the server are implemented and pass their unit tests. They also pass the end-to-end tests, which run them together as root in network namespaces on one machine: cleanup, crash recovery, the kill switch, NAT and user management. **They haven't been tested between real hosts yet**, and the rest of the full tests (stage 5 in `SRD/TODO.md`) is still open. Expect rough edges on a real host. Run with `-v` and keep the log when something fails.

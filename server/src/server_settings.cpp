@@ -147,6 +147,10 @@ const std::array KEYS{
 	Key{ "network", "allow_client_to_client",
 	     [](ServerSettings& s, const std::string& v)
 	     { return boolean(s.allow_client_to_client, v); } },
+	Key{ "network", "tun_offload",
+	     [](ServerSettings& s, const std::string& v) { return boolean(s.tun_offload, v); } },
+	Key{ "network", "udp_offload",
+	     [](ServerSettings& s, const std::string& v) { return boolean(s.udp_offload, v); } },
 	Key{ "limits", "handshakes_in_progress",
 	     [](ServerSettings& s, const std::string& v)
 	     { return number(s.handshakes_in_progress, v, 1, MAX_LIMIT); } },

@@ -2,12 +2,16 @@
 // with its own empty network namespace, so nothing here can touch the machine's real network.
 
 #include "netns_util.hpp"
+#include "tcp_util.hpp"
 #include "test_main.hpp"
+#include "vpn/offload.hpp"
 #include "vpn/os/netlink.hpp"
 #include "vpn/os/nft.hpp"
 #include "vpn/os/privilege.hpp"
 #include "vpn/os/sysctl.hpp"
 #include "vpn/os/tun.hpp"
+#include "vpn/os/tun_io.hpp"
+#include "vpn/os/udp_io.hpp"
 
 #include <arpa/inet.h>
 #include <cstring>
@@ -18,6 +22,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -117,6 +122,112 @@ void tun_queues()
 	ASSERT_TRUE(!open_tun({ .name = "vpnt0", .multi_queue = true, .exclusive = true }, error));
 	ASSERT_EQ(std::string("can't open TUN device vpnt0: Device or resource busy"), error);
 	ASSERT_TRUE(!open_tun({ .name = "vpnt0" }, error));
+}
+
+/** @return A bound UDP socket on an address of this namespace. Reads wait at most a second. */
+UniqueFd udp_on(const char* ip, std::uint16_t port)
+{
+	UniqueFd fd(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+	sockaddr_in address = {};
+	const timeval second{ 1, 0 };
+
+	address.sin_family = AF_INET;
+	address.sin_port = htons(port);
+	ASSERT_EQ(1, ::inet_pton(AF_INET, ip, &address.sin_addr));
+	ASSERT_EQ(0, ::bind(fd.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)));
+	ASSERT_EQ(0, ::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &second, sizeof(second)));
+	return fd;
+}
+
+/** @brief The kernel takes joined datagrams apart for a socket, and reads out a UDP super-packet. */
+void udp_offloads(int queue, int other_queue)
+{
+	constexpr std::size_t PAYLOAD = 500;
+	std::string error;
+	ok(netlink::add_address("vpnt1", "8.8.8.8/32", error), error);
+	ok(netlink::add_route({ .destination = "10.8.0.2/32", .interface = "vpnt1" }, error), error);
+	const UniqueFd socket = udp_on("8.8.8.8", 443);
+
+	// 10.8.0.2:40000 -> 8.8.8.8:443, three datagrams in one write.
+	offload::Coalescer coalescer;
+	for (std::uint16_t i = 0; 3 > i; ++i)
+	{
+		ASSERT_TRUE(coalescer.add(test::udp::datagram({ .id = static_cast<std::uint16_t>(7 + i),
+		                                                .payload = PAYLOAD,
+		                                                .fill = static_cast<std::uint8_t>(i) })));
+	}
+	const std::span<const std::uint8_t> joined = coalescer.finish();
+	ASSERT_EQ(static_cast<ssize_t>(joined.size()), ::write(queue, joined.data(), joined.size()));
+	std::array<std::uint8_t, 4096> data{};
+	for (std::uint8_t i = 0; 3 > i; ++i)
+	{
+		ASSERT_EQ(static_cast<ssize_t>(PAYLOAD), ::recv(socket.get(), data.data(), data.size(), 0));
+		ASSERT_EQ(i, data[0]);
+	}
+
+	// The other way: one send with UDP_SEGMENT comes out of the queue as one super-packet.
+	UdpSender sender(true);
+	sockaddr_in peer = {};
+	peer.sin_family = AF_INET;
+	peer.sin_port = htons(40000);
+	ASSERT_EQ(1, ::inet_pton(AF_INET, "10.8.0.2", &peer.sin_addr));
+	const std::array<std::uint8_t, PAYLOAD> payload{};
+	const std::array<OutDatagram, 3> out{ { { payload, &peer }, { payload, &peer }, { payload, &peer } } };
+	ASSERT_EQ(0U, sender.send(socket.get(), out));
+
+	BufferPool pool(16);
+	std::vector<std::size_t> sizes;
+	TunReader reader(pool, true,
+	                 [&sizes](BufferPtr packet)
+	                 {
+		                 if (PAYLOAD + 28 == packet->data().size()) // not the kernel's own packets
+		                 {
+			                 ASSERT_TRUE(offload::checksums_valid(packet->data()));
+			                 sizes.push_back(packet->data().size());
+		                 }
+		                 return true;
+	                 });
+	ASSERT_EQ(Err::ok, reader.read_burst(queue)); // the kernel chooses the queue
+	ASSERT_EQ(Err::ok, reader.read_burst(other_queue));
+	ASSERT_EQ(3U, sizes.size());
+	ASSERT_EQ(0U, reader.dropped());
+}
+
+/** The kernel takes the virtio-net headers that ClientReceiver writes. */
+void tun_offloads()
+{
+	std::string error;
+	const Tun queue =
+	    open_or_fail({ .name = "vpnt1", .multi_queue = true, .exclusive = true, .vnet_header = true });
+
+	ok(enable_tun_offload(queue.fd.get(), error), error);
+	const bool udp = error.empty();
+	const Tun second =
+	    open_or_fail({ .name = "vpnt1", .multi_queue = true, .vnet_header = true });
+	ok(netlink::set_link_up("vpnt1", 1400, error), error);
+
+	// Three segments joined into one write, and one segment alone after an empty header.
+	offload::Coalescer coalescer;
+	for (std::uint32_t i = 0; 3 > i; ++i)
+	{
+		ASSERT_TRUE(coalescer.add(test::tcp::segment(
+		    { .sequence = 1000 + i * 1000, .id = static_cast<std::uint16_t>(7 + i) })));
+	}
+	const std::span<const std::uint8_t> joined = coalescer.finish();
+	ASSERT_EQ(static_cast<ssize_t>(joined.size()),
+	          ::write(queue.fd.get(), joined.data(), joined.size()));
+
+	std::array<std::uint8_t, offload::VNET_HEADER_SIZE> none{};
+	std::vector<std::uint8_t> alone = test::tcp::segment({});
+	std::array<iovec, 2> parts{ { { none.data(), none.size() }, { alone.data(), alone.size() } } };
+	ASSERT_EQ(static_cast<ssize_t>(none.size() + alone.size()),
+	          ::writev(second.fd.get(), parts.data(), static_cast<int>(parts.size())));
+	if (!udp)
+	{
+		std::cerr << "  UDP part left out: " << error << "\n";
+		return;
+	}
+	udp_offloads(queue.fd.get(), second.fd.get());
 }
 
 void links()
@@ -272,6 +383,11 @@ void privilege_drop()
 TEST(tun_queues)
 {
 	in_private_network(tun_queues);
+}
+
+TEST(tun_offloads)
+{
+	in_private_network(tun_offloads);
 }
 
 TEST(links)

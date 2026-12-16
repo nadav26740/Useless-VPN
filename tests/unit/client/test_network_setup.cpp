@@ -9,6 +9,7 @@
 #include "vpn/os/privilege.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -31,6 +32,7 @@ public:
 	// The machine
 	bool tun_exists = false;
 	bool tun_up = false;
+	bool vnet = false; // opened with IFF_VNET_HDR
 	std::uint32_t mtu = 0;
 	std::set<std::string> addresses;
 	std::set<std::string> routes;
@@ -52,13 +54,23 @@ public:
 	}
 
 	// ITunDevice
-	Err open(const std::string& name, std::string& error) override
+	Err open(const std::string& name, bool vnet_header, std::string& error) override
 	{
 		if (failing("open " + name, error))
 		{
 			return Err::io;
 		}
 		tun_exists = true;
+		vnet = vnet_header;
+		return Err::ok;
+	}
+
+	Err enable_offload(std::string& error) override
+	{
+		if (failing("enable_offload", error) || !tun_exists || !vnet)
+		{
+			return Err::io;
+		}
 		return Err::ok;
 	}
 
@@ -238,6 +250,7 @@ private:
 	{
 		tun_exists = false;
 		tun_up = false;
+		vnet = false;
 		addresses.clear();
 		std::erase_if(routes, [](const std::string& route) { return route.ends_with(" dev tun0"); });
 	}
@@ -421,6 +434,57 @@ TEST(a_failed_undo_stays_recorded_for_later)
 	m.expect_clean();
 }
 
+TEST(tun0_gets_tcp_offloads_unless_the_setting_or_the_kernel_says_no)
+{
+	{
+		Machine m;
+
+		ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+		ASSERT_TRUE(m.system.vnet);
+		ASSERT_TRUE(m.setup.tun_offload());
+		ASSERT_TRUE(m.setup.offload_error().empty());
+		ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+		ASSERT_TRUE(!m.setup.tun_offload());
+		m.expect_clean();
+	}
+	{
+		Machine m;
+
+		m.settings.tun_offload = false;
+		ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+		ASSERT_TRUE(!m.system.vnet);
+		ASSERT_TRUE(!m.setup.tun_offload());
+		ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+		m.expect_clean();
+	}
+	{
+		Machine m;
+
+		m.system.fail_on = "enable_offload";
+		ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+		ASSERT_TRUE(!m.system.vnet); // opened again, plain
+		ASSERT_TRUE(m.system.tun_up);
+		ASSERT_TRUE(!m.setup.tun_offload());
+		ASSERT_TRUE("enable_offload failed" == m.setup.offload_error());
+		ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+		m.expect_clean();
+	}
+}
+
+TEST(a_kept_tunnel_keeps_its_offloads)
+{
+	Machine m;
+
+	m.settings.kill_switch = true;
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+	ASSERT_EQ(Err::ok, m.setup.teardown(true, m.error));
+	ASSERT_TRUE(m.setup.tun_offload());
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, m.config, m.error));
+	ASSERT_TRUE(m.setup.tun_offload() && m.system.vnet);
+	ASSERT_EQ(Err::ok, m.setup.teardown(false, m.error));
+	m.expect_clean();
+}
+
 TEST(the_kill_switch_keeps_the_tunnel_across_a_reconnect)
 {
 	Machine m;
@@ -567,6 +631,42 @@ TEST(dns_never_restores_an_old_backup)
 	os::StateFile fresh(dir.file("fresh"));
 	ASSERT_EQ(Err::io, dns.apply(std::vector<TunConfig::Ip4>{ { 1, 1, 1, 1 } }, fresh, error));
 	ASSERT_TRUE(fresh.entries().empty()); // nothing recorded for a missing resolv.conf
+}
+
+TEST(dns_is_restored_from_another_filesystem)
+{
+	const std::filesystem::path other = "/dev/shm";
+	struct stat here = {};
+	struct stat there = {};
+	const test::TempDir etc;
+
+	if (0 != ::stat(etc.file("").c_str(), &here) || 0 != ::stat(other.c_str(), &there) ||
+	    here.st_dev == there.st_dev || 0 != ::access(other.c_str(), W_OK))
+	{
+		SKIP("needs a writable /dev/shm on another filesystem than the temporary folder");
+	}
+	const test::TempDir var(other);
+	const std::string resolv = etc.file("resolv.conf");
+	const std::string backup = var.file("resolv.conf.bak");
+	ResolvConfDns dns(resolv, backup);
+	os::StateFile state(var.file("state"));
+	std::string error;
+	const std::vector<TunConfig::Ip4> servers{ { 10, 8, 0, 1 } };
+
+	test::write_text(resolv, ORIGINAL_DNS, 0640);
+	ASSERT_EQ(Err::ok, dns.apply(servers, state, error));
+	ASSERT_TRUE(resolv_conf_text(servers) == test::read_text(resolv));
+	ASSERT_EQ(Err::ok, dns.restore(state, error));
+	ASSERT_EQ(std::string(ORIGINAL_DNS), test::read_text(resolv));
+	ASSERT_EQ(0, ::stat(resolv.c_str(), &here));
+	ASSERT_EQ(0640U, here.st_mode & 0777U);
+	ASSERT_TRUE(!std::filesystem::exists(backup));
+	ASSERT_TRUE(!std::filesystem::exists(resolv + ".vpn-new"));
+
+	// Twice is fine, and it doesn't undo a change made since.
+	test::write_text(resolv, "nameserver 192.168.1.2\n");
+	ASSERT_EQ(Err::ok, dns.restore(state, error));
+	ASSERT_TRUE("nameserver 192.168.1.2\n" == test::read_text(resolv));
 }
 
 TEST(privileges_are_checked_at_startup)

@@ -156,7 +156,8 @@ UdpTransport::UdpTransport(loop::EventLoop& loop, BufferPool& pool) : loop_(loop
 {
 }
 
-Err UdpTransport::open(const sockaddr_in& server, Received on_received)
+Err UdpTransport::open(const sockaddr_in& server, Received on_received, BurstDone on_burst_done,
+                       bool offload)
 {
 	if (fd_)
 	{
@@ -169,11 +170,24 @@ Err UdpTransport::open(const sockaddr_in& server, Received on_received)
 		return Err::io;
 	}
 	const int raw = fd.get();
+	const bool gro = offload && os::enable_udp_gro(raw);
 
+	try
+	{
+		receiver_ = std::make_unique<os::UdpReceiver>(
+		    pool_, gro,
+		    [this, delivered = std::size_t{ 0 }](BufferPtr datagram, const sockaddr_in&) mutable
+		    { return deliver(std::move(datagram), ++delivered); });
+	}
+	catch (const std::bad_alloc&)
+	{
+		return Err::no_memory;
+	}
 	poll_ = loop::make_handle<uv_poll_t>([this, raw](uv_poll_t* poll)
 	                                     { return uv_poll_init(loop_.get(), poll, raw); });
 	if (nullptr == poll_)
 	{
+		receiver_.reset();
 		return Err::io;
 	}
 	poll_->data = this;
@@ -182,61 +196,64 @@ Err UdpTransport::open(const sockaddr_in& server, Received on_received)
 	                       { static_cast<UdpTransport*>(poll->data)->read_burst(); }))
 	{
 		poll_.reset();
+		receiver_.reset();
 		return Err::io;
 	}
 	fd_ = std::move(fd);
 	on_received_ = std::move(on_received);
+	on_burst_done_ = std::move(on_burst_done);
+	sender_ = os::UdpSender(offload && os::udp_gso_supported(raw));
+	gro_ = gro;
 	return Err::ok;
 }
 
-/** @brief Reads up to IO_BATCH datagrams with one recvmmsg. */
+bool UdpTransport::deliver(BufferPtr datagram, std::size_t count) noexcept
+{
+	try
+	{
+		on_received_(std::move(datagram));
+	}
+	catch (...)
+	{
+		++dropped_; // nothing may leave a libuv callback
+	}
+	// A GRO read can be hundreds of datagrams: what they made goes out every IO_BATCH.
+	if (nullptr != poll_ && 0 == count % proto::IO_BATCH)
+	{
+		burst_done();
+	}
+	return nullptr != poll_;
+}
+
+void UdpTransport::burst_done() noexcept
+{
+	if (nullptr == poll_ || !on_burst_done_)
+	{
+		return;
+	}
+	try
+	{
+		on_burst_done_();
+	}
+	catch (...)
+	{
+		++dropped_; // nothing may leave a libuv callback
+	}
+}
+
+/** @brief Reads about IO_BATCH datagrams with one recvmmsg. */
 void UdpTransport::read_burst() noexcept
 {
-	std::array<BufferPtr, proto::IO_BATCH> buffers;
-	std::array<iovec, proto::IO_BATCH> parts{};
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
-	std::size_t count = 0;
-
-	for (; buffers.size() > count; ++count)
+	try
 	{
-		buffers[count] = pool_.acquire();
-		if (nullptr == buffers[count])
+		if (0 < receiver_->read_burst(fd_.get()))
 		{
-			break;
+			burst_done();
 		}
-		const std::span<std::uint8_t> room = buffers[count]->tailroom();
-
-		parts[count] = { room.data(), room.size() };
-		messages[count].msg_hdr.msg_iov = &parts[count];
-		messages[count].msg_hdr.msg_iovlen = 1;
 	}
-	if (0 == count)
+	catch (...)
 	{
-		return; // every buffer is in use: read again on the next wakeup
-	}
-	// ECONNREFUSED after an ICMP error is ignored: liveness notices a dead channel.
-	const int received =
-	    ::recvmmsg(fd_.get(), messages.data(), static_cast<unsigned>(count), MSG_DONTWAIT, nullptr);
-
-	for (int i = 0; received > i && nullptr != poll_; ++i)
-	{
-		const mmsghdr& message = messages[static_cast<std::size_t>(i)];
-		BufferPtr& buffer = buffers[static_cast<std::size_t>(i)];
-
-		if (0 != (message.msg_hdr.msg_flags & MSG_TRUNC))
-		{
-			++dropped_;
-			continue;
-		}
-		(void)buffer->append(message.msg_len);
-		try
-		{
-			on_received_(std::move(buffer));
-		}
-		catch (...)
-		{
-			++dropped_;
-		}
+		++dropped_; // the sink catches its own; this is only for safety
 	}
 }
 
@@ -257,35 +274,19 @@ void UdpTransport::queue(BufferPtr datagram) noexcept
 
 void UdpTransport::flush() noexcept
 {
-	std::array<iovec, proto::IO_BATCH> parts{};
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
+	// The client flushes after every datagram it receives, so an empty queue must cost nothing.
+	if (0 == queued_count_)
+	{
+		return;
+	}
+	std::array<os::OutDatagram, proto::IO_BATCH> out;
 
 	for (std::size_t i = 0; queued_count_ > i; ++i)
 	{
-		const std::span<std::uint8_t> bytes = queued_[i]->data();
-
-		parts[i] = { bytes.data(), bytes.size() };
-		messages[i].msg_hdr.msg_iov = &parts[i];
-		messages[i].msg_hdr.msg_iovlen = 1;
+		out[i] = { queued_[i]->data(), nullptr };
 	}
-	std::size_t sent = 0;
-
-	while (queued_count_ > sent)
-	{
-		const int result = ::sendmmsg(fd_.get(), messages.data() + sent,
-		                              static_cast<unsigned>(queued_count_ - sent), 0);
-
-		if (0 > result && EINTR == errno)
-		{
-			continue;
-		}
-		if (0 >= result)
-		{
-			break; // EAGAIN or an error: the rest is dropped
-		}
-		sent += static_cast<std::size_t>(result);
-	}
-	dropped_ += queued_count_ - sent;
+	// EAGAIN or an error drops the rest.
+	dropped_ += sender_.send(fd_.get(), std::span(out).first(queued_count_));
 	for (std::size_t i = 0; queued_count_ > i; ++i)
 	{
 		queued_[i].reset();
@@ -301,6 +302,11 @@ void UdpTransport::close() noexcept
 	}
 	queued_count_ = 0;
 	poll_.reset(); // stops polling before the fd closes
+	if (nullptr != receiver_)
+	{
+		dropped_ += receiver_->dropped(); // the count outlives the socket
+		receiver_.reset();
+	}
 	fd_.reset();
 }
 
@@ -311,7 +317,12 @@ bool UdpTransport::is_open() const noexcept
 
 std::uint64_t UdpTransport::dropped() const noexcept
 {
-	return dropped_;
+	return dropped_ + ((nullptr == receiver_) ? 0 : receiver_->dropped());
+}
+
+bool UdpTransport::offload() const noexcept
+{
+	return fd_ && sender_.gso() && gro_;
 }
 
 } // namespace vpn::client

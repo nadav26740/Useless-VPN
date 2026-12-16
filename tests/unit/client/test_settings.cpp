@@ -170,12 +170,14 @@ TEST(every_descriptor_is_unique_and_round_trips)
 		}
 		ASSERT_TRUE(!descriptor.needs_server || descriptor.runtime_mutable);
 	}
-	ASSERT_EQ(14U, names.size());
+	ASSERT_EQ(16U, names.size());
 	ASSERT_TRUE(nullptr == client::find_setting("server"));
 	ASSERT_TRUE(nullptr == client::find_setting("server.nope"));
 	ASSERT_TRUE(client::find_setting("tunnel.udp_enabled")->needs_server);
 	ASSERT_TRUE(!client::find_setting("tunnel.kill_switch")->needs_server);
 	ASSERT_TRUE(!client::find_setting("paths.state_file")->runtime_mutable);
+	ASSERT_TRUE(!client::find_setting("tunnel.tun_offload")->runtime_mutable); // tun0 is reopened
+	ASSERT_TRUE(!client::find_setting("tunnel.udp_offload")->runtime_mutable); // the socket stays open
 }
 
 TEST(the_manager_loads_and_reads_settings)

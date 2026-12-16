@@ -2,8 +2,8 @@
  * @file dns.hpp
  * @brief DNS through /etc/resolv.conf (SRD/docs/05-os-integration.md §4, §6).
  *
- * The state file's [dns] section says how to restore: `mode = file` renames `backup` back into place,
- * `mode = symlink` recreates the link to `symlink_target`. `mode` is recorded last, after what
+ * The state file's [dns] section says how to restore: `mode = file` copies `backup` back into place
+ * and deletes it, `mode = symlink` recreates the link to `symlink_target`. `mode` is recorded last, after what
  * restoring needs, so undoing it finds the rest still recorded.
  */
 #ifndef VPN_CLIENT_DNS_HPP
@@ -15,6 +15,7 @@
 
 #include <span>
 #include <string>
+#include <sys/types.h>
 
 namespace vpn::client
 {
@@ -70,7 +71,8 @@ public:
 
 private:
 	Err save_original(os::StateFile& state, std::string& error);
-	Err replace(const std::string& text, std::string& error) const;
+	Err replace(const std::string& text, mode_t mode, std::string& error) const;
+	Err restore_file(const std::string& backup, std::string& error) const;
 
 	std::string resolv_conf_;
 	std::string backup_;

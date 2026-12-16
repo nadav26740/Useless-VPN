@@ -24,6 +24,7 @@ class FakeSystem final : public IServerLinks, public INatTable
 {
 public:
 	bool link_exists = false;
+	bool vnet = false;
 	std::size_t queues_open = 0;
 	bool up = false;
 	std::uint32_t mtu = 0;
@@ -38,19 +39,30 @@ public:
 		return !link_exists && addresses.empty() && !nat;
 	}
 
-	Err open_queues(const std::string& name, std::size_t count, std::vector<UniqueFd>& queues,
-	                std::string& error) override
+	Err open_queues(const std::string& name, std::size_t count, bool vnet_header,
+	                std::vector<UniqueFd>& queues, std::string& error) override
 	{
 		if (failing("open_queues " + name, error) || link_exists)
 		{
 			return Err::io;
 		}
+		vnet = vnet_header;
 		for (std::size_t i = 0; count > i; ++i)
 		{
 			queues.emplace_back(::open("/dev/null", O_RDONLY | O_CLOEXEC));
 		}
 		link_exists = true;
 		queues_open = count;
+		return Err::ok;
+	}
+
+	Err enable_offload(int /*queue*/, std::string& error) override
+	{
+		if (failing("enable_offload", error))
+		{
+			link_exists = false; // the caller closes the queues, which deletes the device
+			return Err::io;
+		}
 		return Err::ok;
 	}
 
@@ -351,4 +363,38 @@ TEST(nat_rules_match_the_doc)
 	rules.subnet6 = std::array<std::uint8_t, 16>{ 0xFD, 0, 0, 8 };
 	text = nat_table_commands(rules);
 	ASSERT_TRUE(std::string::npos != text.find("ip6 saddr fd00:8::/64 oifname \"eth0\" masquerade"));
+}
+
+TEST(vpns0_gets_tcp_offloads_when_asked)
+{
+	Machine m;
+
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 2, server::Routing::on, m.error));
+	ASSERT_TRUE(m.system.vnet);
+	ASSERT_TRUE(m.setup.tun_offload());
+	ASSERT_TRUE(m.setup.offload_error().empty());
+	ASSERT_EQ(Err::ok, m.setup.teardown(m.error));
+	ASSERT_TRUE(!m.setup.tun_offload());
+
+	m.settings.tun_offload = false;
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 2, server::Routing::on, m.error));
+	ASSERT_TRUE(!m.system.vnet);
+	ASSERT_TRUE(!m.setup.tun_offload());
+	ASSERT_EQ(Err::ok, m.setup.teardown(m.error));
+	m.expect_clean();
+}
+
+TEST(a_kernel_without_offloads_gets_plain_queues)
+{
+	Machine m;
+
+	m.system.fail_on = "enable_offload";
+	ASSERT_EQ(Err::ok, m.setup.setup(m.settings, 2, server::Routing::on, m.error));
+	ASSERT_TRUE(!m.system.vnet);
+	ASSERT_TRUE(!m.setup.tun_offload());
+	ASSERT_TRUE("enable_offload failed" == m.setup.offload_error());
+	ASSERT_EQ(2U, m.setup.queue_fds().size());
+	ASSERT_TRUE(m.system.up);
+	ASSERT_EQ(Err::ok, m.setup.teardown(m.error));
+	m.expect_clean();
 }

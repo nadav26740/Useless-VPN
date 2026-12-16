@@ -147,6 +147,8 @@ private:
 	std::unique_ptr<SessionRegistry> registry_;
 	SocketGroup tcp_;
 	SocketGroup udp_;
+	bool udp_gso_ = false; // the UDP sockets send with UDP GSO
+	bool udp_gro_ = false; // every UDP socket has UDP_GRO
 	std::unique_ptr<AdminServer> admin_;
 
 	// Running.

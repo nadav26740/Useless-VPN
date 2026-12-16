@@ -37,8 +37,22 @@ public:
 	ITunDevice(const ITunDevice&) = delete;
 	ITunDevice& operator=(const ITunDevice&) = delete;
 
-	/** @brief Creates the device. It lives until destroy(). @return Err::ok or Err::io. */
-	virtual Err open(const std::string& name, std::string& error) = 0;
+	/**
+	 * @brief Creates the device. It lives until destroy().
+	 * @param name Device name.
+	 * @param vnet_header Open it with IFF_VNET_HDR: every read and write starts with a virtio-net
+	 *        header (vpn/offload.hpp).
+	 * @param error See above.
+	 * @return Err::ok or Err::io.
+	 */
+	virtual Err open(const std::string& name, bool vnet_header, std::string& error) = 0;
+
+	/**
+	 * @brief Turns on the offloads of a device opened with a virtio-net header.
+	 * @param error Says what is missing, also when only the UDP offloads are.
+	 * @return Err::ok, or Err::io when the kernel refuses them.
+	 */
+	virtual Err enable_offload(std::string& error) = 0;
 
 	/** @return The open device's descriptor, or -1. */
 	[[nodiscard]] virtual int fd() const noexcept = 0;
@@ -68,7 +82,8 @@ class LinuxTun final : public ITunDevice
 public:
 	LinuxTun() = default;
 
-	Err open(const std::string& name, std::string& error) override;
+	Err open(const std::string& name, bool vnet_header, std::string& error) override;
+	Err enable_offload(std::string& error) override;
 	[[nodiscard]] int fd() const noexcept override;
 	Err set_up(const std::string& name, std::uint32_t mtu, std::string& error) override;
 	Err add_address(const std::string& name, const std::string& address,
@@ -157,8 +172,15 @@ public:
 	/** @return tun0's descriptor while it's up, otherwise -1. */
 	[[nodiscard]] int tun_fd() const noexcept;
 
+	/** @return Whether tun0 is up with offloads (`tunnel.tun_offload`, SRD/docs/05 §2). */
+	[[nodiscard]] bool tun_offload() const noexcept;
+
+	/** @return Why tun0 lacks all offloads, or only UDP's, though the settings ask for them, or empty. */
+	[[nodiscard]] const std::string& offload_error() const noexcept;
+
 private:
 	Err update(const Settings& settings, const TunConfig& config, std::string& error);
+	Err open_tun(const std::string& tun, bool offload, std::string& error);
 	Err configure_tun(const TunConfig& config, std::string& error);
 	Err restore_tun_routes(std::string& error);
 	std::string ipv6_mode(const TunConfig& config);
@@ -170,6 +192,8 @@ private:
 	NetworkOs os_;
 	os::StateFile& state_;
 	bool active_ = false;
+	bool tun_offload_ = false;
+	std::string offload_error_;
 	TunConfig config_;
 };
 

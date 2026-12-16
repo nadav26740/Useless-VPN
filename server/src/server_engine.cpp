@@ -88,6 +88,7 @@ ServerEngine::ServerEngine(EngineSetup setup, EngineLinks links)
 	setup_.authorized.clear(); // the context has its own copy
 	control_.set_drop_heartbeats(setup_.test.drop_heartbeats);
 	sender_.set_logger(&links_.logger);
+	sender_.set_udp_gso(setup_.udp_gso);
 	context_.events.up = [this](const std::string& name, const TunConfig::Ip4& ip)
 	{ send_event(worker::SessionUp{ name, ip }); };
 	context_.events.down = [this](const std::string& name, ctrl::Code reason,
@@ -155,7 +156,8 @@ Err ServerEngine::start(std::string& reason)
 		}
 		tun_fd = echo_->worker_fd();
 	}
-	if (Err::ok != router_.start(loop_, tun_fd, on_fatal))
+	const bool offload = setup_.tun_offload && nullptr == echo_; // the echo stand-in is plain
+	if (Err::ok != router_.start(loop_, tun_fd, on_fatal, offload))
 	{
 		reason = "can't watch vpns0";
 		return Err::io;
@@ -163,7 +165,7 @@ Err ServerEngine::start(std::string& reason)
 	if (Err::ok != receiver_.start(loop_, setup_.udp_fd, tun_fd,
 	                               [this](DataSession& session, const ctrl::Message& message)
 	                               { control_.on_udp(session, message); },
-	                               on_fatal))
+	                               on_fatal, offload, setup_.udp_gro))
 	{
 		reason = "can't watch the UDP socket";
 		return Err::io;

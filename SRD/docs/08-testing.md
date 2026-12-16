@@ -29,6 +29,12 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_session_registry.cpp` | SessionRegistry | Same-key replacement across workers, `release` with an old generation is ignored, owner array follows, limits |
 | `test_rate_limit.cpp` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
 | `test_admin_proto.cpp` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
+| `test_offload.cpp` | `vpn/offload.hpp` | Checksums against a slow RFC 1071 reference, partial checksum completion, splitting like `tcp_gso_segment` (lengths, IDs, sequence, FIN/PSH/CWR), split(coalesce(x)) = x for IPv4 and IPv6, every field that must stop joining, bad checksums never joined, the 64 KB limit. The same for UDP datagrams, plus the ID rule with and without DF, no joining without a checksum, the limit of 64 datagrams |
+| `test_net_engine.cpp` (offload tests) | The client's tun0 with offloads | A super-packet from tun0 reaches the server as segments, and the server's segments of one TCP read reach tun0 in one write, over TCP and UDP |
+| `test_network_setup.cpp` (client and server) | Opening the TUN with offloads | Offloads by default, none when the setting is off, plain TUN when the kernel refuses (with the reason), a tun0 kept across a reconnect keeps them |
+| `test_tun_offload.cpp` | TunRouter and ClientReceiver with offloads, on a fake vpns0 that carries virtio-net headers | A super-packet reaches the client as segments, a partial checksum is completed, UFO and bad checksum positions are dropped, a UDP super-packet reaches the client as datagrams, TCP and UDP joined in one burst keep their order, a refused UDP write stops only UDP joining, a UDP burst and the TCP frames of one read become one write, other packets get an empty header, a refused write falls back to segments and stops joining |
+| `test_udp_io.cpp` | `os::UdpSender` and `os::UdpReceiver` on loopback | GSO runs arrive as the same datagrams with and without GRO, mixed sizes and peers keep their order, a refused GSO message goes one by one and GSO stops, more than a batch is sent in chunks |
+| `test_server_sender.cpp`, `test_server_session.cpp` (UDP offload tests) | ServerSender with GSO, ClientReceiver with GRO | A GSO burst reaches the client as separate sealed datagrams; 100 datagrams sent with GSO reach vpns0 through GRO in order, none dropped |
 | `test_privilege.cpp` | PrivilegeDropper (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
 
 ## 2. Integration test (no root): client network thread vs server engine on loopback
@@ -52,22 +58,26 @@ This works because tun0 sits behind `ITunDevice` and the server's side is behind
 4. Check each of these:
    - `vpnctl status` reaches `state=RUNNING` within 10 s.
    - `ping -c 3 10.8.0.1` succeeds in `vpn-cli`.
-   - With the server started with `--tun-ip6`/`--client-ip6`: `ping -6 -c 3 fd00:8::1` succeeds. Without them: `ip -6 route` shows the unreachable `::/1` and `8000::/1` routes.
+   - With `ipv6_enabled = true` in the server's config: `ping -6 -c 3 fd00:8::1` succeeds. With `false`: `ip -6 route` shows the unreachable `::/1` and `8000::/1` routes.
    - `ip route` in `vpn-cli` shows the def1 routes and the server host route.
    - `vpnctl set tunnel.udp_enabled true` → `OK`, and `status` shows `transport=udp`. `ping` still works.
    - Kill the server and check `EVENT reconnect` appears, then restart it and check RUNNING again.
    - With `kill_switch = true`: while the server is down, traffic to 10.99.0.1:80 is blocked.
-   - Send SIGTERM to the client: `ip route`, `/etc/resolv.conf` (inside the netns, via `ip netns exec` with a bind-mounted resolv.conf) and `nft list ruleset` are identical to the snapshot taken before the start.
+   - Send SIGTERM to the client: `ip route`, `/etc/resolv.conf` and `nft list ruleset` are identical to the snapshot taken before the start.
    - Crash recovery: `kill -9` the client and start it again. The state file is replayed and the routes are restored.
    - Change the host key on the server → the client exits 1 with `HOST KEY CHANGED`.
 5. Delete the namespaces on exit (with a `trap`).
 
+The client runs in its own mount namespace with a small private folder mounted over `/etc`, so the host's `/etc/resolv.conf` is never touched. Mounting only `resolv.conf` can't work: the client replaces the file with a rename, which fails on a mount point. The state folder is outside that mount, as on a host with a separate `/var`.
+
+Both scripts raise `handshakes_per_ip` to 100, because they reconnect more often than the default allows. They share `tests/e2e/lib.sh`.
+
 ### Server end to end (`tests/e2e/run_server.sh`, root)
 
-Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vpn-net` ("internet": 10.98.0.1 with a simple HTTP or ICMP target). `vpn-srv` routes to `vpn-net` through its egress veth.
+Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vpn-net` ("internet": 10.98.0.1 with a UDP echo server that reports the source address it sees). `vpn-srv` routes to `vpn-net` through its egress veth.
 
 - Both clients reach RUNNING. `vpnserverctl sessions` lists 2 rows with distinct tunnel IPs.
-- `ping 10.98.0.1` from each client succeeds. Inside `vpn-net`, a capture shows the source as the server's egress address (NAT works).
+- `ping 10.98.0.1` from each client succeeds. The echo server in `vpn-net` sees the server's egress address as the source (NAT works).
 - Client 1 pinging client 2's tunnel IP fails. Restart the server with `allow_client_to_client = true` and it succeeds.
 - A spoofed packet from client 1 (raw socket, source = client 2's IP) never reaches `vpn-net`, and the server's dropped counter increases.
 - Kill client 1 with `kill -9` and restart it within 5 min → same tunnel IP (lease).
@@ -80,4 +90,13 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - The build has zero warnings with the flags in `CMakeLists.txt`, and `clang-tidy` is clean.
 - `ctest` passes in a Debug build with ASan and UBSan.
 - `valgrind --leak-check=full` shows no leaks for the unit tests (Release build, sanitizers off).
-- Fuzz targets in `tests/fuzz` cover every parser of untrusted input.
+- Fuzz targets in `tests/fuzz` cover every parser of untrusted input. `fuzz_offload` covers the virtio-net header, the splitter and the coalescer: every segment it splits has right checksums, and whatever is joined splits back into the same segments.
+
+## 5. Benchmarks and profiling (`tests/bench`, not run by `ctest`)
+
+Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no sanitizers. `tests/bench/README.md` has the commands.
+
+- `bench_data_path` (no root): the real client and server data-path modules on one loop, joined by loopback UDP or TCP, with `SOCK_SEQPACKET` pairs as TUN devices. Modes `udp`, `tcp` and `crypto` (seal and open only). `--offload server|client|both` gives that side's TUN offloads: the packets are segments of one TCP flow, written as super-packets where the side has offloads. `--inner udp|udp-gso` makes them datagrams of one UDP flow, sent one by one or as super-packets. It reports packets per second and nanoseconds per packet. It is the input for `perf`, callgrind and `strace -c`.
+- `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
+
+A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.

@@ -108,6 +108,12 @@ const std::array DESCRIPTORS{
 	SettingDescriptor{ "tunnel", "kill_switch", false, true, false,
 	                   [](Settings& s, std::string_view v) { return boolean(s.kill_switch, v); },
 	                   [](const Settings& s) { return bool_text(s.kill_switch); } },
+	SettingDescriptor{ "tunnel", "tun_offload", false, false, false,
+	                   [](Settings& s, std::string_view v) { return boolean(s.tun_offload, v); },
+	                   [](const Settings& s) { return bool_text(s.tun_offload); } },
+	SettingDescriptor{ "tunnel", "udp_offload", false, false, false,
+	                   [](Settings& s, std::string_view v) { return boolean(s.udp_offload, v); },
+	                   [](const Settings& s) { return bool_text(s.udp_offload); } },
 	SettingDescriptor{ "tunnel", "udp_silent_drop", false, true, false,
 	                   [](Settings& s, std::string_view v)
 	                   { return boolean(s.udp_silent_drop, v); },

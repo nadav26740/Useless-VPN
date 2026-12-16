@@ -99,9 +99,11 @@ public:
 	/**
 	 * @brief Starts forwarding IP packets.
 	 * @param tun_fd tun0, lent by main until the session is destroyed.
-	 * @return Err::ok; Err::invalid when the session isn't running; Err::io when libuv fails.
+	 * @param tun_offload tun0 has offloads (vpn/offload.hpp).
+	 * @return Err::ok; Err::invalid when the session isn't running; Err::io when libuv fails;
+	 *         Err::no_memory without the 64 KB offload buffers.
 	 */
-	Err start_data(int tun_fd);
+	Err start_data(int tun_fd, bool tun_offload);
 
 	/**
 	 * @brief Changes `tunnel.udp_enabled`. setting_result() follows, maybe at once.
@@ -156,6 +158,8 @@ private:
 	Err open_udp();
 	void on_phase_timeout() noexcept;
 	void flush() noexcept;
+	/** @brief With offloads, writes the packets joined for tun0. A write error is fatal. */
+	void flush_tun() noexcept;
 	void end(bool send_close, ctrl::Code reason) noexcept;
 	void lose(std::string_view reason) noexcept;
 	void fail(std::string_view reason) noexcept;

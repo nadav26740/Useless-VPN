@@ -279,7 +279,8 @@ struct Worker
 	std::vector<std::pair<std::string, ctrl::Code>> downs;
 	std::vector<server::SessionPlace> replaced;
 
-	explicit Worker(const server::RegistryLimits& limits = {}, bool udp_available = true)
+	explicit Worker(const server::RegistryLimits& limits = {}, bool udp_available = true,
+	                bool udp_gro = false)
 	    : registry(limits),
 	      router(0, { SUBNET, SUBNET6 }, registry.owners(), table, pool, sender,
 	             [](std::uint8_t /*worker*/, std::span<const std::uint8_t> /*packet*/)
@@ -297,11 +298,12 @@ struct Worker
 		tun.reset(ends[0]);
 		internet.reset(ends[1]);
 		EXPECT_EQ(Err::ok, router.start(loop, tun.get(), [](const char* /*why*/) {}));
+		EXPECT_TRUE(!udp_gro || os::enable_udp_gro(udp.get()));
 		EXPECT_EQ(Err::ok, receiver.start(
 		                       loop, udp.get(), tun.get(),
 		                       [this](server::DataSession& session, const ctrl::Message& message)
 		                       { control.on_udp(session, message); },
-		                       [](const char* /*why*/) {}));
+		                       [](const char* /*why*/) {}, false, udp_gro));
 		context.events.up = [this](const std::string& name, const TunConfig::Ip4& /*ip*/)
 		{ ups.push_back(name); };
 		context.events.down =
@@ -604,6 +606,57 @@ TEST(udp_probe_gets_a_pong)
 	ASSERT_TRUE(PacketKind::control == kind);
 	ASSERT_EQ(Err::ok, ctrl::decode(reply.data(), message));
 	ASSERT_EQ(0x1122334455667788U, std::get<ctrl::UdpProbePong>(message.body).nonce);
+}
+
+TEST(a_gso_burst_of_datagrams_reaches_vpns0_through_gro_in_order)
+{
+	Worker worker({}, true, true);
+	auto alice = worker.peer(1);
+
+	ASSERT_TRUE(worker.log_in(*alice));
+	alice->send({ 2, ctrl::UdpRegister{} });
+	ASSERT_TRUE(worker.run_until(
+	    [&] { return nullptr != alice->reply(2, ctrl::Type::udp_register_ack); }, { alice.get() }));
+	crypto::SecretKey exporter;
+	SessionKeys keys(Role::client);
+	PacketCodec codec(keys);
+	sockaddr_in address{};
+	const UniqueFd socket = udp_socket(address);
+	std::vector<Bytes> sent;
+	std::vector<std::unique_ptr<PacketBuffer>> sealed;
+	std::vector<os::OutDatagram> out;
+
+	ASSERT_EQ(Err::ok, alice->tls->take_udp_secret(exporter));
+	ASSERT_EQ(Err::ok, keys.install_initial(exporter));
+	for (std::uint8_t mark = 0; 100 > mark; ++mark)
+	{
+		// More than IO_BATCH datagrams of one size: the kernel joins them into few reads.
+		sent.push_back(ipv4(CLIENT_IP, INTERNET, mark));
+		sealed.push_back(std::make_unique<PacketBuffer>());
+		std::ranges::copy(sent.back(), sealed.back()->append(sent.back().size()));
+		ASSERT_EQ(Err::ok, codec.seal(*sealed.back(), PacketKind::tunnel));
+		ASSERT_EQ(Err::ok, push_session_id(*sealed.back(), alice->config()->session_id));
+		out.push_back({ sealed.back()->data(), &worker.udp_address });
+	}
+	os::UdpSender sender(true);
+
+	ASSERT_EQ(0U, sender.send(socket.get(), out));
+	ASSERT_TRUE(sender.gso());
+	std::vector<Bytes> arrived;
+
+	ASSERT_TRUE(worker.run_until(
+	    [&]
+	    {
+		    for (Bytes packet = receive(worker.internet.get(), 0); !packet.empty();
+		         packet = receive(worker.internet.get(), 0))
+		    {
+			    arrived.push_back(std::move(packet));
+		    }
+		    return sent.size() == arrived.size();
+	    },
+	    { alice.get() }));
+	ASSERT_TRUE(sent == arrived);
+	ASSERT_EQ(0U, worker.receiver.dropped());
 }
 
 TEST(data_frames_reach_vpns0_and_come_back)

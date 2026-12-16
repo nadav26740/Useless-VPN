@@ -17,6 +17,8 @@ dns_servers =                   ; comma separated IPv4 list; empty = use DNS pus
 kill_switch = false
 udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
+tun_offload = true                ; TCP and UDP offloads on tun0, if the kernel has them
+udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the kernel has them
 
 [logging]
 level = info                    ; error | warn | info | debug
@@ -50,11 +52,13 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `ne
 | tunnel.kill_switch | bool | false | yes | no (main enables or disables the nftables table) |
 | tunnel.udp_silent_drop | bool | true | yes | no (forwarded to the network thread) |
 | tunnel.rekey_interval_s | 60–3600 | 300 | yes | no (client-only, forwarded to the network thread) |
+| tunnel.tun_offload | bool | true | no: tun0 is reopened, so edit the file and restart | |
+| tunnel.udp_offload | bool | true | no: the UDP socket stays open for the session, so edit the file and restart | |
 | logging.level | enum | info | yes | no |
 | logging.file | path or empty | empty | yes | no |
 | paths.* | path | as above | no | |
 
-**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
+**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload` and `tunnel.udp_offload`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
 
 ## 3. Key and trust files
 

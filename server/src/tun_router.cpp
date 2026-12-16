@@ -3,8 +3,7 @@
 #include "vpn/protocol.hpp"
 
 #include <algorithm>
-#include <cerrno>
-#include <unistd.h>
+#include <new>
 #include <utility>
 
 namespace vpn::server
@@ -63,8 +62,21 @@ TunRouter::TunRouter(std::uint8_t worker, const VpnNetwork& network, const SlotO
 {
 }
 
-Err TunRouter::start(loop::EventLoop& loop, int tun_fd, FatalHandler on_fatal)
+Err TunRouter::start(loop::EventLoop& loop, int tun_fd, FatalHandler on_fatal, bool tun_offload)
 {
+	try
+	{
+		reader_ = std::make_unique<os::TunReader>(pool_, tun_offload,
+		                                          [this](BufferPtr packet)
+		                                          {
+			                                          (void)route(std::move(packet));
+			                                          return nullptr != poll_;
+		                                          });
+	}
+	catch (const std::bad_alloc&)
+	{
+		return Err::no_memory;
+	}
 	poll_ = loop::make_handle<uv_poll_t>([&](uv_poll_t* poll)
 	                                     { return uv_poll_init(loop.get(), poll, tun_fd); });
 	if (nullptr == poll_)
@@ -148,39 +160,17 @@ const VpnNetwork& TunRouter::network() const noexcept
 
 std::uint64_t TunRouter::dropped() const noexcept
 {
-	return dropped_;
+	return dropped_ + ((nullptr == reader_) ? 0 : reader_->dropped());
 }
 
-/** @brief Reads up to IO_BATCH packets, routes them, then sends them in one go. */
+/** @brief Reads about IO_BATCH packets, routes them, then sends them in one go. */
 void TunRouter::read_burst() noexcept
 {
-	for (std::size_t i = 0; proto::IO_BATCH > i; ++i)
+	if (Err::ok != reader_->read_burst(tun_fd_))
 	{
-		BufferPtr buffer = pool_.acquire();
-
-		if (nullptr == buffer)
-		{
-			break; // every buffer waits to be sent: read again on the next wakeup
-		}
-		const std::span<std::uint8_t> room = buffer->tailroom();
-		const ssize_t size = ::read(tun_fd_, room.data(), room.size());
-
-		if (0 > size && EINTR == errno)
-		{
-			continue;
-		}
-		if (0 > size && EAGAIN != errno)
-		{
-			stop();
-			on_fatal_("vpns0 read error");
-			return;
-		}
-		if (0 >= size)
-		{
-			break;
-		}
-		(void)buffer->append(static_cast<std::size_t>(size));
-		(void)route(std::move(buffer));
+		stop();
+		on_fatal_("vpns0 read error");
+		return;
 	}
 	sender_.flush();
 }

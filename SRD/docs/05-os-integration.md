@@ -19,6 +19,7 @@ All of this lives behind interfaces (`SRD/client/uml/4-os.mermaid`): `ITunDevice
 - `open("/dev/net/tun", O_RDWR | O_NONBLOCK | O_CLOEXEC)`, then `ioctl(TUNSETIFF)` with name `tun0` and `IFF_TUN | IFF_NO_PI`.
 - Address via netlink `RTM_NEWADDR` (`IFA_LOCAL` + `IFA_ADDRESS`, prefix from TUN_CONFIG). MTU and up via `RTM_NEWLINK` (`IFLA_MTU`, `IFF_UP`).
 - Packets are raw IPv4 or IPv6 without a packet-information header. Reads and writes are one packet each. EAGAIN means stop for now: on a read, wait for the next readable event, and on a write, drop the packet.
+- With `tunnel.tun_offload = true` (default, decision C14), tun0 is opened with `IFF_VNET_HDR` too, and `TUNSETOFFLOAD` turns on `TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6 | TUN_F_TSO_ECN | TUN_F_USO4 | TUN_F_USO6`. Then every read and write starts with a 10-byte virtio-net header, and one read or write can carry a TCP or UDP packet of up to 64 KB (`03` §3). If the kernel refuses the UDP flags (before Linux 6.2), only the TCP ones are used, with a warning. If it refuses those too, tun0 is closed and opened again without offloads, and main logs a warning. A tun0 the kill switch keeps across a reconnect keeps its offloads.
 - The fd belongs to the main thread. The network thread only polls, reads and writes it between START_DATA and STOPPED.
 
 ## 3. Kill switch (`NftKillSwitch`, libnftables)

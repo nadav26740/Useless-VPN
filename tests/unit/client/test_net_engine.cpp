@@ -3,11 +3,13 @@
  * @brief The client's network thread against a fake server over loopback: login, host keys,
  *        transport choice, data, settings and STOP. Commands go through the real bridge.
  */
+#include "tcp_util.hpp"
 #include "test_main.hpp"
 #include "test_util.hpp"
 #include "vpn/client/net_engine.hpp"
 #include "vpn/framing.hpp"
 #include "vpn/keyfile.hpp"
+#include "vpn/offload.hpp"
 #include "vpn/unique_fd.hpp"
 
 #include <algorithm>
@@ -470,6 +472,52 @@ struct Client
 	}
 
 	/** @brief Waits for a packet on the fake tun0. @return It, or nothing. */
+	/**
+	 * @brief Reads tun0 with offloads until @p count segments came out.
+	 * @param messages Set to how many writes they came in.
+	 * @return The segments, in order, as the kernel would cut joined writes.
+	 */
+	std::vector<Bytes> tun_segments(FakeServer& server, std::size_t count, std::size_t& messages)
+	{
+		std::vector<Bytes> segments;
+
+		messages = 0;
+		(void)run_until(
+		    [&]
+		    {
+			    Bytes message(offload::VNET_HEADER_SIZE + offload::MAX_SUPER_READ);
+			    const ssize_t size = ::recv(internet.get(), message.data(), message.size(), 0);
+
+			    if (static_cast<ssize_t>(offload::VNET_HEADER_SIZE) >= size)
+			    {
+				    return false;
+			    }
+			    message.resize(static_cast<std::size_t>(size));
+			    ++messages;
+			    const auto header =
+			        offload::VnetHeader::read(std::span(message).first<offload::VNET_HEADER_SIZE>());
+			    const std::span<const std::uint8_t> packet =
+			        std::span(message).subspan(offload::VNET_HEADER_SIZE);
+
+			    if (offload::VnetHeader::GSO_NONE == header.gso_type)
+			    {
+				    segments.emplace_back(packet.begin(), packet.end());
+				    return count <= segments.size();
+			    }
+			    offload::GsoSplitter splitter;
+			    std::array<std::uint8_t, 2048> room{};
+
+			    EXPECT_EQ(Err::ok, splitter.start(header, packet));
+			    for (std::size_t got = 0; 0 != (got = splitter.next(room));)
+			    {
+				    segments.emplace_back(room.begin(), room.begin() + static_cast<std::ptrdiff_t>(got));
+			    }
+			    return count <= segments.size();
+		    },
+		    &server);
+		return segments;
+	}
+
 	Bytes tun_packet(FakeServer& server)
 	{
 		Bytes packet(4096);
@@ -791,4 +839,87 @@ TEST(a_quiet_server_gets_a_heartbeat)
 	ASSERT_TRUE(client.run_until([&] { return nullptr != server.find(ctrl::Type::heartbeat); },
 	                             &server));
 	ASSERT_TRUE(nullptr == client.event<net::ConnectionLost>()); // the PONG kept it alive
+}
+
+namespace
+{
+
+/** @return Consecutive TCP segments of one flow from the client's address (tests/tcp_util.hpp). */
+std::vector<Bytes> tcp_run(std::size_t count)
+{
+	std::vector<Bytes> segments;
+
+	for (std::size_t i = 0; count > i; ++i)
+	{
+		segments.push_back(test::tcp::segment({ .sequence = static_cast<std::uint32_t>(1000 + i * 1000),
+		                                        .id = static_cast<std::uint16_t>(7 + i),
+		                                        .fill = static_cast<std::uint8_t>(i * 1000) }));
+	}
+	return segments;
+}
+
+/** @return @p packet after a virtio-net header for a super-packet of 1000-byte segments. */
+Bytes super_packet_of(const Bytes& packet)
+{
+	Bytes message(offload::VNET_HEADER_SIZE + packet.size());
+
+	offload::VnetHeader{ 0, offload::VnetHeader::GSO_TCPV4, 52, 1000, 20, 16 }.write(
+	    std::span(message).first<offload::VNET_HEADER_SIZE>());
+	std::ranges::copy(packet, message.begin() + offload::VNET_HEADER_SIZE);
+	return message;
+}
+
+} // namespace
+
+TEST(tun0_offloads_work_both_ways_over_tcp)
+{
+	FakeServer server;
+	Client client;
+
+	ASSERT_TRUE(nullptr != client.establish(server, false));
+	client.send(net::StartData{ client.tun.get(), true });
+	client.settle(server);
+
+	// Up: a 3000-byte super-packet from the kernel reaches the server as 3 segments.
+	const Bytes super = super_packet_of(test::tcp::segment({ .payload = 3000 }));
+	ASSERT_EQ(static_cast<ssize_t>(super.size()),
+	          ::send(client.internet.get(), super.data(), super.size(), 0));
+	ASSERT_TRUE(client.run_until([&] { return 3 <= server.packets.size(); }, &server));
+	ASSERT_TRUE(tcp_run(3) == server.packets);
+
+	// Down: 3 segments in one TCP read reach tun0 in one write.
+	for (const Bytes& segment : tcp_run(3))
+	{
+		ASSERT_EQ(Err::ok, server.tls->write(frame_of(proto::FRAME_DATA, segment)));
+	}
+	server.flush();
+	std::size_t messages = 0;
+	ASSERT_TRUE(tcp_run(3) == client.tun_segments(server, 3, messages));
+	ASSERT_EQ(1U, messages);
+}
+
+TEST(tun0_offloads_work_both_ways_over_udp)
+{
+	FakeServer server;
+	Client client;
+	const net::SessionEstablished* const up = client.establish(server, true);
+
+	ASSERT_TRUE(nullptr != up && DataTransport::udp == up->transport);
+	client.send(net::StartData{ client.tun.get(), true });
+	client.settle(server);
+
+	const Bytes super = super_packet_of(test::tcp::segment({ .payload = 3000 }));
+	ASSERT_EQ(static_cast<ssize_t>(super.size()),
+	          ::send(client.internet.get(), super.data(), super.size(), 0));
+	ASSERT_TRUE(client.run_until([&] { return 3 <= server.udp_packets.size(); }, &server));
+	ASSERT_TRUE(tcp_run(3) == server.udp_packets);
+
+	// Datagrams of one read are joined; how many arrive in one read is up to the kernel.
+	for (const Bytes& segment : tcp_run(3))
+	{
+		server.send_udp(PacketKind::tunnel, segment);
+	}
+	std::size_t messages = 0;
+	ASSERT_TRUE(tcp_run(3) == client.tun_segments(server, 3, messages));
+	ASSERT_TRUE(1 <= messages && 3 >= messages);
 }
