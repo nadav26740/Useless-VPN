@@ -64,7 +64,14 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-The unit tests need no root (a few skip themselves without it). The loopback and end-to-end tests come with stage 5. The ProVerif models run only when `proverif` is installed. The fuzz targets need clang and `-DVPN_FUZZ=ON`. See [`SRD/docs/08-testing.md`](../SRD/docs/08-testing.md) for the whole test plan.
+The unit tests need no root (a few skip themselves without it). The end-to-end tests need root, `python3` and a build in `build`. They run in temporary network namespaces and don't change the host's network:
+
+```sh
+sudo tests/e2e/run.sh
+sudo tests/e2e/run_server.sh
+```
+
+The loopback test comes with stage 5. The ProVerif models run only when `proverif` is installed. The fuzz targets need clang and `-DVPN_FUZZ=ON`. See [`SRD/docs/08-testing.md`](../SRD/docs/08-testing.md) for the whole test plan.
 
 ## 4. Install
 
