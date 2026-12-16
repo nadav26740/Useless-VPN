@@ -7,6 +7,11 @@
 #include <net/if.h>
 #include <sys/ioctl.h>
 
+#ifndef TUN_F_USO4
+#define TUN_F_USO4 0x20 // linux/if_tun.h, Linux 6.2
+#define TUN_F_USO6 0x40
+#endif
+
 namespace vpn::os
 {
 
@@ -48,15 +53,23 @@ std::optional<Tun> open_tun(const TunOptions& options, std::string& error)
 	return Tun{ std::move(fd), request.ifr_name };
 }
 
-Err enable_tcp_offload(int fd, std::string& error)
+Err enable_tun_offload(int fd, std::string& error)
 {
-	const unsigned long offloads = TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6 | TUN_F_TSO_ECN;
+	const unsigned long tcp = TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6 | TUN_F_TSO_ECN;
 
-	if (0 != ::ioctl(fd, TUNSETOFFLOAD, offloads))
+	// The kernel takes the two UDP flags only together.
+	if (0 == ::ioctl(fd, TUNSETOFFLOAD, tcp | TUN_F_USO4 | TUN_F_USO6))
+	{
+		return Err::ok;
+	}
+	const std::string reason = std::strerror(errno);
+
+	if (0 != ::ioctl(fd, TUNSETOFFLOAD, tcp))
 	{
 		error = std::string("can't turn on TUN offloads: ") + std::strerror(errno);
 		return Err::io;
 	}
+	error = "no UDP offloads, they need Linux 6.2 or later: " + reason;
 	return Err::ok;
 }
 

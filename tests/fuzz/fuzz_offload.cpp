@@ -1,6 +1,6 @@
 /**
  * @file fuzz_offload.cpp
- * @brief TCP segmentation and coalescing for vpns0 with offloads (vpn/offload.hpp): the splitter
+ * @brief TCP and UDP segmentation and coalescing for vpns0 with offloads (vpn/offload.hpp): the splitter
  *        parses what the kernel reads out, the coalescer parses packets that clients sent.
  *
  * Input: a virtio-net header, a 16-bit length, a super-packet of that length, then the rest as
@@ -50,7 +50,8 @@ std::vector<Bytes> split(const VnetHeader& header, std::span<const std::uint8_t>
 
 /**
  * @return true when two right packets differ at most in how their checksums are written: 0x0000
- *         and 0xFFFF are both right when the sum is zero, and the splitter writes the first.
+ *         and 0xFFFF are both right when the sum is zero, and the splitter writes the first in IPv4
+ *         and TCP headers. The IPv4 ID of a UDP datagram with DF isn't kept either.
  */
 bool same_but_checksums(Bytes a, Bytes b)
 {
@@ -63,11 +64,20 @@ bool same_but_checksums(Bytes a, Bytes b)
 
 	for (Bytes* packet : { &a, &b })
 	{
+		const bool udp = 17 == (*packet)[ipv6 ? 6 : 9];
+
 		if (!ipv6)
 		{
 			(*packet)[10] = (*packet)[11] = 0;
+			if (udp && 0 != ((*packet)[6] & 0x40U))
+			{
+				(*packet)[4] = (*packet)[5] = 0;
+			}
 		}
-		(*packet)[ip + 16] = (*packet)[ip + 17] = 0;
+		if (!udp)
+		{
+			(*packet)[ip + 16] = (*packet)[ip + 17] = 0;
+		}
 	}
 	return a == b;
 }
@@ -75,7 +85,7 @@ bool same_but_checksums(Bytes a, Bytes b)
 /** @brief Joins packets and checks that what is joined splits back into exactly them. */
 void coalesce(const std::vector<Bytes>& packets)
 {
-	TcpCoalescer coalescer;
+	Coalescer coalescer;
 	std::vector<Bytes> joined;
 
 	const auto finish = [&]

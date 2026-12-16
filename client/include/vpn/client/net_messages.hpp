@@ -79,7 +79,7 @@ struct Connect
 struct StartData
 {
 	int tun_fd = -1;          /**< Lent by main's NetworkSetup until STOPPED. */
-	bool tun_offload = false; /**< tun0 has TCP offloads (NetworkSetup::tun_offload()). */
+	bool tun_offload = false; /**< tun0 has offloads (NetworkSetup::tun_offload()). */
 };
 
 /** A changed runtime setting: `tunnel.udp_enabled`, `tunnel.udp_silent_drop` or

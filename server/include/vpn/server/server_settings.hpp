@@ -39,7 +39,7 @@ struct ServerSettings
 	std::string egress_interface; /**< Empty means the interface of the default route. */
 	std::vector<TunConfig::Ip4> dns_servers{ { 1, 1, 1, 1 }, { 9, 9, 9, 9 } };
 	bool allow_client_to_client = false;
-	bool tun_offload = true; /**< TCP offloads on vpns0, when the kernel has them. */
+	bool tun_offload = true; /**< TCP and UDP offloads on vpns0, when the kernel has them. */
 	bool udp_offload = true; /**< UDP GSO and GRO on the UDP sockets, when the kernel has them. */
 
 	// [limits]

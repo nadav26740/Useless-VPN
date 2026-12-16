@@ -149,7 +149,7 @@ std::size_t TunReader::split(const offload::VnetHeader& header, std::size_t size
 {
 	if (Err::ok != splitter_.start(header, std::span(super_).first(size)))
 	{
-		++dropped_; // not a TCP packet the splitter knows: UDP_L4 is never asked for
+		++dropped_; // not a super-packet the splitter knows, or an offload never asked for
 		return 1;
 	}
 	const std::size_t segments = splitter_.remaining();
@@ -160,7 +160,7 @@ std::size_t TunReader::split(const offload::VnetHeader& header, std::size_t size
 
 		if (nullptr == segment)
 		{
-			dropped_ += splitter_.remaining(); // TCP sends them again
+			dropped_ += splitter_.remaining(); // as a full link would
 			break;
 		}
 		const std::size_t written = splitter_.next(read_room(*segment));
@@ -181,7 +181,7 @@ std::size_t TunReader::split(const offload::VnetHeader& header, std::size_t size
 }
 
 TunWriter::TunWriter(bool offload)
-    : coalescer_(offload ? std::make_unique<offload::TcpCoalescer>() : nullptr)
+    : coalescer_(offload ? std::make_unique<offload::Coalescer>() : nullptr)
 {
 }
 
@@ -233,12 +233,20 @@ Err TunWriter::flush(int fd) noexcept
 	}
 	// The kernel refused the joined packet. Its segments are still good, so they go one by one,
 	// and joining stops: a refusal says something about this kernel, not this packet.
-	coalesce_ = false;
+	const offload::VnetHeader header =
+	    offload::VnetHeader::read(joined.first<offload::VNET_HEADER_SIZE>());
 	offload::GsoSplitter splitter;
 	std::array<std::uint8_t, proto::MAX_MTU> segment{};
 
-	if (Err::ok != splitter.start(offload::VnetHeader::read(joined.first<offload::VNET_HEADER_SIZE>()),
-	                              joined.subspan(offload::VNET_HEADER_SIZE)))
+	if (offload::VnetHeader::GSO_UDP_L4 == header.gso_type)
+	{
+		coalescer_->stop_udp();
+	}
+	else
+	{
+		coalesce_ = false;
+	}
+	if (Err::ok != splitter.start(header, joined.subspan(offload::VNET_HEADER_SIZE)))
 	{
 		dropped_ += segments;
 		return Err::ok;

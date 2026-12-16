@@ -49,7 +49,7 @@ public:
 	virtual Err open_queues(const std::string& name, std::size_t count, bool vnet_header,
 	                        std::vector<UniqueFd>& queues, std::string& error) = 0;
 
-	/** @brief As os::enable_tcp_offload(). */
+	/** @brief As os::enable_tun_offload(). */
 	virtual Err enable_offload(int queue, std::string& error) = 0;
 
 	/** @brief As os::netlink::set_link_up(). */
@@ -141,12 +141,12 @@ public:
 	[[nodiscard]] std::vector<int> queue_fds() const;
 
 	/**
-	 * @return true when the queues have TCP offloads: each packet comes after a virtio-net header,
-	 *         and reads and writes may carry TCP packets of up to 64 KB (vpn/offload.hpp).
+	 * @return true when the queues have offloads: each packet comes after a virtio-net header, and
+	 *         reads and writes may carry TCP and UDP packets of up to 64 KB (vpn/offload.hpp).
 	 */
 	[[nodiscard]] bool tun_offload() const noexcept;
 
-	/** @return Why offloads are off although the settings asked for them, or empty. */
+	/** @return Why all offloads, or only UDP's, are off though the settings ask for them, or empty. */
 	[[nodiscard]] const std::string& offload_error() const noexcept;
 
 	/** @return The egress interface in use. */

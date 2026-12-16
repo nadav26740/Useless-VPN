@@ -99,7 +99,7 @@ public:
 	/**
 	 * @brief Starts forwarding IP packets.
 	 * @param tun_fd tun0, lent by main until the session is destroyed.
-	 * @param tun_offload tun0 has TCP offloads (vpn/offload.hpp).
+	 * @param tun_offload tun0 has offloads (vpn/offload.hpp).
 	 * @return Err::ok; Err::invalid when the session isn't running; Err::io when libuv fails;
 	 *         Err::no_memory without the 64 KB offload buffers.
 	 */
@@ -158,7 +158,7 @@ private:
 	Err open_udp();
 	void on_phase_timeout() noexcept;
 	void flush() noexcept;
-	/** @brief With offloads, writes the TCP segments joined for tun0. A write error is fatal. */
+	/** @brief With offloads, writes the packets joined for tun0. A write error is fatal. */
 	void flush_tun() noexcept;
 	void end(bool send_close, ctrl::Code reason) noexcept;
 	void lose(std::string_view reason) noexcept;

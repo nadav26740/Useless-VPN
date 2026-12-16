@@ -75,8 +75,8 @@ public:
 	 * @param loop The worker's loop.
 	 * @param tun_fd Non-blocking TUN queue. The router doesn't own it.
 	 * @param on_fatal Called when reading fails with anything but EAGAIN or EINTR.
-	 * @param tun_offload The queue has TCP offloads (ServerNetworkSetup::tun_offload()): packets
-	 *        come after a virtio-net header, TCP packets of up to 64 KB are cut into segments, and
+	 * @param tun_offload The queue has offloads (ServerNetworkSetup::tun_offload()): packets
+	 *        come after a virtio-net header, TCP and UDP packets of up to 64 KB are cut into segments, and
 	 *        checksums the kernel left are completed.
 	 * @return Err::ok; Err::io when libuv fails; Err::no_memory without the 64 KB read buffer.
 	 */

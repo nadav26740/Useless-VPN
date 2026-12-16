@@ -49,7 +49,7 @@ Err LinuxServerLinks::open_queues(const std::string& name, std::size_t count, bo
 
 Err LinuxServerLinks::enable_offload(int queue, std::string& error)
 {
-	return os::enable_tcp_offload(queue, error);
+	return os::enable_tun_offload(queue, error);
 }
 
 Err LinuxServerLinks::set_up(const std::string& name, std::uint32_t mtu, std::string& error)
@@ -219,6 +219,7 @@ Err ServerNetworkSetup::open_queues(const std::string& tun, std::size_t workers,
 		    Err::ok == os_.links.enable_offload(queues_.front().get(), why))
 		{
 			tun_offload_ = true;
+			offload_error_ = why; // what is missing, if anything
 			return Err::ok;
 		}
 		// Plain queues work everywhere. Closing the last queue deletes the device first.

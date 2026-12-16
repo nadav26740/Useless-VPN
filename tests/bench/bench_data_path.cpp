@@ -14,7 +14,7 @@
  *
  * Usage: bench_data_path [--mode udp|tcp|crypto] [--dir up|down|both] [--size BYTES]
  *                        [--count PACKETS] [--burst PACKETS] [--offload none|server|client|both]
- *                        [--udp-offload 0|1]
+ *                        [--udp-offload 0|1] [--inner tcp|udp|udp-gso]
  */
 #include "tcp_util.hpp"
 #include "vpn/client/incoming.hpp"
@@ -58,7 +58,7 @@ constexpr std::uint8_t CLIENT_SLOT = 2;
 constexpr std::uint32_t SESSION_ID = 0x42420000U | CLIENT_SLOT;
 constexpr TunConfig::Ip4 SUBNET{ 10, 8, 0, 0 };
 constexpr TunConfig::Ip4 CLIENT_IP{ 10, 8, 0, CLIENT_SLOT };
-constexpr TunConfig::Ip4 INTERNET{ 93, 184, 216, 34 };
+constexpr TunConfig::Ip4 INTERNET{ 8, 8, 8, 8 };
 constexpr std::size_t POOL_SIZE = 512;
 constexpr int IDLE_SPINS = 50; // loop turns without progress before a round counts its losses
 
@@ -67,6 +67,14 @@ enum class Mode
 	udp,
 	tcp,
 	crypto
+};
+
+/** What the packets of a run with TUN offloads are. */
+enum class Inner
+{
+	tcp,    /**< Segments of one TCP flow; an offloaded side sends super-packets. */
+	udp,    /**< Datagrams sent one by one, as most programs do. */
+	udp_gso /**< Datagrams sent with UDP_SEGMENT, as QUIC does: super-packets too. */
 };
 
 struct Options
@@ -80,6 +88,7 @@ struct Options
 	bool server_offload = false;
 	bool client_offload = false;
 	bool udp_offload = false;
+	Inner inner = Inner::tcp;
 };
 
 [[noreturn]] void die(const char* what)
@@ -607,7 +616,7 @@ Result pump_offload(Rig& rig, const Options& options);
 
 Result pump(Rig& rig, const Options& options)
 {
-	if (options.server_offload || options.client_offload)
+	if (options.server_offload || options.client_offload || Inner::tcp != options.inner)
 	{
 		return pump_offload(rig, options);
 	}
@@ -669,47 +678,68 @@ std::size_t inject_all(int fd, const std::vector<Bytes>& packets)
 	return (0 < sent) ? static_cast<std::size_t>(sent) : 0;
 }
 
+/** @return Packet @p index of a flow, or with a bigger payload the super-packet that starts there. */
+Bytes flow_packet(Inner inner, std::size_t index, std::size_t payload, std::size_t size)
+{
+	if (Inner::tcp == inner)
+	{
+		return test::tcp::segment({ .sequence = static_cast<std::uint32_t>(1 + index * payload),
+		                            .id = static_cast<std::uint16_t>(index),
+		                            .payload = size });
+	}
+	return test::udp::datagram({ .id = static_cast<std::uint16_t>(index), .payload = size });
+}
+
 /**
- * @brief pump() with TCP segments of one flow: each round the client's app and the internet send
- *        a run of consecutive segments, as one super-packet where their side has offloads.
+ * @brief pump() with one TCP or UDP flow: each round the client's app and the internet send a run
+ *        of consecutive segments or datagrams, as one super-packet where their side has offloads and
+ *        the sender uses them, otherwise one by one.
  */
 Result pump_offload(Rig& rig, const Options& options)
 {
-	const std::size_t headers = test::tcp::IP4 + test::tcp::TCP;
+	const bool tcp = Inner::tcp == options.inner;
+	const std::size_t headers = test::tcp::IP4 + (tcp ? test::tcp::TCP : test::udp::UDP);
 	const std::size_t payload = std::max(options.size, headers + 1) - headers;
-	std::vector<Bytes> up;
-	std::size_t burst = options.burst;
+	const std::size_t burst =
+	    std::min(options.burst, (offload::MAX_SUPER_PACKET - headers) / payload);
 
-	burst = std::min(burst, (offload::MAX_SUPER_PACKET - headers) / payload);
-	for (std::size_t i = 0; burst > i; ++i)
+	// What one side sends per round, each with a virtio-net header when the side has offloads.
+	const auto messages_of = [&](bool towards_client, bool offloaded)
 	{
-		up.push_back(test::tcp::segment({ .sequence = static_cast<std::uint32_t>(1 + i * payload),
-		                                  .id = static_cast<std::uint16_t>(i),
-		                                  .payload = payload }));
-	}
-	const auto super_of = [&](bool towards_client)
-	{
-		Bytes super = test::tcp::segment({ .sequence = 1, .payload = payload * burst });
-		Bytes message(offload::VNET_HEADER_SIZE + super.size());
+		const bool super = offloaded && Inner::udp != options.inner;
+		std::vector<Bytes> messages;
 
-		if (towards_client)
+		for (std::size_t i = 0; (super ? 1 : burst) > i; ++i)
 		{
-			std::swap_ranges(super.begin() + 12, super.begin() + 16, super.begin() + 16);
+			const Bytes packet = flow_packet(options.inner, i, payload, super ? payload * burst : payload);
+			Bytes message(offloaded ? offload::VNET_HEADER_SIZE : 0);
+
+			if (super)
+			{
+				offload::VnetHeader{ 0,
+					                 tcp ? offload::VnetHeader::GSO_TCPV4 : offload::VnetHeader::GSO_UDP_L4,
+					                 static_cast<std::uint16_t>(headers),
+					                 static_cast<std::uint16_t>(payload),
+					                 test::tcp::IP4,
+					                 static_cast<std::uint16_t>(tcp ? 16 : 6) }
+				    .write(std::span(message).first<offload::VNET_HEADER_SIZE>());
+			}
+			const std::size_t at = message.size();
+			message.resize(at + packet.size());
+			std::ranges::copy(packet, message.begin() + static_cast<std::ptrdiff_t>(at));
+			if (towards_client)
+			{
+				const auto source = message.begin() + static_cast<std::ptrdiff_t>(at) + 12;
+				std::swap_ranges(source, source + 4, source + 4);
+			}
+			messages.push_back(std::move(message));
 		}
-		offload::VnetHeader{ 0, offload::VnetHeader::GSO_TCPV4, static_cast<std::uint16_t>(headers),
-			                 static_cast<std::uint16_t>(payload), test::tcp::IP4, 16 }
-		    .write(std::span(message).first<offload::VNET_HEADER_SIZE>());
-		std::ranges::copy(super, message.begin() + offload::VNET_HEADER_SIZE);
-		return message;
+		return messages;
 	};
-	std::vector<Bytes> down;
-	for (const Bytes& segment : up)
-	{
-		down.push_back(segment);
-		std::swap_ranges(down.back().begin() + 12, down.back().begin() + 16, down.back().begin() + 16);
-	}
-	const Bytes up_super = super_of(false);
-	const Bytes down_super = super_of(true);
+	const std::vector<Bytes> up = messages_of(false, options.client_offload);
+	const std::vector<Bytes> down = messages_of(true, options.server_offload);
+	const auto send = [&](int fd, const std::vector<Bytes>& messages)
+	{ return inject_all(fd, messages) * (burst / messages.size()); };
 
 	Result result;
 	const auto start = Clock::now();
@@ -721,13 +751,11 @@ Result pump_offload(Rig& rig, const Options& options)
 
 		if (options.up)
 		{
-			round_sent += options.client_offload ? burst * inject(rig.client_app(), up_super, 1)
-			                                     : inject_all(rig.client_app(), up);
+			round_sent += send(rig.client_app(), up);
 		}
 		if (options.down)
 		{
-			round_sent += options.server_offload ? burst * inject(rig.internet(), down_super, 1)
-			                                     : inject_all(rig.internet(), down);
+			round_sent += send(rig.internet(), down);
 		}
 		const auto drain_side = [&](int fd, bool offload)
 		{ return offload ? drain_offload(fd) : drain(fd, options.size); };
@@ -820,6 +848,12 @@ Options parse(int argc, char** argv)
 		{
 			options.burst = std::clamp<std::size_t>(number(), 1, proto::IO_BATCH);
 		}
+		else if ("--inner" == key)
+		{
+			options.inner = ("udp" == value)       ? Inner::udp
+			                : ("udp-gso" == value) ? Inner::udp_gso
+			                                       : Inner::tcp;
+		}
 		else if ("--udp-offload" == key)
 		{
 			options.udp_offload = "1" == value || "true" == value || "on" == value;
@@ -871,9 +905,13 @@ int main(int argc, char** argv)
 	                                ? (options.client_offload ? "+offload" : "+server-offload")
 	                                : (options.client_offload ? "+client-offload" : "");
 
-	std::printf("mode=%s%s%s dir=%s size=%zu sent=%zu delivered=%zu drops=%llu time=%.3fs "
+	const char* const inner = (Inner::udp == options.inner)       ? " inner=udp"
+	                          : (Inner::udp_gso == options.inner) ? " inner=udp-gso"
+	                                                              : "";
+
+	std::printf("mode=%s%s%s%s dir=%s size=%zu sent=%zu delivered=%zu drops=%llu time=%.3fs "
 	            "pps=%.0f ns/pkt=%.0f Mbit/s=%.0f\n",
-	            mode, offload, options.udp_offload ? "+udp-offload" : "", dir, options.size, result.sent, result.delivered,
+	            mode, offload, options.udp_offload ? "+udp-offload" : "", inner, dir, options.size, result.sent, result.delivered,
 	            static_cast<unsigned long long>(drops), result.seconds, pps, 1e9 / pps,
 	            pps * static_cast<double>(options.size) * 8 / 1e6);
 	return 0;

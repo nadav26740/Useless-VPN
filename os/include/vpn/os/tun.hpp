@@ -41,14 +41,16 @@ struct Tun
 std::optional<Tun> open_tun(const TunOptions& options, std::string& error);
 
 /**
- * @brief Lets the kernel give a TUN device opened with a virtio-net header TCP packets of up to
- *        64 KB and packets whose checksum is left to complete (TUN_F_CSUM, TUN_F_TSO4,
- *        TUN_F_TSO6, TUN_F_TSO_ECN). It applies to the whole device, every queue.
+ * @brief Lets the kernel give a TUN device opened with a virtio-net header TCP and UDP packets of up
+ *        to 64 KB and packets whose checksum is left to complete (TUN_F_CSUM, TUN_F_TSO4,
+ *        TUN_F_TSO6, TUN_F_TSO_ECN, TUN_F_USO4, TUN_F_USO6). A kernel without the UDP ones (before
+ *        6.2) is asked again for the others. It applies to the whole device, every queue.
  * @param fd A queue of the device.
- * @param error Receives a readable message on failure.
+ * @param error Receives a readable message on failure, or when only the UDP offloads are missing.
+ *        Otherwise it isn't changed.
  * @return Err::ok, or Err::io when the kernel refuses: then the device works without offloads.
  */
-Err enable_tcp_offload(int fd, std::string& error);
+Err enable_tun_offload(int fd, std::string& error);
 
 } // namespace vpn::os
 

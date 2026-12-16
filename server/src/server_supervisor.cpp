@@ -358,13 +358,14 @@ Err ServerSupervisor::open_network(std::size_t workers, std::string& error)
 			logger_.warn("forward chain {} has policy drop: it may drop the clients' traffic",
 			             chain);
 		}
-		if (network_->tun_offload())
+		if (!network_->offload_error().empty())
 		{
-			logger_.info("vpns0 has TCP offloads");
+			logger_.warn("vpns0 has {} offloads: {}", network_->tun_offload() ? "only TCP" : "no",
+			             network_->offload_error());
 		}
-		else if (settings_.tun_offload)
+		else if (network_->tun_offload())
 		{
-			logger_.warn("vpns0 has no TCP offloads: {}", network_->offload_error());
+			logger_.info("vpns0 has TCP and UDP offloads");
 		}
 	}
 	if (const Err err = open_socket_group(SocketKind::tcp, settings_.listen, settings_.tcp_port,

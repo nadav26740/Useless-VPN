@@ -48,7 +48,8 @@ public:
 	virtual Err open(const std::string& name, bool vnet_header, std::string& error) = 0;
 
 	/**
-	 * @brief Turns on the TCP offloads of a device opened with a virtio-net header.
+	 * @brief Turns on the offloads of a device opened with a virtio-net header.
+	 * @param error Says what is missing, also when only the UDP offloads are.
 	 * @return Err::ok, or Err::io when the kernel refuses them.
 	 */
 	virtual Err enable_offload(std::string& error) = 0;
@@ -171,10 +172,10 @@ public:
 	/** @return tun0's descriptor while it's up, otherwise -1. */
 	[[nodiscard]] int tun_fd() const noexcept;
 
-	/** @return Whether tun0 is up with TCP offloads (`tunnel.tun_offload`, SRD/docs/05 §2). */
+	/** @return Whether tun0 is up with offloads (`tunnel.tun_offload`, SRD/docs/05 §2). */
 	[[nodiscard]] bool tun_offload() const noexcept;
 
-	/** @return Why tun0 has no offloads although the settings ask for them, or empty. */
+	/** @return Why tun0 lacks all offloads, or only UDP's, though the settings ask for them, or empty. */
 	[[nodiscard]] const std::string& offload_error() const noexcept;
 
 private:

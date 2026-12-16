@@ -17,7 +17,7 @@ dns_servers =                   ; comma separated IPv4 list; empty = use DNS pus
 kill_switch = false
 udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
-tun_offload = true                ; TCP offloads on tun0, if the kernel has them
+tun_offload = true                ; TCP and UDP offloads on tun0, if the kernel has them
 udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the kernel has them
 
 [logging]

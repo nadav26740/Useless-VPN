@@ -64,7 +64,7 @@ Err LinuxTun::open(const std::string& name, bool vnet_header, std::string& error
 
 Err LinuxTun::enable_offload(std::string& error)
 {
-	return os::enable_tcp_offload(fd_.get(), error);
+	return os::enable_tun_offload(fd_.get(), error);
 }
 
 int LinuxTun::fd() const noexcept
@@ -479,6 +479,7 @@ Err NetworkSetup::open_tun(const std::string& tun, bool offload, std::string& er
 		if (Err::ok == os_.tun.open(tun, true, why) && Err::ok == os_.tun.enable_offload(why))
 		{
 			tun_offload_ = true;
+			offload_error_ = why; // what is missing, if anything
 			return Err::ok;
 		}
 		// A plain tun0 works everywhere. Closing the descriptor deletes the device first.

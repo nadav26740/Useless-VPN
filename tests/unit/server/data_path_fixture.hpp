@@ -28,7 +28,7 @@ using Bytes = std::vector<std::uint8_t>;
 
 inline constexpr int WAIT_MS = 2000;
 inline constexpr TunConfig::Ip4 SUBNET{ 10, 8, 0, 0 };
-inline constexpr TunConfig::Ip4 INTERNET{ 93, 184, 216, 34 };
+inline constexpr TunConfig::Ip4 INTERNET{ 8, 8, 8, 8 };
 
 /** @brief A minimal IPv4 packet: the header fields that routing reads, and a payload. */
 inline Bytes ipv4(TunConfig::Ip4 source, TunConfig::Ip4 destination, std::uint8_t mark = 0)

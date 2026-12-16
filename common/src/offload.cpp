@@ -28,6 +28,7 @@ constexpr std::size_t IP4_PROTOCOL = 9;
 constexpr std::size_t IP4_CHECKSUM = 10;
 constexpr std::size_t IP4_SOURCE = 12;
 constexpr std::uint16_t IP4_MORE_AND_OFFSET = 0x3FFF; // the MF flag and the fragment offset
+constexpr std::uint16_t IP4_DONT_FRAGMENT = 0x4000;
 
 // IPv6 header fields.
 constexpr std::size_t IP6_PAYLOAD_LENGTH = 4;
@@ -40,11 +41,14 @@ constexpr std::size_t TCP_ACK = 8;
 constexpr std::size_t TCP_DATA_OFFSET = 12;
 constexpr std::size_t TCP_FLAGS = 13;
 constexpr std::size_t TCP_CHECKSUM = 16;
-constexpr std::size_t UDP_CHECKSUM = 6;
 constexpr std::uint8_t TCP_FIN = 0x01;
 constexpr std::uint8_t TCP_PSH = 0x08;
 constexpr std::uint8_t TCP_ACK_FLAG = 0x10;
 constexpr std::uint8_t TCP_CWR = 0x80;
+
+// UDP header fields.
+constexpr std::size_t UDP_LENGTH = 4;
+constexpr std::size_t UDP_CHECKSUM = 6;
 
 /** Where the parts of an IP packet are. */
 struct Layout
@@ -54,12 +58,14 @@ struct Layout
 	bool ipv6 = false;
 };
 
-/** A TCP segment's layout. */
-struct TcpLayout
+/** The layout of a TCP segment or a UDP datagram. */
+struct SegmentLayout
 {
 	Layout ip;
-	std::size_t headers = 0; // IP and TCP
+	std::size_t headers = 0; // IP and TCP or UDP
 	std::size_t payload = 0;
+
+	[[nodiscard]] bool udp() const noexcept { return PROTO_UDP == ip.protocol; }
 };
 
 /** @return @p sum plus @p word with the end-around carry: one add and one add-with-carry. */
@@ -187,24 +193,36 @@ bool is_fragment(std::span<const std::uint8_t> packet, const Layout& layout) noe
 	       0 != (bytes::get<std::uint16_t>(packet.data() + IP4_FRAGMENT) & IP4_MORE_AND_OFFSET);
 }
 
-/** @return The layout of an unfragmented TCP segment. */
-std::optional<TcpLayout> tcp_layout(std::span<const std::uint8_t> packet) noexcept
+/** @return The layout of an unfragmented TCP segment or UDP datagram. */
+std::optional<SegmentLayout> segment_layout(std::span<const std::uint8_t> packet) noexcept
 {
 	const std::optional<Layout> ip = ip_layout(packet);
 
-	if (!ip || PROTO_TCP != ip->protocol || is_fragment(packet, *ip) ||
-	    packet.size() < ip->ip_header + TCP_HEADER_MIN)
+	if (!ip || is_fragment(packet, *ip))
 	{
 		return std::nullopt;
 	}
-	const std::size_t tcp_header = std::size_t{ packet[ip->ip_header + TCP_DATA_OFFSET] } / 16 * 4;
-	const std::size_t headers = ip->ip_header + tcp_header;
+	const std::span<const std::uint8_t> transport = packet.subspan(ip->ip_header);
+	std::size_t header = 0;
 
-	if (TCP_HEADER_MIN > tcp_header || packet.size() < headers)
+	if (PROTO_TCP == ip->protocol && TCP_HEADER_MIN <= transport.size())
+	{
+		header = std::size_t{ transport[TCP_DATA_OFFSET] } / 16 * 4;
+		if (TCP_HEADER_MIN > header)
+		{
+			return std::nullopt;
+		}
+	}
+	else if (PROTO_UDP == ip->protocol && UDP_HEADER <= transport.size() &&
+	         transport.size() == bytes::get<std::uint16_t>(transport.data() + UDP_LENGTH))
+	{
+		header = UDP_HEADER;
+	}
+	if (0 == header || transport.size() < header)
 	{
 		return std::nullopt;
 	}
-	return TcpLayout{ *ip, headers, packet.size() - headers };
+	return SegmentLayout{ *ip, ip->ip_header + header, transport.size() - header };
 }
 
 /** @brief Sets the IPv4 header checksum. */
@@ -212,6 +230,36 @@ void set_ip4_checksum(std::uint8_t* packet, std::size_t header) noexcept
 {
 	store(packet + IP4_CHECKSUM, 0);
 	store(packet + IP4_CHECKSUM, checksum(add(0, { packet, header })));
+}
+
+/** @brief Sets the UDP checksum. Zero would mean "no checksum", so it's written as 0xFFFF. */
+void set_udp_checksum(std::uint8_t* packet, std::size_t ip_header, std::size_t size,
+                      bool ipv6) noexcept
+{
+	std::uint8_t* const udp = packet + ip_header;
+	const std::size_t length = size - ip_header;
+
+	store(udp + UDP_CHECKSUM, 0);
+	const std::uint16_t sum =
+	    checksum(add(pseudo_header(packet, ipv6, PROTO_UDP, length), { udp, length }));
+	store(udp + UDP_CHECKSUM, (0 == sum) ? std::uint16_t{ 0xFFFF } : sum);
+}
+
+/** @return Whether the kernel's segmentation could give back exactly this packet. */
+bool joinable(std::span<const std::uint8_t> packet, const SegmentLayout& segment) noexcept
+{
+	const std::uint8_t* const transport = packet.data() + segment.ip.ip_header;
+
+	if (0 == segment.payload)
+	{
+		return false;
+	}
+	if (segment.udp())
+	{
+		return 0 != bytes::get<std::uint16_t>(transport + UDP_CHECKSUM);
+	}
+	// SYN, FIN, RST, URG, ECN or no ACK: the kernel sees it as it is.
+	return TCP_ACK_FLAG == (transport[TCP_FLAGS] & static_cast<std::uint8_t>(~TCP_PSH));
 }
 
 /** @return true when the two ranges hold the same bytes. */
@@ -299,23 +347,32 @@ bool checksums_valid(std::span<const std::uint8_t> packet) noexcept
 
 Err GsoSplitter::start(const VnetHeader& header, std::span<const std::uint8_t> packet) noexcept
 {
-	const auto type = static_cast<std::uint8_t>(header.gso_type & ~VnetHeader::GSO_ECN);
-	const std::optional<TcpLayout> tcp = tcp_layout(packet);
+	const std::optional<SegmentLayout> segment = segment_layout(packet);
+	std::uint8_t type = header.gso_type;
 
 	packet_ = {};
 	offset_ = 0;
 	index_ = 0;
-	if (!tcp || 0 == tcp->payload || 0 == header.gso_size ||
-	    (VnetHeader::GSO_TCPV4 == type) == tcp->ip.ipv6 ||
-	    (VnetHeader::GSO_TCPV4 != type && VnetHeader::GSO_TCPV6 != type))
+	if (!segment || 0 == segment->payload || 0 == header.gso_size)
+	{
+		return Err::invalid;
+	}
+	std::uint8_t expected = VnetHeader::GSO_UDP_L4;
+	if (!segment->udp())
+	{
+		type &= static_cast<std::uint8_t>(~VnetHeader::GSO_ECN); // a TCP flag
+		expected = segment->ip.ipv6 ? VnetHeader::GSO_TCPV6 : VnetHeader::GSO_TCPV4;
+	}
+	if (expected != type)
 	{
 		return Err::invalid;
 	}
 	packet_ = packet;
-	headers_ = tcp->headers;
-	ip_header_ = tcp->ip.ip_header;
+	headers_ = segment->headers;
+	ip_header_ = segment->ip.ip_header;
 	gso_size_ = header.gso_size;
-	ipv6_ = tcp->ip.ipv6;
+	ipv6_ = segment->ip.ipv6;
+	udp_ = segment->udp();
 	return Err::ok;
 }
 
@@ -326,9 +383,11 @@ std::size_t GsoSplitter::next(std::span<std::uint8_t> out) noexcept
 		return 0;
 	}
 	const std::size_t payload = packet_.size() - headers_;
-	const std::size_t chunk = std::min(gso_size_, payload - offset_);
+	const std::size_t at = offset_;
+	const std::size_t chunk = std::min(gso_size_, payload - at);
 	const std::size_t size = headers_ + chunk;
-	const bool last = payload == offset_ + chunk;
+	const bool first = 0 == index_;
+	const bool last = payload == at + chunk;
 
 	if (out.size() < size)
 	{
@@ -336,10 +395,10 @@ std::size_t GsoSplitter::next(std::span<std::uint8_t> out) noexcept
 		return 0;
 	}
 	std::uint8_t* const segment = out.data();
-	std::uint8_t* const tcp = segment + ip_header_;
+	std::uint8_t* const transport = segment + ip_header_;
 
 	std::memcpy(segment, packet_.data(), headers_);
-	std::memcpy(segment + headers_, packet_.data() + headers_ + offset_, chunk);
+	std::memcpy(segment + headers_, packet_.data() + headers_ + at, chunk);
 	if (ipv6_)
 	{
 		bytes::put(segment + IP6_PAYLOAD_LENGTH, static_cast<std::uint16_t>(size - IP6_HEADER));
@@ -352,25 +411,30 @@ std::size_t GsoSplitter::next(std::span<std::uint8_t> out) noexcept
 		bytes::put(segment + IP4_ID, static_cast<std::uint16_t>(id + index_));
 		set_ip4_checksum(segment, ip_header_);
 	}
-	// As tcp_gso_segment(): FIN and PSH only on the last segment, CWR only on the first.
-	bytes::put(tcp + TCP_SEQUENCE,
-	           static_cast<std::uint32_t>(bytes::get<std::uint32_t>(packet_.data() + ip_header_ +
-	                                                                TCP_SEQUENCE) +
-	                                      offset_));
-	if (!last)
-	{
-		tcp[TCP_FLAGS] &= static_cast<std::uint8_t>(~(TCP_FIN | TCP_PSH));
-	}
-	if (0 != index_)
-	{
-		tcp[TCP_FLAGS] &= static_cast<std::uint8_t>(~TCP_CWR);
-	}
-	store(tcp + TCP_CHECKSUM, 0);
-	store(tcp + TCP_CHECKSUM,
-	      checksum(add(pseudo_header(segment, ipv6_, PROTO_TCP, size - ip_header_),
-	                   { tcp, size - ip_header_ })));
 	offset_ += chunk;
 	++index_;
+	if (udp_)
+	{
+		bytes::put(transport + UDP_LENGTH, static_cast<std::uint16_t>(size - ip_header_));
+		set_udp_checksum(segment, ip_header_, size, ipv6_);
+		return size;
+	}
+	// As tcp_gso_segment(): FIN and PSH only on the last segment, CWR only on the first.
+	const auto sequence = bytes::get<std::uint32_t>(packet_.data() + ip_header_ + TCP_SEQUENCE);
+
+	bytes::put(transport + TCP_SEQUENCE, static_cast<std::uint32_t>(sequence + at));
+	if (!last)
+	{
+		transport[TCP_FLAGS] &= static_cast<std::uint8_t>(~(TCP_FIN | TCP_PSH));
+	}
+	if (!first)
+	{
+		transport[TCP_FLAGS] &= static_cast<std::uint8_t>(~TCP_CWR);
+	}
+	store(transport + TCP_CHECKSUM, 0);
+	store(transport + TCP_CHECKSUM,
+	      checksum(add(pseudo_header(segment, ipv6_, PROTO_TCP, size - ip_header_),
+	                   { transport, size - ip_header_ })));
 	return size;
 }
 
@@ -381,87 +445,131 @@ std::size_t GsoSplitter::remaining() const noexcept
 	return (payload <= offset_) ? 0 : (payload - offset_ + gso_size_ - 1) / gso_size_;
 }
 
-TcpCoalescer::TcpCoalescer() : buffer_(VNET_HEADER_SIZE + MAX_SUPER_PACKET)
+/** A packet that could be joined. */
+struct Coalescer::Segment
+{
+	SegmentLayout layout;
+	std::uint32_t sequence = 0; // TCP
+	bool push = false;          // TCP
+};
+
+Coalescer::Coalescer() : buffer_(VNET_HEADER_SIZE + MAX_SUPER_PACKET)
 {
 }
 
-bool TcpCoalescer::add(std::span<const std::uint8_t> packet) noexcept
+void Coalescer::stop_udp() noexcept
 {
-	const std::optional<TcpLayout> tcp = tcp_layout(packet);
+	take_udp_ = false;
+}
 
-	if (!tcp || 0 == tcp->payload ||
-	    TCP_ACK_FLAG != (packet[tcp->ip.ip_header + TCP_FLAGS] & static_cast<std::uint8_t>(~TCP_PSH)))
+bool Coalescer::continues(std::span<const std::uint8_t> packet, const Segment& segment) const noexcept
+{
+	const SegmentLayout& layout = segment.layout;
+	const std::span<const std::uint8_t> head(buffer_.data() + VNET_HEADER_SIZE, headers_);
+	const std::size_t ip = ip_header_;
+
+	if (closed_ || ipv6_ != layout.ip.ipv6 || udp_ != layout.udp() || headers_ != layout.headers ||
+	    ip != layout.ip.ip_header || gso_size_ < layout.payload ||
+	    MAX_SUPER_PACKET < size_ + layout.payload || (udp_ && MAX_UDP_SEGMENTS <= count_))
 	{
-		return false; // SYN, FIN, RST, URG, ECN or no ACK: the kernel sees it as it is
+		return false;
 	}
-	const std::uint8_t* const tcp_header = packet.data() + tcp->ip.ip_header;
-	const auto sequence = bytes::get<std::uint32_t>(tcp_header + TCP_SEQUENCE);
-	const bool push = 0 != (tcp_header[TCP_FLAGS] & TCP_PSH);
+	if (ipv6_)
+	{
+		// Version, traffic class, flow label; then next header, hop limit, addresses.
+		if (!same(head, packet, 0, IP6_PAYLOAD_LENGTH) ||
+		    !same(head, packet, IP6_NEXT_HEADER, IP6_HEADER))
+		{
+			return false;
+		}
+	}
+	else
+	{
+		const bool any_id =
+		    udp_ &&
+		    0 != (bytes::get<std::uint16_t>(head.data() + IP4_FRAGMENT) & IP4_DONT_FRAGMENT);
+		const auto next_id =
+		    static_cast<std::uint16_t>(bytes::get<std::uint16_t>(head.data() + IP4_ID) + count_);
+
+		// Version, header length, TOS; fragment field, TTL, protocol; addresses, options.
+		if (!same(head, packet, 0, IP4_TOTAL_LENGTH) ||
+		    !same(head, packet, IP4_FRAGMENT, IP4_CHECKSUM) || !same(head, packet, IP4_SOURCE, ip) ||
+		    (!any_id && bytes::get<std::uint16_t>(packet.data() + IP4_ID) != next_id))
+		{
+			return false;
+		}
+	}
+	if (udp_)
+	{
+		return same(head, packet, ip, ip + UDP_LENGTH); // ports
+	}
+	// Ports; ACK number, data offset; window; urgent pointer and options.
+	return next_sequence_ == segment.sequence && same(head, packet, ip, ip + TCP_SEQUENCE) &&
+	       same(head, packet, ip + TCP_ACK, ip + TCP_FLAGS) &&
+	       same(head, packet, ip + TCP_FLAGS + 1, ip + TCP_CHECKSUM) &&
+	       same(head, packet, ip + TCP_CHECKSUM + 2, headers_);
+}
+
+bool Coalescer::add(std::span<const std::uint8_t> packet) noexcept
+{
+	const std::optional<SegmentLayout> layout = segment_layout(packet);
+
+	if (!layout || !joinable(packet, *layout) || (layout->udp() && !take_udp_))
+	{
+		return false;
+	}
+	Segment segment{ *layout, 0, false };
+	if (!layout->udp())
+	{
+		const std::uint8_t* const tcp = packet.data() + layout->ip.ip_header;
+
+		segment.sequence = bytes::get<std::uint32_t>(tcp + TCP_SEQUENCE);
+		segment.push = 0 != (tcp[TCP_FLAGS] & TCP_PSH);
+	}
 	std::uint8_t* const open = buffer_.data() + VNET_HEADER_SIZE;
 
 	if (0 != count_)
 	{
-		const std::span<const std::uint8_t> head(open, headers_);
-		const std::size_t ip = ip_header_;
-		const bool continues =
-		    !closed_ && ipv6_ == tcp->ip.ipv6 && headers_ == tcp->headers && ip == tcp->ip.ip_header &&
-		    tcp->payload <= gso_size_ && MAX_SUPER_PACKET >= size_ + tcp->payload &&
-		    next_sequence_ == sequence &&
-		    // IPv6: version, traffic class, flow label; then next header, hop limit, addresses.
-		    // IPv4: version, header length, TOS; fragment field, TTL, protocol; addresses, options.
-		    (ipv6_ ? same(head, packet, 0, IP6_PAYLOAD_LENGTH) &&
-		                 same(head, packet, IP6_NEXT_HEADER, IP6_HEADER)
-		           : same(head, packet, 0, IP4_TOTAL_LENGTH) &&
-		                 same(head, packet, IP4_FRAGMENT, IP4_CHECKSUM) &&
-		                 same(head, packet, IP4_SOURCE, ip) &&
-		                 static_cast<std::uint16_t>(bytes::get<std::uint16_t>(open + IP4_ID) + count_) ==
-		                     bytes::get<std::uint16_t>(packet.data() + IP4_ID)) &&
-		    // Ports; ACK number, data offset; window; urgent pointer and options.
-		    same(head, packet, ip, ip + TCP_SEQUENCE) &&
-		    same(head, packet, ip + TCP_ACK, ip + TCP_FLAGS) &&
-		    same(head, packet, ip + TCP_FLAGS + 1, ip + TCP_CHECKSUM) &&
-		    same(head, packet, ip + TCP_CHECKSUM + 2, headers_);
-
-		if (!continues || !checksums_valid(packet))
+		if (!continues(packet, segment) || !checksums_valid(packet))
 		{
 			return false;
 		}
-		std::memcpy(open + size_, packet.data() + headers_, tcp->payload);
-		size_ += tcp->payload;
+		std::memcpy(open + size_, packet.data() + headers_, layout->payload);
+		size_ += layout->payload;
 		++count_;
-		next_sequence_ += static_cast<std::uint32_t>(tcp->payload);
-		push_ = push;
-		closed_ = push || gso_size_ > tcp->payload;
-		return true;
 	}
-	if (MAX_SUPER_PACKET < packet.size() || !checksums_valid(packet))
+	else
 	{
-		return false;
+		if (MAX_SUPER_PACKET < packet.size() || !checksums_valid(packet))
+		{
+			return false;
+		}
+		std::memcpy(open, packet.data(), packet.size());
+		size_ = packet.size();
+		headers_ = layout->headers;
+		ip_header_ = layout->ip.ip_header;
+		gso_size_ = layout->payload;
+		ipv6_ = layout->ip.ipv6;
+		udp_ = layout->udp();
+		count_ = 1;
 	}
-	std::memcpy(open, packet.data(), packet.size());
-	size_ = packet.size();
-	headers_ = tcp->headers;
-	ip_header_ = tcp->ip.ip_header;
-	gso_size_ = tcp->payload;
-	ipv6_ = tcp->ip.ipv6;
-	count_ = 1;
-	next_sequence_ = sequence + static_cast<std::uint32_t>(tcp->payload);
-	push_ = push;
-	closed_ = push;
+	next_sequence_ = segment.sequence + static_cast<std::uint32_t>(layout->payload);
+	push_ = segment.push;
+	closed_ = push_ || gso_size_ > layout->payload;
 	return true;
 }
 
-bool TcpCoalescer::empty() const noexcept
+bool Coalescer::empty() const noexcept
 {
 	return 0 == count_;
 }
 
-std::size_t TcpCoalescer::segments() const noexcept
+std::size_t Coalescer::segments() const noexcept
 {
 	return count_;
 }
 
-std::span<const std::uint8_t> TcpCoalescer::finish() noexcept
+std::span<const std::uint8_t> Coalescer::finish() noexcept
 {
 	VnetHeader header;
 	std::uint8_t* const packet = buffer_.data() + VNET_HEADER_SIZE;
@@ -472,14 +580,16 @@ std::span<const std::uint8_t> TcpCoalescer::finish() noexcept
 	}
 	if (1 < count_)
 	{
-		std::uint8_t* const tcp = packet + ip_header_;
+		std::uint8_t* const transport = packet + ip_header_;
+		const std::size_t checksum_at = udp_ ? UDP_CHECKSUM : TCP_CHECKSUM;
+		const std::uint8_t tcp_type = ipv6_ ? VnetHeader::GSO_TCPV6 : VnetHeader::GSO_TCPV4;
 
 		header.flags = VnetHeader::NEEDS_CSUM;
-		header.gso_type = ipv6_ ? VnetHeader::GSO_TCPV6 : VnetHeader::GSO_TCPV4;
+		header.gso_type = udp_ ? VnetHeader::GSO_UDP_L4 : tcp_type;
 		header.hdr_len = static_cast<std::uint16_t>(headers_);
 		header.gso_size = static_cast<std::uint16_t>(gso_size_);
 		header.csum_start = static_cast<std::uint16_t>(ip_header_);
-		header.csum_offset = TCP_CHECKSUM;
+		header.csum_offset = static_cast<std::uint16_t>(checksum_at);
 		if (ipv6_)
 		{
 			bytes::put(packet + IP6_PAYLOAD_LENGTH, static_cast<std::uint16_t>(size_ - IP6_HEADER));
@@ -489,12 +599,17 @@ std::span<const std::uint8_t> TcpCoalescer::finish() noexcept
 			bytes::put(packet + IP4_TOTAL_LENGTH, static_cast<std::uint16_t>(size_));
 			set_ip4_checksum(packet, ip_header_);
 		}
+		if (udp_)
+		{
+			bytes::put(transport + UDP_LENGTH, static_cast<std::uint16_t>(size_ - ip_header_));
+		}
 		if (push_)
 		{
-			tcp[TCP_FLAGS] |= TCP_PSH;
+			transport[TCP_FLAGS] |= TCP_PSH;
 		}
 		// NEEDS_CSUM: the field holds the pseudo-header's sum, and the kernel adds the rest.
-		store(tcp + TCP_CHECKSUM, fold(pseudo_header(packet, ipv6_, PROTO_TCP, size_ - ip_header_)));
+		store(transport + checksum_at, fold(pseudo_header(packet, ipv6_, udp_ ? PROTO_UDP : PROTO_TCP,
+		                                                  size_ - ip_header_)));
 	}
 	header.write(std::span(buffer_).first<VNET_HEADER_SIZE>());
 	count_ = 0;

@@ -34,7 +34,7 @@ struct Settings
 	std::vector<TunConfig::Ip4> dns_servers; /**< Empty: use what the server pushes. */
 	bool kill_switch = false;
 	bool udp_silent_drop = true;
-	bool tun_offload = true; /**< TCP offloads on tun0 (vpn/offload.hpp), if the kernel has them. */
+	bool tun_offload = true; /**< TCP and UDP offloads on tun0 (vpn/offload.hpp), if the kernel has them. */
 	bool udp_offload = true; /**< UDP GSO and GRO on the UDP socket (vpn/os/udp_io.hpp), likewise. */
 	std::uint32_t rekey_interval_s = 300;
 	LogLevel log_level = LogLevel::info;

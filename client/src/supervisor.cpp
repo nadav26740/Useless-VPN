@@ -395,13 +395,14 @@ void Supervisor::on_established(const net::SessionEstablished& established)
 		terminate(EXIT_FAILED, "network setup failed", ctrl::Code::internal);
 		return;
 	}
-	if (network_->tun_offload())
+	if (!network_->offload_error().empty())
 	{
-		logger_.debug("tun0 has TCP offloads");
+		logger_.warn("tun0 has {} offloads: {}", network_->tun_offload() ? "only TCP" : "no",
+		             network_->offload_error());
 	}
-	else if (!network_->offload_error().empty())
+	else if (network_->tun_offload())
 	{
-		logger_.warn("tun0 has no TCP offloads: {}", network_->offload_error());
+		logger_.debug("tun0 has TCP and UDP offloads");
 	}
 	tun_ = established.config;
 	transport_ = established.transport;

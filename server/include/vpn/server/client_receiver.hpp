@@ -62,7 +62,7 @@ public:
 	 * @param tun_fd Non-blocking TUN queue. The receiver doesn't own it.
 	 * @param on_control Handles UDP_PROBE.
 	 * @param on_fatal Called when writing to vpns0 fails with anything but EAGAIN or EINTR.
-	 * @param tun_offload The queue has TCP offloads (ServerNetworkSetup::tun_offload()): packets go
+	 * @param tun_offload The queue has offloads (ServerNetworkSetup::tun_offload()): packets go
 	 *        after a virtio-net header, and consecutive segments of one TCP flow are joined into
 	 *        one write. They are written by flush_tun(), which start() calls after every burst.
 	 * @param udp_gro The UDP socket has UDP_GRO (os::enable_udp_gro()): a read can hold many
@@ -96,7 +96,7 @@ public:
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
 	/**
-	 * @brief With offloads, writes the TCP segments joined since the last flush. If the kernel
+	 * @brief With offloads, writes the packets joined since the last flush. If the kernel
 	 *        refuses the joined packet, its segments are written one by one and joining stops for
 	 *        good on this worker. Without offloads it does nothing: every packet is written at once.
 	 */

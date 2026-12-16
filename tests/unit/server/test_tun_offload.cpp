@@ -1,6 +1,6 @@
 /**
  * @file test_tun_offload.cpp
- * @brief The worker's data path on a vpns0 queue with TCP offloads (virtio-net headers). The fake
+ * @brief The worker's data path on a vpns0 queue with offloads (virtio-net headers). The fake
  *        vpns0 carries the header like the kernel does, one message per read or write.
  */
 #include "tcp_util.hpp"
@@ -152,7 +152,7 @@ TEST(offloads_the_worker_never_asked_for_are_dropped)
 	DataPath path(false, true);
 	UdpPeer alice(path);
 
-	from_kernel(path, { 0, 5 /* UDP_L4 */, 28, 1000, 20, 6 }, to_client(tcp::segment({ .payload = 2500 })));
+	from_kernel(path, { 0, 3 /* UFO */, 28, 1000, 20, 6 }, to_client(udp::datagram({ .payload = 2500 })));
 	from_kernel(path, { VnetHeader::NEEDS_CSUM, VnetHeader::GSO_NONE, 0, 0, 2000, 16 },
 	            to_client(tcp::segment({})));
 	path.spin();
@@ -258,4 +258,62 @@ TEST(a_wakeup_routes_about_io_batch_segments_however_big_the_reads)
 	}
 	ASSERT_EQ(40U, rest);
 	ASSERT_EQ(0U, path.router.dropped());
+}
+
+TEST(a_udp_super_packet_from_vpns0_reaches_the_client_as_datagrams)
+{
+	DataPath path(false, true);
+	UdpPeer alice(path);
+
+	from_kernel(path, { 0, VnetHeader::GSO_UDP_L4, 28, 1000, 20, 6 },
+	            to_client(udp::datagram({ .payload = 2500 })));
+	path.spin();
+	for (std::size_t i = 0; 3 > i; ++i)
+	{
+		ASSERT_TRUE(to_client(udp::datagram({ .id = static_cast<std::uint16_t>(7 + i),
+		                                      .payload = (2 == i) ? 500U : 1000U,
+		                                      .fill = static_cast<std::uint8_t>(i * 1000) })) ==
+		            alice.next());
+	}
+	ASSERT_EQ(0U, path.router.dropped());
+}
+
+TEST(tcp_and_udp_joined_in_one_burst_keep_their_order)
+{
+	DataPath path(false, true);
+	TestClient alice(SLOT, 1);
+	const std::vector<Bytes> segments = run(2, 1000);
+	const std::vector<Bytes> datagrams{ udp::datagram({ .payload = 64 }),
+		                                udp::datagram({ .id = 8, .payload = 64, .fill = 9 }) };
+
+	path.add(alice);
+	for (const Bytes& packet : { datagrams[0], datagrams[1], segments[0], segments[1] })
+	{
+		path.receiver.on_tcp_data(alice.session, packet);
+	}
+	path.receiver.flush_tun();
+	ASSERT_TRUE(datagrams == split(to_kernel(path)));
+	ASSERT_TRUE(segments == split(to_kernel(path)));
+	ASSERT_TRUE(to_kernel(path, 20).empty());
+}
+
+TEST(a_refused_udp_packet_stops_only_udp_joining)
+{
+	DataPath path(false, true);
+	TestClient alice(SLOT, 1);
+	const UniqueFd refusing(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)); // EINVAL, see above
+
+	path.receiver.stop();
+	ASSERT_EQ(Err::ok, path.receiver.start(
+	                       path.loop, path.server_udp.get(), refusing.get(),
+	                       [](server::DataSession&, const ctrl::Message&) {},
+	                       [&](const char* why) { path.fatal.emplace_back(why); }, true));
+	path.add(alice);
+	for (std::uint16_t id = 7; 10 > id; ++id)
+	{
+		path.receiver.on_tcp_data(alice.session, udp::datagram({ .id = id }));
+	}
+	path.receiver.flush_tun();
+	ASSERT_TRUE(path.receiver.coalescing()); // TCP still is
+	ASSERT_TRUE(path.fatal.empty());
 }

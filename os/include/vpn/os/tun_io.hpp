@@ -1,12 +1,13 @@
 /**
  * @file tun_io.hpp
- * @brief Reads and writes of a TUN queue, with or without TCP offloads (IFF_VNET_HDR, vpn/offload.hpp).
+ * @brief Reads and writes of a TUN queue, with or without offloads (IFF_VNET_HDR, vpn/offload.hpp).
  *        The client's tun0 and the server's vpns0 queues use them the same way
  *        (SRD/docs/03-client-architecture.md §3, SRD/docs/09-server-architecture.md §5).
  *
  * Without offloads a read or a write is one IP packet. With offloads every read and write starts
- * with a virtio-net header: a read can be a TCP super-packet of up to 64 KB, which TunReader cuts
- * into segments, and TunWriter joins consecutive TCP segments of one flow into one write.
+ * with a virtio-net header: a read can be a TCP or UDP super-packet of up to 64 KB, which TunReader
+ * cuts into segments, and TunWriter joins consecutive TCP segments or UDP datagrams of one flow into
+ * one write.
  */
 #ifndef VPN_OS_TUN_IO_HPP
 #define VPN_OS_TUN_IO_HPP
@@ -38,7 +39,7 @@ public:
 
 	/**
 	 * @param pool Buffers for the packets. Must outlive the reader.
-	 * @param offload The queue has IFF_VNET_HDR and TCP offloads.
+	 * @param offload The queue has IFF_VNET_HDR and offloads.
 	 * @param sink Gets every packet.
 	 * @throws std::bad_alloc when @p offload and the 64 KB read buffer can't be allocated.
 	 */
@@ -75,14 +76,14 @@ class TunWriter
 {
 public:
 	/**
-	 * @param offload The queue has IFF_VNET_HDR and TCP offloads: TCP segments are joined until
-	 *        flush().
+	 * @param offload The queue has IFF_VNET_HDR and offloads: TCP segments and UDP datagrams are
+	 *        joined until flush().
 	 * @throws std::bad_alloc when @p offload and the 64 KB join buffer can't be allocated.
 	 */
 	explicit TunWriter(bool offload);
 
 	/**
-	 * @brief Writes a packet. With offloads a TCP segment may be kept instead, to be written with
+	 * @brief Writes a packet. With offloads a TCP or UDP packet may be kept instead, to be written with
 	 *        the next ones by flush(); a packet that can't be joined first writes what was kept, so
 	 *        the order stays.
 	 * @param fd The TUN queue.
@@ -95,7 +96,8 @@ public:
 	/**
 	 * @brief Writes the kept segments as one packet. If the kernel refuses it (EINVAL), they are
 	 *        written one by one and joining stops for good: the refusal says something about the
-	 *        kernel, not about the packet.
+	 *        kernel, not about the packet. After a refused UDP packet only UDP isn't joined any more:
+	 *        kernels before 6.2 know TCP super-packets only.
 	 * @param fd The TUN queue.
 	 * @return Err::ok (a full queue drops them); Err::io for any other write error.
 	 */
@@ -104,7 +106,7 @@ public:
 	/** @brief Forgets the kept segments without writing them. */
 	void discard() noexcept;
 
-	/** @return Whether segments are still joined: false without offloads, or after a refusal. */
+	/** @return Whether TCP segments are still joined: false without offloads, or after a refusal. */
 	[[nodiscard]] bool coalescing() const noexcept;
 
 	/** @return Packets written, counting each segment of a joined write. */
@@ -121,7 +123,7 @@ private:
 	 */
 	Err put(int fd, std::span<const iovec> parts, bool refusable) noexcept;
 
-	std::unique_ptr<offload::TcpCoalescer> coalescer_; // only with offloads
+	std::unique_ptr<offload::Coalescer> coalescer_; // only with offloads
 	bool coalesce_ = true;
 	std::uint64_t written_ = 0;
 	std::uint64_t dropped_ = 0;

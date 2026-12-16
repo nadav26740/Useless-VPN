@@ -47,7 +47,7 @@ public:
 	 * @param on_packet Called for every packet.
 	 * @param on_burst_done Called after every burst.
 	 * @param on_fatal Called once for a read error.
-	 * @param tun_offload tun0 has TCP offloads (NetworkSetup::tun_offload()).
+	 * @param tun_offload tun0 has offloads (NetworkSetup::tun_offload()).
 	 * @return Err::ok; Err::invalid when already started; Err::io when libuv fails;
 	 *         Err::no_memory without the 64 KB offload buffers.
 	 */
@@ -61,7 +61,7 @@ public:
 	[[nodiscard]] bool started() const noexcept;
 
 	/**
-	 * @brief Writes a packet from the server to tun0. With offloads a TCP segment may be kept for
+	 * @brief Writes a packet from the server to tun0. With offloads a TCP or UDP packet may be kept for
 	 *        flush() instead.
 	 * @param packet One IP packet.
 	 * @return Err::ok; Err::again when it was dropped (tun0 is full, or not started); Err::io for
