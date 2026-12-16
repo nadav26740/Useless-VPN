@@ -166,7 +166,7 @@ lost = summary.get("lost_percent")
 server_cpu = int(server_ticks) / int(hz) / float(seconds) * 100
 client_cpu = int(client_ticks) / int(hz) / float(seconds) * 100
 extra = f" packets/s={packets / float(seconds):.0f} lost={lost:.1f}%" if packets else ""
-print(f"{name:<18} {bits / 1e6:8.0f} Mbit/s  vpn-server CPU={server_cpu:5.1f}%  "
+print(f"{name:<20} {bits / 1e6:8.0f} Mbit/s  vpn-server CPU={server_cpu:5.1f}%  "
       f"vpn-client CPU={client_cpu:5.1f}%{extra}")
 EOF
 	perf report -i "$OUT/$name.perf.data" --no-children --sort comm,dso,sym -g none -q \
@@ -183,6 +183,7 @@ for transport in udp tcp; do
 	run_test "${transport}_tcp_up"
 	run_test "${transport}_tcp_down" -R
 	run_test "${transport}_udp_64b" -u -b 0 -l 64
+	run_test "${transport}_udp_64b_down" -u -b 0 -l 64 -R
 done
 echo
 echo "Results in $OUT: summary.txt, <test>.top.txt (hottest functions of vpn-server and vpn-client,"
