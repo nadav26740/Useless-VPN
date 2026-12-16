@@ -9,6 +9,7 @@
 #include "vpn/os/privilege.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -630,6 +631,42 @@ TEST(dns_never_restores_an_old_backup)
 	os::StateFile fresh(dir.file("fresh"));
 	ASSERT_EQ(Err::io, dns.apply(std::vector<TunConfig::Ip4>{ { 1, 1, 1, 1 } }, fresh, error));
 	ASSERT_TRUE(fresh.entries().empty()); // nothing recorded for a missing resolv.conf
+}
+
+TEST(dns_is_restored_from_another_filesystem)
+{
+	const std::filesystem::path other = "/dev/shm";
+	struct stat here = {};
+	struct stat there = {};
+	const test::TempDir etc;
+
+	if (0 != ::stat(etc.file("").c_str(), &here) || 0 != ::stat(other.c_str(), &there) ||
+	    here.st_dev == there.st_dev || 0 != ::access(other.c_str(), W_OK))
+	{
+		SKIP("needs a writable /dev/shm on another filesystem than the temporary folder");
+	}
+	const test::TempDir var(other);
+	const std::string resolv = etc.file("resolv.conf");
+	const std::string backup = var.file("resolv.conf.bak");
+	ResolvConfDns dns(resolv, backup);
+	os::StateFile state(var.file("state"));
+	std::string error;
+	const std::vector<TunConfig::Ip4> servers{ { 10, 8, 0, 1 } };
+
+	test::write_text(resolv, ORIGINAL_DNS, 0640);
+	ASSERT_EQ(Err::ok, dns.apply(servers, state, error));
+	ASSERT_TRUE(resolv_conf_text(servers) == test::read_text(resolv));
+	ASSERT_EQ(Err::ok, dns.restore(state, error));
+	ASSERT_EQ(std::string(ORIGINAL_DNS), test::read_text(resolv));
+	ASSERT_EQ(0, ::stat(resolv.c_str(), &here));
+	ASSERT_EQ(0640U, here.st_mode & 0777U);
+	ASSERT_TRUE(!std::filesystem::exists(backup));
+	ASSERT_TRUE(!std::filesystem::exists(resolv + ".vpn-new"));
+
+	// Twice is fine, and it doesn't undo a change made since.
+	test::write_text(resolv, "nameserver 192.168.1.2\n");
+	ASSERT_EQ(Err::ok, dns.restore(state, error));
+	ASSERT_TRUE("nameserver 192.168.1.2\n" == test::read_text(resolv));
 }
 
 TEST(privileges_are_checked_at_startup)

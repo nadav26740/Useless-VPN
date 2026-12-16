@@ -22,9 +22,10 @@ namespace vpn::test
 class TempDir
 {
 public:
-	TempDir()
+	/** @param parent Where to make it, e.g. a folder on another filesystem. */
+	explicit TempDir(const std::filesystem::path& parent = std::filesystem::temp_directory_path())
 	{
-		std::string name = (std::filesystem::temp_directory_path() / "vpntest-XXXXXX").string();
+		std::string name = (parent / "vpntest-XXXXXX").string();
 
 		if (nullptr == ::mkdtemp(name.data()))
 		{

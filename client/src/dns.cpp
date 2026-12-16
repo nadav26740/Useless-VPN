@@ -66,7 +66,7 @@ Err ResolvConfDns::apply(std::span<const TunConfig::Ip4> servers, os::StateFile&
 			return err;
 		}
 	}
-	return replace(resolv_conf_text(servers), error);
+	return replace(resolv_conf_text(servers), RESOLV_MODE, error);
 }
 
 /** @brief Records how to restore resolv.conf, then keeps a copy if it's a file. */
@@ -127,11 +127,11 @@ Err ResolvConfDns::save_original(os::StateFile& state, std::string& error)
  * @brief Replaces resolv.conf in one step. The new file is renamed over the path itself, so a link
  *        is replaced, not followed: systemd-resolved's own file stays as it is.
  */
-Err ResolvConfDns::replace(const std::string& text, std::string& error) const
+Err ResolvConfDns::replace(const std::string& text, mode_t mode, std::string& error) const
 {
 	const std::string temporary = resolv_conf_ + ".vpn-new";
 
-	if (!remove_file(temporary) || Err::ok != file::write(temporary, text, RESOLV_MODE))
+	if (!remove_file(temporary) || Err::ok != file::write(temporary, text, mode))
 	{
 		error = "can't write " + temporary;
 		return Err::io;
@@ -146,6 +146,33 @@ Err ResolvConfDns::replace(const std::string& text, std::string& error) const
 	return Err::ok;
 }
 
+/**
+ * @brief Copies the backup back and deletes it. A rename would fail when the state folder and
+ *        resolv.conf are on different filesystems, e.g. with a separate /var.
+ */
+Err ResolvConfDns::restore_file(const std::string& backup, std::string& error) const
+{
+	struct stat info = {};
+	std::string original;
+
+	if (0 != ::lstat(backup.c_str(), &info))
+	{
+		// No backup: the run stopped before it changed anything, or this was restored already.
+		return (ENOENT == errno) ? Err::ok : io_error(error, backup);
+	}
+	if (Err::ok != file::read(backup, MAX_RESOLV_CONF, original))
+	{
+		error = "can't read " + backup;
+		return Err::io;
+	}
+	if (const Err err = replace(original, info.st_mode & 0777U, error); Err::ok != err)
+	{
+		return err;
+	}
+	(void)remove_file(backup); // one that stays is harmless: the next run replaces it
+	return Err::ok;
+}
+
 Err ResolvConfDns::restore(const os::StateFile& state, std::string& error)
 {
 	const std::string mode = state.get(SECTION, "mode").value_or("none");
@@ -156,14 +183,7 @@ Err ResolvConfDns::restore(const os::StateFile& state, std::string& error)
 	}
 	if ("file" == mode)
 	{
-		const std::string backup = state.get(SECTION, "backup").value_or(backup_);
-
-		// No backup: the run stopped before it changed anything, or this was restored already.
-		if (0 != ::rename(backup.c_str(), resolv_conf_.c_str()) && ENOENT != errno)
-		{
-			return io_error(error, "restore " + resolv_conf_);
-		}
-		return Err::ok;
+		return restore_file(state.get(SECTION, "backup").value_or(backup_), error);
 	}
 	if ("symlink" == mode)
 	{
