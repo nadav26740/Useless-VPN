@@ -19,7 +19,7 @@ if (NOT VPN_HAVE_STD_FORMAT)
         "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} has no usable <format>. "
         "useless-vpn needs g++ 13 or newer (or clang 17 with libstdc++ 13+ / libc++ 17). "
         "Install a newer compiler and configure a fresh build directory with "
-        "-DCMAKE_CXX_COMPILER=<path to g++ 13+>. See README.md, Installation prerequisites.")
+        "-DCMAKE_CXX_COMPILER=<path to g++ 13+>. See docs/install.md, section 1.")
 endif()
 
 option(VPN_BUILD_TESTS "Build the tests" ON)
