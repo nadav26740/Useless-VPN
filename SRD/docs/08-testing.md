@@ -39,16 +39,23 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 
 ## 2. Integration test (no root): client network thread vs server engine on loopback
 
-`tests/integration/test_session_loopback.cpp` starts a `ServerEngine` (test mode, `--no-tun` behaviour) and a client `NetEngine` in one process on 127.0.0.1. The client gets a fake `ITunDevice` backed by a socketpair. The test checks:
-- The handshake completes and TUN_CONFIG arrives.
-- A packet written to the fake TUN on one side comes out of the other side.
-- With no traffic, the client sends HEARTBEAT after `QUIET` and gets PONG. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD` (the test shortens QUIET and DEAD through a test-only hook).
-- A rekey happens when the interval is set to 1 s, and traffic keeps flowing, including UDP data sent right after REKEY_ACK.
-- The UDP switch works, and fallback happens with `--no-udp`.
-- A second client with the same key replaces the first, and the first sees CLOSE NORMAL.
-- TUN_CONFIG carries the pushed DNS list when configured.
+`tests/integration/test_session_loopback.cpp` runs a `ServerEngine` with one worker on its own thread and client `NetEngine`s on the test's thread, in one process on 127.0.0.1:
+- **tun0:** START_DATA gives the client one end of a `SOCK_SEQPACKET` pair, and the test holds the other end. `ITunDevice` sits one layer up, in the supervisor, so it isn't involved.
+- **vpns0:** the worker also gets one end of a `SOCK_SEQPACKET` pair, so the test can check packets in both directions. One case uses `--no-tun` (EchoTun) instead.
+- **UDP relay:** the client's UDP goes through a relay in the test. The relay reads the clear header of each datagram (tunnel or control, and the key_id), and it can drop or block datagrams. TCP goes straight to the server.
+- **Timings:** `NetTimings` shortens the client's QUIET, DEAD and rekey probe interval. The server's test options (SRD/docs/07-test-server.md) are set in `EngineSetup`.
 
-This works because tun0 sits behind `ITunDevice` and the server's side is behind the same interface.
+The test checks:
+- The handshake completes and TUN_CONFIG arrives, with the pushed DNS list when one is configured.
+- Packets flow both ways over TCP, and over UDP through the relay.
+- With `--no-tun`, a ping to the server's address gets its reply.
+- An idle session stays up for 3 × `DEAD`, because the client's HEARTBEATs get PONGs. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD`.
+- With a rekey interval of 1 s, two rekeys happen while numbered packets flow both ways, and every packet arrives once and in order. The relay drops the UDP_PROBE sent right after the first REKEY_ACK, so the server must switch to the new key on data alone.
+- `tunnel.udp_enabled` moves the data to UDP and back to TCP. With `--no-udp`, the session uses TCP, and turning UDP on is refused.
+- When the relay blocks UDP, the client falls back to TCP and data keeps flowing.
+- A second client with the same key replaces the first, and the first sees CLOSE NORMAL.
+- STOP with CLOSE ends the server's session.
+- A client key that isn't authorized ends with AUTH_FAILED.
 
 ## 3. End to end (`tests/e2e/run.sh`, root, network namespaces)
 
