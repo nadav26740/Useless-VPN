@@ -6,9 +6,12 @@
 #include <array>
 #include <exception>
 #include <format>
+#include <grp.h>
 #include <netinet/in.h>
 #include <new>
+#include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace vpn::client
 {
@@ -33,6 +36,32 @@ std::string ip6_text(const std::optional<TunConfig>& tun)
 		return "none";
 	}
 	return std::format("{}/{}", text.data(), tun->tun_ip6->prefix_len);
+}
+
+/** chown's "leave the owner as it is". */
+constexpr uid_t KEEP_OWNER = static_cast<uid_t>(-1);
+/** Room for one group entry with its member list; getgrnam_r answers ERANGE beyond it. */
+constexpr std::size_t GROUP_ENTRY_BYTES = 16384;
+
+/**
+ * @brief Looks up a group by name.
+ * @param name The group name.
+ * @param gid Receives its ID.
+ * @return Err::ok, or Err::invalid when there is no such group or it can't be read.
+ */
+Err group_id(const std::string& name, gid_t& gid)
+{
+	std::vector<char> buffer(GROUP_ENTRY_BYTES);
+	group entry{};
+	group* found = nullptr;
+
+	if (0 != ::getgrnam_r(name.c_str(), &entry, buffer.data(), buffer.size(), &found) ||
+	    nullptr == found)
+	{
+		return Err::invalid;
+	}
+	gid = found->gr_gid;
+	return Err::ok;
 }
 
 } // namespace
@@ -78,9 +107,22 @@ ControlServer::~ControlServer()
 	*alive_ = false;
 }
 
-Err ControlServer::open(const std::string& path, std::string& error)
+Err ControlServer::open(const std::string& path, const std::string& group, std::string& error)
 {
-	Err err = server_->bind(path, SOCKET_MODE);
+	gid_t gid = 0;
+
+	if (!group.empty() && Err::ok != group_id(group, gid))
+	{
+		error = "control socket group " + group + " doesn't exist";
+		return Err::invalid;
+	}
+	Err err = server_->bind(path, group.empty() ? SOCKET_MODE : GROUP_SOCKET_MODE);
+
+	if (Err::ok == err && !group.empty() && 0 != ::lchown(path.c_str(), KEEP_OWNER, gid))
+	{
+		error = "can't give the control socket " + path + " to group " + group;
+		return Err::io;
+	}
 
 	switch (err)
 	{

@@ -138,7 +138,7 @@ Err Supervisor::start(std::string& error)
 		return Err::io;
 	}
 	control_ = std::make_unique<ControlServer>(loop_, static_cast<ControlActions&>(*this), logger_);
-	if (const Err err = control_->open(settings.control_socket, error); Err::ok != err)
+	if (const Err err = control_->open(settings.control_socket, settings.control_socket_group, error); Err::ok != err)
 	{
 		return err;
 	}

@@ -28,6 +28,7 @@ file =                          ; empty = stderr
 client_key = /etc/vpnclient/client_key
 known_hosts = /etc/vpnclient/known_hosts
 control_socket = /run/vpnclient/control.sock
+control_socket_group =             ; empty: root only (0600). A group: 0660 for its members
 state_file = /var/lib/vpnclient/state
 ```
 
@@ -85,7 +86,7 @@ All of these are text files, one entry per line. Lines starting with `#` are ign
 
 ## 4. Control socket protocol (vpnctl and GUI)
 
-The socket is a Unix stream socket at `paths.control_socket`. The client creates its directory if needed, removes a stale socket file first, and sets mode `0600`. Several clients can be connected at once.
+The socket is a Unix stream socket at `paths.control_socket`. The client creates its directory if needed, removes a stale socket file first, and sets mode `0600`, so only root can use it. When `paths.control_socket_group` names a group, the mode is `0660` and the file belongs to that group, so its members can run vpnctl without sudo (for the GUI). A group that doesn't exist stops the startup with an error. Several clients can be connected at once.
 
 - **Framing:** UTF-8 text lines ending in `\n`, at most 1024 bytes. A longer line gets `ERR line_too_long` and the connection is closed.
 - **Fields** are separated by single spaces. Values can't contain spaces, except the free text at the end of `ERR` and `EVENT` lines.

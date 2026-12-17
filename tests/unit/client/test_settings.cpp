@@ -108,6 +108,7 @@ TEST(missing_keys_take_their_defaults)
 	ASSERT_TRUE(defaults.udp_enabled == settings.udp_enabled);
 	ASSERT_TRUE(LogLevel::info == settings.log_level);
 	ASSERT_TRUE(defaults.state_file == settings.state_file);
+	ASSERT_TRUE(settings.control_socket_group.empty());
 }
 
 TEST(values_are_parsed)
@@ -126,6 +127,10 @@ TEST(values_are_parsed)
 	ASSERT_EQ(60U, settings.rekey_interval_s);
 	ASSERT_TRUE(LogLevel::debug == settings.log_level);
 	ASSERT_TRUE("/var/log/v" == settings.log_file);
+
+	ASSERT_EQ(Err::ok, parse("[server]\nip = 1.2.3.4\n[paths]\ncontrol_socket_group = vpnusers\n",
+	                         settings, error));
+	ASSERT_TRUE("vpnusers" == settings.control_socket_group);
 }
 
 TEST(bad_configs_are_refused)
@@ -145,6 +150,8 @@ TEST(bad_configs_are_refused)
 	expect_refused(head + "[logging]\nlevel = trace\n", 4, "logging.level");
 	expect_refused(head + "[logging]\nfile = log.txt\n", 4, "absolute");
 	expect_refused(head + "[paths]\nclient_key =\n", 4, "absolute");
+	expect_refused(head + "[paths]\ncontrol_socket_group = vpn users\n", 4, "group name");
+	expect_refused(head + "[paths]\ncontrol_socket_group = -x\n", 4, "group name");
 
 	Settings settings;
 	FileError error;
@@ -170,7 +177,7 @@ TEST(every_descriptor_is_unique_and_round_trips)
 		}
 		ASSERT_TRUE(!descriptor.needs_server || descriptor.runtime_mutable);
 	}
-	ASSERT_EQ(16U, names.size());
+	ASSERT_EQ(17U, names.size());
 	ASSERT_TRUE(nullptr == client::find_setting("server"));
 	ASSERT_TRUE(nullptr == client::find_setting("server.nope"));
 	ASSERT_TRUE(client::find_setting("tunnel.udp_enabled")->needs_server);

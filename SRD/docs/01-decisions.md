@@ -34,7 +34,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | C4 | IPv6 | The server can assign an IPv6 address in TUN_CONFIG. If it does, IPv6 goes through tun0 (`::/1`, `8000::/1`). If not, IPv6 is blocked with unreachable routes so it never leaks |
 | C5 | Crash recovery | A state file records every network change, and startup undoes the changes left by a crashed run |
 | C6 | Privileges | Requires root or CAP_NET_ADMIN, checked at startup |
-| C7 | Settings source | Unix control socket with a text-line protocol, used by `vpnctl` and by a future GUI |
+| C7 | Settings source | Unix control socket with a text-line protocol, used by `vpnctl` and by the GUI. Root-only (0600) by default; `paths.control_socket_group` opens it (0660) to one group, for the GUI (owner, 2026-12-17) |
 | C8 | Fingerprint confirmation | Prompt on the TTY if there is one, otherwise through the control socket (`fingerprint accept|reject`) |
 | C9 | Full send queue | Drop data frames, never control frames |
 | C10 | Buffers | Preallocated pool, no `malloc` per packet, no lock (one network thread). Encryption and decryption happen in place |

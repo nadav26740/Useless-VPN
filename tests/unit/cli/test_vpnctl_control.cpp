@@ -86,7 +86,7 @@ public:
 		server_.emplace(loop_, actions, logger_);
 		std::string error;
 
-		ASSERT_EQ(Err::ok, server_->open(socket, error));
+		ASSERT_EQ(Err::ok, server_->open(socket, {}, error));
 		wake_ = loop::make_handle<uv_async_t>(
 		    [this](uv_async_t* handle)
 		    {
