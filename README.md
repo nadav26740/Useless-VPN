@@ -85,7 +85,7 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 | Client control tool | `vpnctl` | Implemented |
 | Server (about 100 clients, max 250) | `vpn-server` | Implemented, not yet tested as root |
 | Server admin tool | `vpnserverctl` | Implemented |
-| GUI | | Deferred |
+| GUI | WIP | Deferred |
 
 > **Status:** the programs pass their unit tests, but nobody has run them together as root yet. If something fails, run with `-v` and keep the log.
 
