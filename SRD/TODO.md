@@ -32,7 +32,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 
 ## Stage 5: full tests
 - [x] 18 Loopback test, no root
-- [ ] 19 End-to-end tests, systemd install rules. The end-to-end tests are done: `tests/e2e/run.sh` (62 checks) and `run_server.sh` (46 checks) passed as root on 2026-12-16 (kernel 7.0). The systemd install rules are open
+- [x] 19 End-to-end tests, systemd install rules. The end-to-end tests are done: `tests/e2e/run.sh` (62 checks) and `run_server.sh` (46 checks) passed as root on 2026-12-16 (kernel 7.0). `cmake --install` installs the units to `<prefix>/lib/systemd/system` with `ExecStart` under `<prefix>/bin`, and the example configs to `<prefix>/share/doc/useless-vpn`; `install.layout` checks it
 - [ ] 20 100-client test and `SRD/docs/12-performance.md`
 
 ## Stage 6: Upgrading to post quantum cryptography

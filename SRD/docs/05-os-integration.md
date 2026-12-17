@@ -82,4 +82,4 @@ At startup: if `geteuid() == 0`, the client continues. Otherwise it checks with 
 
 ## 8. systemd unit
 
-`config/vpn-client.service` is provided, and TODO phase 9 installs it: `Type=simple`, `ExecStart=/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, `Restart=on-failure`, `RuntimeDirectory=vpnclient`, `StateDirectory=vpnclient`.
+`config/vpn-client.service`, installed by `cmake --install` (`06` §3): `Type=simple`, `ExecStart=/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, `Restart=on-failure`, `RuntimeDirectory=vpnclient`, `StateDirectory=vpnclient`.

@@ -40,3 +40,10 @@ vpn_add_test_dir(unit/client vpn_client_core)
 vpn_add_test_dir(unit/server vpn_server_core)
 vpn_add_test_dir(unit/cli    vpn_common vpn_client_core)
 vpn_add_test_dir(integration vpn_client_core vpn_server_core)
+
+# The install rules: installs into the build tree and checks the units (tests/install).
+add_test(NAME install.layout
+         COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/install_check
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/install/check_install.cmake)
+set_tests_properties(install.layout PROPERTIES LABELS install TIMEOUT 120)

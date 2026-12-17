@@ -41,11 +41,12 @@ Stop with Ctrl+C or `sudo vpnctl disconnect`. The client then removes everything
 ### As a systemd service
 
 ```sh
-sudo cp config/vpn-client.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now vpn-client
 journalctl -u vpn-client -f
 ```
+
+`cmake --install` put the unit in `/usr/local/lib/systemd/system` ([Install](install.md#4-install)).
 
 ## 3. Check and control the client
 

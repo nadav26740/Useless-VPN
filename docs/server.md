@@ -113,13 +113,12 @@ sudo vpn-server -c /etc/vpnserver/server.conf -v
 ### As a systemd service
 
 ```sh
-sudo cp config/vpn-server.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now vpn-server
 journalctl -u vpn-server -f
 ```
 
-The unit runs `vpn-server --cleanup` after every stop, so a crash never leaves NAT rules or forwarding settings behind.
+`cmake --install` put the unit in `/usr/local/lib/systemd/system` ([Install](install.md#4-install)). The unit runs `vpn-server --cleanup` after every stop, so a crash never leaves NAT rules or forwarding settings behind.
 
 ### Open the firewall
 
