@@ -33,7 +33,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 ## Stage 5: full tests
 - [x] 18 Loopback test, no root
 - [x] 19 End-to-end tests, systemd install rules. The end-to-end tests are done: `tests/e2e/run.sh` (62 checks) and `run_server.sh` (46 checks) passed as root on 2026-12-16 (kernel 7.0). `cmake --install` installs the units to `<prefix>/lib/systemd/system` with `ExecStart` under `<prefix>/bin`, and the example configs to `<prefix>/share/doc/useless-vpn`; `install.layout` checks it
-- [ ] 20 100-client test and `SRD/docs/12-performance.md`
+- [x] 20 100-client test and `SRD/docs/12-performance.md`. `tests/load/load_clients` (no root): the handshake limits, 100 logins over UDP, `max_clients`, a 60 s soak with pings and a rekey on every session, shutdown. Measured on 2026-12-17 (`-O2`, no sanitizers, 2 workers): 100 sessions in 0.09 s, login p50 4.7 ms, about 110 KiB of server memory per session, 4.6% of a core for 2 000 packets/s; 249 clients pass too. `ctest` runs it with 20 clients
 
 ## Stage 6: Upgrading to post quantum cryptography
 Changes decision I5, protocol §1 and §7, and threat-model item A8. The owner approves each unit before it starts.

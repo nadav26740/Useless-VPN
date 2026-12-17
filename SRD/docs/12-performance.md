@@ -1,0 +1,81 @@
+# 12 Performance
+
+What the server and the data path were measured to do, how, and on what. The test plan is `08` (§2c for the 100-client test, §5 for the benchmarks). `docs/performance-estimations.md` is the user-facing summary, with rough comparisons to WireGuard and OpenVPN.
+
+## 1. Machine and builds
+
+All numbers below come from one laptop:
+
+- Intel Core i5-13420H (4 performance and 4 efficiency cores, 12 threads), Linux 7.0.
+- Server and clients on the same machine. Nothing crossed a real network.
+
+The 100-client test needs the server's test mode (`--no-root --no-tun`, `07`), which only Debug builds have. For its numbers the server and the load tool were built as Debug with the sanitizers off and `-O2`, which keeps the test mode and is optimized like a Release build:
+
+```sh
+cmake -S . -B build-load -DCMAKE_BUILD_TYPE=Debug -DVPN_SANITIZERS=OFF -DCMAKE_CXX_FLAGS_DEBUG="-O2 -g"
+cmake --build build-load -j --target load_clients
+```
+
+The data-path numbers (§3) come from a RelWithDebInfo build with frame pointers (`tests/bench/README.md`).
+
+## 2. 100 clients on one server
+
+Measured on 2026-12-17 with `tests/load/load_clients` (`08` §2c), 2 server workers unless noted. Every client logs in over TLS, switches to UDP, pings the server's tunnel address through its session (EchoTun answers) and rekeys once during the soak.
+
+| Run | Logins | Login time p50 / p99 | Ping RTT p50 / p99 / max | Server memory | Server CPU in the soak |
+|---|---|---|---|---|---|
+| 100 clients, 10 pings/s each, 60 s | 100 in 0.09 s, none refused | 4.7 / 15.4 ms | 0.39 / 1.09 / 10.9 ms | 17.4 MiB idle, 28.1 MiB loaded: 110 KiB per session | 4.6% of a core, 1 992 packets/s |
+| 100 clients, 100 pings/s each, 30 s | 100 in 0.07 s, none refused | 3.7 / 15.1 ms | 1.25 / 2.56 / 13.4 ms | 28.4 MiB loaded: 113 KiB per session | 22.8% of a core, 18 920 packets/s |
+| 249 clients, 10 pings/s each, 30 s | 249 in 0.18 s, none refused | 3.7 / 17.2 ms | 0.59 / 1.51 / 16.6 ms | 43.5 MiB loaded: 107 KiB per session | 8.9% of a core, 4 973 packets/s |
+
+In all three runs every check passed: every client got its own address, `vpnserverctl sessions` listed them all on UDP, the next client was refused at `max_clients`, every ping was answered, no session was lost, every rekey was confirmed by the server, and `vpnserverctl shutdown` sent CLOSE SHUTDOWN to every client and exited with 0. The limits of G13 held as configured: 5 handshakes per source address, 16 in progress.
+
+How to read this:
+
+- **Memory per session is about 110 KiB.** Most of it is the TLS connection and the per-session buffers. 250 sessions, the maximum, fit in under 50 MiB.
+- **Logins are cheap.** The load tool logs in 8 clients at a time, below the limit of 16 handshakes in progress, so no login was refused. A login takes a few milliseconds; the p99 is set by the clients waiting their turn.
+- **Small packets at a low rate cost 12–23 µs of server CPU each.** That is the cost of waking up for one packet at a time. In a large transfer the server handles batches, and the cost per packet is far lower (§3).
+- **The ping RTT is mostly the load tool.** It runs every client in one thread with a 1 ms poll timeout, so it adds up to about a millisecond. The server's own share is small.
+- **The tool, not the server, limits the ping rate.** At 100 pings/s per client it reached about 95 per second.
+
+`ctest` runs a short version (20 clients, 10 s) on every build. In the Debug build with ASan it passes with the same results, but the memory and CPU figures are several times higher, so don't use them as measurements.
+
+## 3. Data path
+
+Measured with `tests/bench/netns_profile.sh`: `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel, MTU 1400, 2 server workers, one flow, average of two runs. `docs/performance-estimations.md` has the full table, and `TODO.md` units 29–32b the before/after numbers of each optimization.
+
+| Test (2026-12-16, all offloads on) | Throughput | vpn-server CPU | vpn-client CPU |
+|---|---|---|---|
+| UDP tunnel, upload | 10 318 Mbit/s | 97% | 96% |
+| UDP tunnel, download | 10 988 Mbit/s | 98% | 98% |
+| TCP tunnel, upload | 10 055 Mbit/s | 100% | 94% |
+| TCP tunnel, download | 10 417 Mbit/s | 100% | 98% |
+| UDP tunnel, 64-byte UDP upload | 608 Mbit/s, 2.1% lost | 84% | 100% |
+| UDP tunnel, 64-byte UDP download | 327 Mbit/s, 23.4% lost | 159% | 95% |
+
+What the optimizations changed (TODO units 29–32b):
+
+- TUN offloads on the server (29): UDP tunnel up 2 563 → 3 623 Mbit/s, TCP tunnel up 3 255 → 6 419.
+- TUN offloads on the client (30b): UDP tunnel up 6 414 → 10 858 Mbit/s, down 3 606 → 10 745.
+- UDP offloads on the TUN devices (31b): 64-byte UDP upload 332 → 608 Mbit/s, loss 47% → 2%.
+- UDP GSO and GRO on the tunnel's sockets (32b): UDP tunnel up 3 672 → 9 721 Mbit/s, CPU per Gbit/s 53–64% lower.
+
+## 4. Limits
+
+- **One session uses one core.** A session lives on one worker, and a single large transfer keeps that worker near 100% (§3). More workers help with more clients, not with one fast client.
+- **Small packets cost the most.** Each packet that isn't batched costs a system call on each side. Downloads of small datagrams are the weakest case (§3).
+- **Not measured:** many clients each moving a lot of data at once, clients on a real network with loss and delay, and machines other than this laptop.
+
+## 5. Reproducing
+
+```sh
+# 100 clients (no root), after building build-load as in §1:
+build-load/tests/load_clients                                   # 100 clients, 10 pings/s, 60 s
+build-load/tests/load_clients --clients 100 --soak 30 --pings 100
+build-load/tests/load_clients --clients 249 --soak 30
+
+# Data path (root), see tests/bench/README.md:
+sudo tests/bench/netns_profile.sh build-prof /tmp/uvpn-prof
+```
+
+`tests/load/README.md` lists the load tool's options.

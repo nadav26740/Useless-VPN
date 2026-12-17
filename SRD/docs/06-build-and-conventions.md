@@ -18,6 +18,7 @@ useless-vpn/
     ├── test_main.hpp  test_util.hpp     # own test harness
     ├── unit/<library>/test_<name>.cpp   # one executable each, registered as <library>.<name>
     ├── integration/     # label "integration", no root
+    ├── load/            # the 100-client test, label "load", no root (08 §2c)
     ├── fuzz/            # libFuzzer targets, -DVPN_FUZZ=ON with clang++
     ├── proverif/        # ProVerif models of the login, label "proverif" when proverif is installed
     ├── install/         # check of the install rules, label "install", no root

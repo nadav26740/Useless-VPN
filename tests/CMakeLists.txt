@@ -47,3 +47,17 @@ add_test(NAME install.layout
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/install_check
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/install/check_install.cmake)
 set_tests_properties(install.layout PROPERTIES LABELS install TIMEOUT 120)
+
+# The 100-client test (tests/load, SRD/docs/08-testing.md §2c). ctest runs a short version; the
+# full run is in tests/load/README.md.
+add_executable(load_clients load/load_clients.cpp)
+target_include_directories(load_clients PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(load_clients PRIVATE vpn_common)
+if (TARGET vpn-server AND TARGET vpnserverctl)
+    target_compile_definitions(load_clients PRIVATE
+                               VPN_SERVER_PATH="$<TARGET_FILE:vpn-server>"
+                               VPNSERVERCTL_PATH="$<TARGET_FILE:vpnserverctl>")
+    add_dependencies(load_clients vpn-server vpnserverctl)
+endif()
+add_test(NAME load.clients COMMAND load_clients --clients 20 --soak 10)
+set_tests_properties(load.clients PROPERTIES LABELS load TIMEOUT 300 SKIP_RETURN_CODE 77)

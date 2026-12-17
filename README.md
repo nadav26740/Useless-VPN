@@ -217,10 +217,10 @@ _For more, see the documentation:_
 - [x] OS access: TUN, netlink routes, nftables, sysctl, crash-safe state file
 - [x] Server and client engines, fuzzing, threat model and ProVerif login model
 - [x] Programs: `vpn-server`, `vpnserverctl`, `vpn-client`, `vpnctl`
-- [ ] Full tests
+- [x] Full tests
     - [x] Loopback test without root
     - [x] End-to-end tests in network namespaces, systemd install rules
-    - [ ] 100-client load test
+    - [x] 100-client load test
 - [ ] Post-quantum cryptography
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)

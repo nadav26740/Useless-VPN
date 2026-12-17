@@ -2,6 +2,8 @@
 
 For a single connection that moves a lot of data, useless-vpn is now in WireGuard's range and far ahead of classic OpenVPN. For very small packets, uploads now reach the low end of kernel WireGuard's estimated range, and downloads are still below it.
 
+For many clients at once, see [`SRD/docs/12-performance.md`](../SRD/docs/12-performance.md): 100 clients on one server use about 110 KiB of server memory each and log in within a few milliseconds.
+
 Only useless-vpn's numbers are measured. The WireGuard and OpenVPN numbers are estimated ranges from published benchmarks on similar modern x86 machines; they were **not** measured on the same machine.
 
 ## Large transfers: one TCP connection through the tunnel

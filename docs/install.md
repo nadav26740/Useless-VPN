@@ -71,7 +71,7 @@ sudo tests/e2e/run.sh
 sudo tests/e2e/run_server.sh
 ```
 
-The ProVerif models run only when `proverif` is installed. The fuzz targets need clang and `-DVPN_FUZZ=ON`. See [`SRD/docs/08-testing.md`](../SRD/docs/08-testing.md) for the whole test plan.
+`ctest` also runs a short 100-client test (20 clients, no root). The full one, with 100 clients, is `build/tests/load_clients`; see [`tests/load/README.md`](../tests/load/README.md). The ProVerif models run only when `proverif` is installed. The fuzz targets need clang and `-DVPN_FUZZ=ON`. See [`SRD/docs/08-testing.md`](../SRD/docs/08-testing.md) for the whole test plan.
 
 ## 4. Install
 

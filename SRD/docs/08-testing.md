@@ -63,6 +63,17 @@ The test checks:
 
 It changes nothing outside its scratch folder: every path in the install manifest must be inside it, and at the end, also after a failed install, it deletes the folder and puts back the build tree's `install_manifest.txt`, which a real `sudo cmake --install` wrote and the uninstall step reads. It checks that both worked. A run that was killed leaves the real manifest beside it as `install_manifest.txt.saved-by-install-check`, and the next run restores it first.
 
+## 2c. The 100-client test (`tests/load/load_clients`, no root)
+
+`load_clients` starts the real `vpn-server` (test mode `--no-root --no-tun`, `max_clients` set to the number of clients) and runs N clients against it from one thread. The clients speak the protocol with vpn_common's TLS, framing and packet codec, so no TUN device is needed. Client *i* connects from 127.0.0.(2 + *i*), so the per-address limit sees N addresses. `ctest` runs it with 20 clients and a 10 s soak (label `load`); the full run is 100 clients and 60 s. The checks:
+- **Handshake limits (G13):** of 6 idle connections from one address, the 6th is closed before TLS. Of 20 from different addresses, 16 are taken and 4 are closed. When they are abandoned, the server's `pending` count returns to 0.
+- **Logins:** every client logs in, gets TUN_CONFIG with its own address, registers UDP and gets UDP_PROBE_PONG. `vpnserverctl sessions` lists N sessions, all on UDP.
+- **`max_clients`:** client N + 1 is closed before TLS.
+- **Soak:** every client pings the server's tunnel address through its session (EchoTun answers), and every ping is answered. Every client rekeys once, and the server's packets arrive under the new key. No session is lost.
+- **Shutdown:** after `vpnserverctl shutdown`, every client gets CLOSE SHUTDOWN and the server exits with 0.
+
+It also reports the login times, the ping round trips, and the server's memory and CPU from `/proc`. `12-performance.md` §2 has the results. The server dies with the tool (`PR_SET_PDEATHSIG`). SIGINT and SIGTERM stop it and delete its folder, and each run deletes the folders of earlier runs that were killed with SIGKILL.
+
 ## 3. End to end (`tests/e2e/run.sh`, root, network namespaces)
 
 1. Create netns `vpn-srv` and `vpn-cli`, joined by a veth pair: `10.99.0.1/24` (srv) and `10.99.0.2/24` (cli). Give `vpn-cli` a default route via 10.99.0.1.
