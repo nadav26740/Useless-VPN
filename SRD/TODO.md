@@ -56,5 +56,17 @@ Today each packet costs one TUN `read` and one TUN `write`, and that kernel work
 - [x] 32 UDP GSO and GRO on the outer UDP sockets (decisions C12, C15, S19, `03` §3, `04`, `09` §5, `10`): `vpn/os/udp_io.hpp` shared by both, `udp_offload` settings, `bench_data_path --udp-offload`, `UDP_OFFLOAD` in `netns_profile.sh`. Bench, UDP tunnel with TUN offloads on both sides: up 3720 → 6650 Mbit/s, down 3530 → 6490; 64-byte packets 0.29 → 0.48 Mpps
 - [x] 32b Before/after numbers from `netns_profile.sh` (root), TUN offloads on both sides, UDP offloads off → on: UDP tunnel up 3672 → 9721 Mbit/s, down 3854 → 9989; CPU per Gbit/s 53–64% lower on both sides; 64-byte UDP 217 → 318 Mbit/s delivered (loss 68% → 49%). TCP tunnel unchanged (9.0–10 Gbit/s). TCP retransmits on the UDP tunnel 5996 → 11629, fewer per byte
 
+## Stage 8: throughput on real links
+The namespace benchmarks have no delay and no loss. On a real link (client at home, server in Docker on EC2, 2026-12-17) the UDP tunnel was far slower than the TCP tunnel.
+- [x] 33 Hotfix (branch `HOTFIX/low-traffic-UDP`): 4 MiB send and receive buffers on the tunnel's UDP sockets, `os::set_udp_buffers` (`SO_*BUFFORCE`, falls back to `SO_*BUF`). With the default 208 KB the client dropped bursts (`ss -uanm` showed `d111`, `UdpRcvbufErrors` rising) and the tunnelled TCP fell to about 4.5 Mbit/s download, TCP tunnel 700–750. With the fix on the client only: about 120 Mbit/s, `d0`. The server gets the buffers once its image is rebuilt with the fix
+- [ ] 34 Find why the UDP tunnel download stays near 120 Mbit/s against 700 for TCP. Already ruled out: socket buffer drops on either side after 33, drops on the EC2 host's interfaces. To check next:
+    - packet loss on the path: the server's `tx_packets` (`vpnserverctl status`) against the client's `rx_packets` over one test
+    - `dropped=` in `vpnserverctl status`: `HandoverQueue` (256 slots) drops when a worker that doesn't own the session reads the packet from vpns0, and `deliver_handover` flushes after every packet; try `workers = 1`
+    - bursts: with UDP GSO the server sends up to 64 KB at EC2 line rate, which a slower hop may drop, while TCP is paced; try `udp_offload = false`, then pacing
+    - server CPU on the instance type during the test
+    - note: inside the container, `ss -uanm` needs `-a` (or `'sport = :52550'`), the UDP sockets aren't connected
+- [ ] 35 Document the 4 MiB UDP socket buffers in `03` §3 and `09` §5 (owner to approve)
+- [ ] 36 `cli.vpnctl_offline` (`usage_errors_exit_2`) fails while a `vpn-client` runs on the same machine: `vpnctl status` reaches its control socket and exits 0. Point the test at a socket path that can't exist
+
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)
