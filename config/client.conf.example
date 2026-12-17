@@ -21,4 +21,5 @@ file =                          ; empty = stderr
 client_key = /etc/vpnclient/client_key
 known_hosts = /etc/vpnclient/known_hosts
 control_socket = /run/vpnclient/control.sock
+control_socket_group =          ; empty = root only; a group (e.g. vpnusers) = 0660 for it
 state_file = /var/lib/vpnclient/state

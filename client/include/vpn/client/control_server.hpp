@@ -114,6 +114,7 @@ class ControlServer
 {
 public:
 	static constexpr mode_t SOCKET_MODE = 0600;
+	static constexpr mode_t GROUP_SOCKET_MODE = 0660; /**< With paths.control_socket_group. */
 
 	/**
 	 * @brief Creates the server without a socket. Throws std::runtime_error when libuv fails.
@@ -128,12 +129,15 @@ public:
 	ControlServer& operator=(const ControlServer&) = delete;
 
 	/**
-	 * @brief Creates the socket file (mode 0600) and starts serving.
+	 * @brief Creates the socket file and starts serving. Without a group the file is root-only
+	 *        (0600); with one it is 0660 and belongs to that group, so its members can use vpnctl.
 	 * @param path The socket path. Its folder is made if missing.
+	 * @param group paths.control_socket_group: a group name, or empty.
 	 * @param error Receives a readable message on failure.
-	 * @return As LineServer::bind() and listen().
+	 * @return As LineServer::bind() and listen(); Err::invalid when the group doesn't exist;
+	 *         Err::io when the socket can't be given to it.
 	 */
-	Err open(const std::string& path, std::string& error);
+	Err open(const std::string& path, const std::string& group, std::string& error);
 
 	/**
 	 * @brief Sends `EVENT <text>` to every subscribed client.

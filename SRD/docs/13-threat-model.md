@@ -61,7 +61,7 @@ What useless-vpn protects, against whom, and what it doesn't. The protocol is in
 | R8 | **A stolen client key** lets the thief log in as that user until it is revoked | `delete_user` revokes and cuts the live session (G10) |
 | R9 | **No post-quantum key exchange** | Out of scope (A8). Traffic recorded today could be read by a future quantum computer |
 | R10 | **Core dumps and swap** could hold keys. No `PR_SET_DUMPABLE`, `mlock` or systemd sandboxing is used yet | Open item for the owner (§6) |
-| R11 | **The client runs as root** (or with CAP_NET_ADMIN), with no privilege drop | It needs to change routes, DNS and nftables while running. The control socket is 0600, so only root can steer it |
+| R11 | **The client runs as root** (or with CAP_NET_ADMIN), with no privilege drop | It needs to change routes, DNS and nftables while running. The control socket is 0600 by default, so only root can steer it. With `paths.control_socket_group` (for the GUI) it is 0660 and every member of that group can disconnect, change settings, turn the kill switch off and accept a new server's fingerprint. That group is then the trust boundary: add only people who may control this machine's VPN. The client checks every `set` value as before |
 | R12 | **DNS without the kill switch** may use the system resolver during a reconnect | Turn on `kill_switch` |
 
 ## 5. Out of scope

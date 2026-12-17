@@ -100,6 +100,7 @@ sudo vpnctl set tunnel.kill_switch true
 | `paths.client_key` | `/etc/vpnclient/client_key` | no | |
 | `paths.known_hosts` | `/etc/vpnclient/known_hosts` | no | |
 | `paths.control_socket` | `/run/vpnclient/control.sock` | no | |
+| `paths.control_socket_group` | empty | no | empty: only root can use the control socket (0600). A group name: the socket is 0660 and belongs to that group, so its members can run vpnctl without sudo. Add only people who may control this machine's VPN. The group must exist |
 | `paths.state_file` | `/var/lib/vpnclient/state` | no | |
 
 To change a `server.*` or `paths.*` key, edit `client.conf` and restart the client. A `set` that fails validation answers `ERR invalid <reason>` and changes nothing.

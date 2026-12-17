@@ -42,6 +42,7 @@ struct Settings
 	std::string client_key = "/etc/vpnclient/client_key";
 	std::string known_hosts = "/etc/vpnclient/known_hosts";
 	std::string control_socket = "/run/vpnclient/control.sock";
+	std::string control_socket_group; /**< Empty: the socket is root-only (0600). Else 0660 for this group. */
 	std::string state_file = "/var/lib/vpnclient/state";
 };
 

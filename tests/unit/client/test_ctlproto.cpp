@@ -8,11 +8,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <grp.h>
 #include <mutex>
 #include <optional>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <thread>
+#include <unistd.h>
 
 using namespace vpn;
 using client::ControlServer;
@@ -187,7 +190,7 @@ public:
 		server_.emplace(loop_, actions, logger_);
 		std::string error;
 
-		ASSERT_EQ(Err::ok, server_->open(path, error));
+		ASSERT_EQ(Err::ok, server_->open(path, {}, error));
 		wake_ = loop::make_handle<uv_async_t>(
 		    [this](uv_async_t* handle)
 		    {
@@ -268,6 +271,50 @@ public:
 using Lines = std::vector<std::string>;
 
 } // namespace
+
+TEST(the_socket_is_root_only_without_a_group)
+{
+	const Fixture f;
+	struct stat file = {};
+
+	ASSERT_EQ(0, ::stat(f.path.c_str(), &file));
+	ASSERT_EQ(ControlServer::SOCKET_MODE, file.st_mode & 0777);
+}
+
+TEST(a_group_gets_the_socket_and_read_write)
+{
+	// Our own primary group: a non-root test may give a file it owns to that group.
+	const group* const own = ::getgrgid(::getgid());
+
+	ASSERT_TRUE(nullptr != own);
+	const std::string name = own->gr_name;
+	const test::TempDir dir;
+	const std::string path = dir.file("run/control.sock");
+	QuietLogger logger;
+	loop::EventLoop loop;
+	FakeActions actions;
+	ControlServer server(loop, actions, logger);
+	std::string error;
+	struct stat file = {};
+
+	ASSERT_EQ(Err::ok, server.open(path, name, error));
+	ASSERT_EQ(0, ::stat(path.c_str(), &file));
+	ASSERT_EQ(ControlServer::GROUP_SOCKET_MODE, file.st_mode & 0777);
+	ASSERT_EQ(::getgid(), file.st_gid);
+}
+
+TEST(an_unknown_group_is_refused)
+{
+	const test::TempDir dir;
+	QuietLogger logger;
+	loop::EventLoop loop;
+	FakeActions actions;
+	ControlServer server(loop, actions, logger);
+	std::string error;
+
+	ASSERT_EQ(Err::invalid, server.open(dir.file("control.sock"), "no-such-group-here", error));
+	ASSERT_TRUE(std::string::npos != error.find("no-such-group-here"));
+}
 
 TEST(status_has_every_field)
 {
