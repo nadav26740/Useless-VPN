@@ -172,6 +172,9 @@ Err UdpTransport::open(const sockaddr_in& server, Received on_received, BurstDon
 	const int raw = fd.get();
 	const bool gro = offload && os::enable_udp_gro(raw);
 
+	// Best effort: the client runs as root, so only an unusual kernel leaves them small.
+	(void)os::set_udp_buffers(raw, os::UDP_SOCKET_BUFFER);
+
 	try
 	{
 		receiver_ = std::make_unique<os::UdpReceiver>(

@@ -189,3 +189,29 @@ TEST(more_than_a_batch_is_sent_in_chunks)
 	link.receive(true, sent.size());
 	ASSERT_TRUE(sent == link.received);
 }
+
+TEST(socket_buffers_are_enlarged_or_reported_small)
+{
+	const auto size_of = [](int fd, int option)
+	{
+		int size = 0;
+		socklen_t length = sizeof(size);
+
+		EXPECT_EQ(0, ::getsockopt(fd, SOL_SOCKET, option, &size, &length));
+		return size;
+	};
+	const UniqueFd small(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+	const UniqueFd big(::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+	const int before = size_of(big.get(), SO_RCVBUF);
+
+	// A size every kernel grants, with or without CAP_NET_ADMIN.
+	ASSERT_TRUE(set_udp_buffers(small.get(), 4096));
+
+	// The full size depends on CAP_NET_ADMIN and net.core.*mem_max: the result must say which.
+	const bool granted = set_udp_buffers(big.get(), UDP_SOCKET_BUFFER);
+	const int send = size_of(big.get(), SO_SNDBUF);
+	const int receive = size_of(big.get(), SO_RCVBUF);
+
+	ASSERT_EQ(UDP_SOCKET_BUFFER <= send && UDP_SOCKET_BUFFER <= receive, granted);
+	ASSERT_TRUE(before <= receive);
+}
