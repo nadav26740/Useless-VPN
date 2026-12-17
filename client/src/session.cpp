@@ -149,6 +149,7 @@ void Session::on_tcp_bytes(std::span<const std::uint8_t> bytes) noexcept
 	{
 		incoming_->read_frames();
 	}
+	flush_tun(); // with offloads, the data frames of this read in few writes
 	flush();
 }
 
@@ -281,15 +282,24 @@ Err Session::open_udp()
 	{
 		return Err::ok;
 	}
-	return udp_.open(address_of(settings_.server_ip, settings_.udp_port),
-	                 [this](BufferPtr datagram)
-	                 {
-		                 if (!incoming_->on_datagram(*datagram, now()) && !settings_.udp_silent_drop)
-		                 {
-			                 logger_.debug("dropped a bad datagram");
-		                 }
-		                 flush();
-	                 });
+	const Err err = udp_.open(
+	    address_of(settings_.server_ip, settings_.udp_port),
+	    [this](BufferPtr datagram)
+	    {
+		    if (!incoming_->on_datagram(*datagram, now()) && !settings_.udp_silent_drop)
+		    {
+			    logger_.debug("dropped a bad datagram");
+		    }
+		    flush();
+	    },
+	    [this] { flush_tun(); }, settings_.udp_offload);
+
+	if (Err::ok == err && settings_.udp_offload)
+	{
+		logger_.info("the UDP socket {}",
+		             udp_.offload() ? "has GSO and GRO" : "has no GSO or GRO: datagrams go one by one");
+	}
+	return err;
 }
 
 void Session::on_valid(ctrl::Channel channel)
@@ -393,7 +403,7 @@ void Session::lost(std::string_view reason)
 	lose(reason);
 }
 
-Err Session::start_data(int tun_fd)
+Err Session::start_data(int tun_fd, bool tun_offload)
 {
 	if (Phase::running != phase_)
 	{
@@ -408,7 +418,7 @@ Err Session::start_data(int tun_fd)
 			    lose("the session can't send any more: reconnect");
 		    }
 	    },
-	    [this] { flush(); }, [this](const char* reason) { fail(reason); });
+	    [this] { flush(); }, [this](const char* reason) { fail(reason); }, tun_offload);
 }
 
 Err Session::set_udp(bool on)
@@ -441,6 +451,14 @@ void Session::set_rekey_interval(std::uint32_t seconds) noexcept
 void Session::set_silent_drop(bool on) noexcept
 {
 	settings_.udp_silent_drop = on;
+}
+
+void Session::flush_tun() noexcept
+{
+	if (Phase::running == phase_ && Err::io == outgoing_.flush())
+	{
+		fail("tun0 write error");
+	}
 }
 
 void Session::flush() noexcept

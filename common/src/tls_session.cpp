@@ -42,6 +42,19 @@ int select_alpn(SSL* /*ssl*/, const unsigned char** out, unsigned char* out_len,
 	return SSL_TLSEXT_ERR_OK;
 }
 
+/**
+ * @brief Empties this thread's OpenSSL error queue, which SSL_get_error() needs before each call.
+ *        ERR_clear_error() wipes every slot of the queue even when it is empty, which made it the
+ *        costliest call per TLS record, so the queue is checked first.
+ */
+void clear_errors() noexcept
+{
+	if (0 != ERR_peek_error())
+	{
+		ERR_clear_error();
+	}
+}
+
 bool alpn_agreed(const SSL* ssl) noexcept
 {
 	const unsigned char* name = nullptr;
@@ -195,7 +208,7 @@ Err TlsSession::feed(crypto::ByteView bytes) noexcept
 	{
 		return Err::closed;
 	}
-	ERR_clear_error();
+	clear_errors();
 	if (!bytes.empty() &&
 	    (1 != BIO_write_ex(SSL_get_rbio(ssl_.get()), bytes.data(), bytes.size(), &stored) ||
 	     bytes.size() != stored))
@@ -230,7 +243,7 @@ Err TlsSession::handshake() noexcept
 	{
 		return check_open();
 	}
-	ERR_clear_error();
+	clear_errors();
 
 	const int result = SSL_do_handshake(ssl_.get());
 
@@ -261,7 +274,7 @@ Err TlsSession::read(std::span<std::uint8_t> out, std::size_t& got) noexcept
 	{
 		return Err::invalid;
 	}
-	ERR_clear_error();
+	clear_errors();
 
 	const int result = SSL_read_ex(ssl_.get(), out.data(), out.size(), &got);
 
@@ -290,7 +303,7 @@ Err TlsSession::write(crypto::ByteView plain) noexcept
 	{
 		return usable;
 	}
-	ERR_clear_error();
+	clear_errors();
 	// The output never fills up, so the only "try again" comes from a peer that splits a key update
 	// over two records. Ours never does, so that is an error too.
 	if (1 != SSL_write_ex(ssl_.get(), plain.data(), plain.size(), &written))
@@ -308,7 +321,7 @@ Err TlsSession::update_keys() noexcept
 	{
 		return usable;
 	}
-	ERR_clear_error();
+	clear_errors();
 	// SSL_key_update only schedules the message. SSL_do_handshake puts it into the output.
 	if (1 != SSL_key_update(ssl_.get(), SSL_KEY_UPDATE_REQUESTED) ||
 	    1 != SSL_do_handshake(ssl_.get()))
@@ -323,7 +336,7 @@ void TlsSession::shutdown() noexcept
 	if (TlsState::open == state_)
 	{
 		SSL_shutdown(ssl_.get());
-		ERR_clear_error();
+		clear_errors();
 	}
 	if (Err::closed != check_open())
 	{
@@ -338,7 +351,7 @@ Err TlsSession::take_udp_secret(crypto::SecretKey& secret) noexcept
 	{
 		return Err::invalid;
 	}
-	ERR_clear_error();
+	clear_errors();
 	if (1 != SSL_export_keying_material(ssl_.get(), secret.data(), crypto::SecretKey::size(),
 	                                    proto::LABEL_EXPORTER.data(), proto::LABEL_EXPORTER.size(),
 	                                    nullptr, 0, 0))

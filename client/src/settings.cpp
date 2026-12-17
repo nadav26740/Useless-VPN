@@ -15,6 +15,7 @@ namespace
 constexpr std::uint32_t MAX_PORT = 65535;
 constexpr std::uint32_t MIN_REKEY_S = 60;
 constexpr std::uint32_t MAX_REKEY_S = 3600;
+constexpr std::size_t MAX_GROUP_NAME = 32; /**< The longest group name groupadd accepts. */
 
 std::string port(std::uint16_t& out, std::string_view value)
 {
@@ -46,6 +47,24 @@ std::string path(std::string& out, std::string_view value, bool may_be_empty)
 	if (!(value.starts_with('/') || (may_be_empty && value.empty())))
 	{
 		return may_be_empty ? "must be empty or an absolute path" : "must be an absolute path";
+	}
+	out = value;
+	return {};
+}
+
+/** @brief A group name: empty, or the portable characters of POSIX names, not starting with '-'. */
+std::string group_name(std::string& out, std::string_view value)
+{
+	const auto portable = [](char c)
+	{
+		return ('a' <= c && 'z' >= c) || ('A' <= c && 'Z' >= c) || ('0' <= c && '9' >= c) ||
+		       '_' == c || '-' == c || '.' == c;
+	};
+
+	if (!value.empty() && (MAX_GROUP_NAME < value.size() || value.starts_with('-') ||
+	                       !std::ranges::all_of(value, portable)))
+	{
+		return "must be empty or a group name";
 	}
 	out = value;
 	return {};
@@ -108,6 +127,12 @@ const std::array DESCRIPTORS{
 	SettingDescriptor{ "tunnel", "kill_switch", false, true, false,
 	                   [](Settings& s, std::string_view v) { return boolean(s.kill_switch, v); },
 	                   [](const Settings& s) { return bool_text(s.kill_switch); } },
+	SettingDescriptor{ "tunnel", "tun_offload", false, false, false,
+	                   [](Settings& s, std::string_view v) { return boolean(s.tun_offload, v); },
+	                   [](const Settings& s) { return bool_text(s.tun_offload); } },
+	SettingDescriptor{ "tunnel", "udp_offload", false, false, false,
+	                   [](Settings& s, std::string_view v) { return boolean(s.udp_offload, v); },
+	                   [](const Settings& s) { return bool_text(s.udp_offload); } },
 	SettingDescriptor{ "tunnel", "udp_silent_drop", false, true, false,
 	                   [](Settings& s, std::string_view v)
 	                   { return boolean(s.udp_silent_drop, v); },
@@ -154,6 +179,10 @@ const std::array DESCRIPTORS{
 	                   [](Settings& s, std::string_view v)
 	                   { return path(s.control_socket, v, false); },
 	                   [](const Settings& s) { return s.control_socket; } },
+	SettingDescriptor{ "paths", "control_socket_group", false, false, false,
+	                   [](Settings& s, std::string_view v)
+	                   { return group_name(s.control_socket_group, v); },
+	                   [](const Settings& s) { return s.control_socket_group; } },
 	SettingDescriptor{ "paths", "state_file", false, false, false,
 	                   [](Settings& s, std::string_view v) { return path(s.state_file, v, false); },
 	                   [](const Settings& s) { return s.state_file; } },

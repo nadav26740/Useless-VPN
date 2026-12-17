@@ -17,6 +17,8 @@ dns_servers =                   ; comma separated IPv4 list; empty = use DNS pus
 kill_switch = false
 udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
+tun_offload = true                ; TCP and UDP offloads on tun0, if the kernel has them
+udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the kernel has them
 
 [logging]
 level = info                    ; error | warn | info | debug
@@ -26,6 +28,7 @@ file =                          ; empty = stderr
 client_key = /etc/vpnclient/client_key
 known_hosts = /etc/vpnclient/known_hosts
 control_socket = /run/vpnclient/control.sock
+control_socket_group =             ; empty: root only (0600). A group: 0660 for its members
 state_file = /var/lib/vpnclient/state
 ```
 
@@ -50,11 +53,13 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `ne
 | tunnel.kill_switch | bool | false | yes | no (main enables or disables the nftables table) |
 | tunnel.udp_silent_drop | bool | true | yes | no (forwarded to the network thread) |
 | tunnel.rekey_interval_s | 60–3600 | 300 | yes | no (client-only, forwarded to the network thread) |
+| tunnel.tun_offload | bool | true | no: tun0 is reopened, so edit the file and restart | |
+| tunnel.udp_offload | bool | true | no: the UDP socket stays open for the session, so edit the file and restart | |
 | logging.level | enum | info | yes | no |
 | logging.file | path or empty | empty | yes | no |
 | paths.* | path | as above | no | |
 
-**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
+**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload` and `tunnel.udp_offload`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
 
 ## 3. Key and trust files
 
@@ -81,7 +86,7 @@ All of these are text files, one entry per line. Lines starting with `#` are ign
 
 ## 4. Control socket protocol (vpnctl and GUI)
 
-The socket is a Unix stream socket at `paths.control_socket`. The client creates its directory if needed, removes a stale socket file first, and sets mode `0600`. Several clients can be connected at once.
+The socket is a Unix stream socket at `paths.control_socket`. The client creates its directory if needed, removes a stale socket file first, and sets mode `0600`, so only root can use it. When `paths.control_socket_group` names a group, the mode is `0660` and the file belongs to that group, so its members can run vpnctl without sudo (for the GUI). A group that doesn't exist stops the startup with an error. Several clients can be connected at once.
 
 - **Framing:** UTF-8 text lines ending in `\n`, at most 1024 bytes. A longer line gets `ERR line_too_long` and the connection is closed.
 - **Fields** are separated by single spaces. Values can't contain spaces, except the free text at the end of `ERR` and `EVENT` lines.

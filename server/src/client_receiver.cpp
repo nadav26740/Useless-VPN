@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <new>
 #include <sys/socket.h>
-#include <unistd.h>
 #include <utility>
 
 namespace vpn::server
@@ -46,8 +46,31 @@ ClientReceiver::ClientReceiver(SessionTable& sessions, BufferPool& pool, TunRout
 }
 
 Err ClientReceiver::start(loop::EventLoop& loop, int udp_fd, int tun_fd,
-                          UdpControlHandler on_control, FatalHandler on_fatal)
+                          UdpControlHandler on_control, FatalHandler on_fatal, bool tun_offload,
+                          bool udp_gro)
 {
+	try
+	{
+		writer_ = std::make_unique<os::TunWriter>(tun_offload);
+		udp_reader_ = std::make_unique<os::UdpReceiver>(
+		    pool_, udp_gro,
+		    [this, delivered = std::size_t{ 0 }](BufferPtr datagram, const sockaddr_in& source) mutable
+		    {
+			    on_datagram(std::move(datagram), source, uv_now(poll_->loop));
+			    // With GRO a read can be hundreds of datagrams: send on what they made every
+			    // IO_BATCH, as a read without GRO would, so no TCP backlog fills up meanwhile.
+			    if (nullptr != poll_ && 0 == ++delivered % proto::IO_BATCH)
+			    {
+				    flush_tun();
+				    router_.flush();
+			    }
+			    return nullptr != poll_;
+		    });
+	}
+	catch (const std::bad_alloc&)
+	{
+		return Err::no_memory;
+	}
 	poll_ = loop::make_handle<uv_poll_t>([&](uv_poll_t* poll)
 	                                     { return uv_poll_init(loop.get(), poll, udp_fd); });
 	if (nullptr == poll_)
@@ -136,11 +159,6 @@ void ClientReceiver::on_datagram(BufferPtr datagram, const sockaddr_in& source,
 	}
 }
 
-std::uint64_t ClientReceiver::dropped() const noexcept
-{
-	return dropped_;
-}
-
 /** @brief Sends an authentic packet on: to vpns0, or to another client. */
 void ClientReceiver::forward(DataSession& session, BufferPtr packet) noexcept
 {
@@ -160,73 +178,48 @@ void ClientReceiver::forward(DataSession& session, BufferPtr packet) noexcept
 		}
 		return;
 	}
-	while (true)
-	{
-		const ssize_t written = ::write(tun_fd_, bytes.data(), bytes.size());
+	write_tun(bytes);
+}
 
-		if (0 <= written || EAGAIN == errno)
-		{
-			return; // a full vpns0 queue drops the packet, as a full link would
-		}
-		if (EINTR != errno)
-		{
-			stop();
-			on_fatal_("vpns0 write error");
-			return;
-		}
+void ClientReceiver::write_tun(std::span<const std::uint8_t> packet) noexcept
+{
+	// A full vpns0 queue drops the packet, as a full link would.
+	if (nullptr != writer_ && nullptr != poll_ && Err::io == writer_->write(tun_fd_, packet))
+	{
+		stop();
+		on_fatal_("vpns0 write error");
 	}
+}
+
+void ClientReceiver::flush_tun() noexcept
+{
+	if (nullptr != writer_ && nullptr != poll_ && Err::io == writer_->flush(tun_fd_))
+	{
+		stop();
+		on_fatal_("vpns0 write error");
+	}
+}
+
+bool ClientReceiver::coalescing() const noexcept
+{
+	return nullptr != writer_ && writer_->coalescing();
 }
 
 /** @brief Reads up to IO_BATCH datagrams with one recvmmsg and handles them. */
 void ClientReceiver::read_burst() noexcept
 {
-	std::array<BufferPtr, proto::IO_BATCH> buffers;
-	std::array<sockaddr_in, proto::IO_BATCH> sources{};
-	std::array<iovec, proto::IO_BATCH> parts{};
-	std::array<mmsghdr, proto::IO_BATCH> messages{};
-	std::size_t count = 0;
-
-	for (; buffers.size() > count; ++count)
+	(void)udp_reader_->read_burst(udp_fd_);
+	if (nullptr == poll_)
 	{
-		buffers[count] = pool_.acquire();
-		if (nullptr == buffers[count])
-		{
-			break;
-		}
-		const std::span<std::uint8_t> room = buffers[count]->tailroom();
-
-		parts[count] = { room.data(), room.size() };
-		messages[count].msg_hdr.msg_name = &sources[count];
-		messages[count].msg_hdr.msg_namelen = sizeof(sources[count]);
-		messages[count].msg_hdr.msg_iov = &parts[count];
-		messages[count].msg_hdr.msg_iovlen = 1;
+		return; // stopped after a fatal error
 	}
-	if (0 == count)
-	{
-		return; // every buffer is in use: read again on the next wakeup
-	}
-	const int received =
-	    ::recvmmsg(udp_fd_, messages.data(), static_cast<unsigned>(count), MSG_DONTWAIT, nullptr);
-	const std::uint64_t now_ms = uv_now(poll_->loop);
-
-	for (int i = 0; received > i; ++i)
-	{
-		const mmsghdr& message = messages[static_cast<std::size_t>(i)];
-		BufferPtr& buffer = buffers[static_cast<std::size_t>(i)];
-
-		if (0 != (message.msg_hdr.msg_flags & MSG_TRUNC))
-		{
-			++dropped_;
-			continue;
-		}
-		(void)buffer->append(message.msg_len);
-		on_datagram(std::move(buffer), sources[static_cast<std::size_t>(i)], now_ms);
-		if (nullptr == poll_)
-		{
-			return; // stopped after a fatal error
-		}
-	}
+	flush_tun();
 	router_.flush();
+}
+
+std::uint64_t ClientReceiver::dropped() const noexcept
+{
+	return dropped_ + ((nullptr == udp_reader_) ? 0 : udp_reader_->dropped());
 }
 
 } // namespace vpn::server

@@ -68,7 +68,7 @@ When a session ends, it calls `SessionRegistry::release(slot, generation)`. An o
 ## 5. Data path (worker)
 
 **From a client** (`ClientReceiver`)
-1. UDP is read with `uv_poll` and `recvmmsg` into pool buffers, up to 64 at a time. The session is found by slot, then the whole session_id is compared. Open in place (`02` §5). Bad packets are dropped silently.
+1. UDP is read with `uv_poll` and `recvmmsg` into pool buffers, up to 64 at a time (`os::UdpReceiver`, `vpn/os/udp_io.hpp`). With `UDP_GRO` (S19) each of the 64 messages can be up to 64 KB of one client's datagrams, which are cut into pool buffers; after every 64 datagrams the worker flushes vpns0 and the sends, as at the end of a read without GRO. The session is found by slot, then the whole session_id is compared. Open in place (`02` §5). Bad packets are dropped silently.
 2. TCP frames come out of the session's TLS connection.
 3. A valid packet resets the 40 s idle timer. A UDP packet also updates `udp_peer` (the client may roam).
 4. **Anti-spoof:** the source address must be the session's own. Otherwise drop and count.
@@ -80,9 +80,15 @@ When a session ends, it calls `SessionRegistry::release(slot, generation)`. An o
 3. **Own session:** encrypt and send. **Another worker's session:** copy the packet into that worker's `HandoverQueue` and wake it. The queue has fixed-size slots with their own storage, and a full queue drops the packet. Pool buffers never cross threads.
 
 **Sending** (`ServerSender`)
-- UDP: one `sendmmsg` for the whole burst.
-- TCP: check `TCP_HIGH_WATER` **before** `SSL_write`, then one `uv_write` with all the TLS output of the burst.
+- UDP: one `sendmmsg` for the whole burst. With UDP GSO (S19) the datagrams for one client in a row that have the same size (the last may be shorter), up to 64 of them and 64 KB, go as one message with `UDP_SEGMENT` (`os::UdpSender`). If the kernel refuses one (`EIO`, `EINVAL`), its datagrams go one by one and the worker stops joining for good.
+- TCP: check `TCP_HIGH_WATER` **before** `SSL_write`, then one `uv_write` with all the TLS output of the burst. Data frames in a row for the same session are gathered into one TLS record of up to 16 KB (`TlsSession::MAX_RECORD`). The record goes to TLS when a frame for another session comes, when it is full, before a control message or a direct write for that session, and at the flush. If its session has ended by then, the record is dropped.
 - Control messages use TCP, except UDP_PROBE_PONG.
+
+**With TUN offloads** (decision S18, `vpn/offload.hpp`). Every read and write of `vpns0` starts with a 10-byte virtio-net header. The reads and writes are `TunReader` and `TunWriter` (`vpn/os/tun_io.hpp`), shared with the client (`03` §3).
+- Read (`TunRouter`): one `readv` into a pool buffer, then a 64 KB buffer for whatever doesn't fit. A packet without GSO has its checksum completed if the kernel marked it `NEEDS_CSUM`, then goes on as before. A TCP super-packet is cut by `GsoSplitter` into pool buffers the way the kernel's `tcp_gso_segment` would (IP length and ID, IPv4 header checksum, sequence number, FIN and PSH only on the last segment, CWR only on the first, full TCP checksum). A UDP super-packet (`UDP_L4`, when a program sends with `UDP_SEGMENT`) is cut into datagrams the same way, each with its own UDP length and checksum. A header the server never asked for (UFO, a tunnel type, a checksum position outside the packet) or a packet that doesn't parse is dropped and counted. A wakeup reads until it has about 64 packets (segments, not reads), as without offloads: 64 reads of 64 KB would pass `TCP_HIGH_WATER` before the flush and drop most of it.
+- Write (`ClientReceiver`): `Coalescer` joins TCP segments that continue the open packet exactly (same addresses, ports, IP fields, ACK, window and options, next sequence number and IPv4 ID, only ACK and PSH, right checksums, payload at most the first one's). It joins UDP datagrams of one flow the same way: same addresses, ports and IP fields, a checksum that is right and not 0, payload at most the first one's, at most 64 of them. Their IPv4 ID must count up only when DF is clear. With DF the ID means nothing (RFC 6864) and many senders leave it 0, so the kernel may send the datagrams on with other IDs. A shorter payload ends the packet. The joined packet is written with `NEEDS_CSUM` and a GSO header, at most 64 KB. Other packets are written alone after an empty header. The open packet is written before any packet that doesn't continue it, at the end of a UDP burst, and at the end of each TLS read (`flush_tun()`), so packets keep their order.
+- Segments with a wrong checksum are never joined: otherwise the kernel's checksum of the joined packet would hide the damage.
+- If the kernel refuses a joined packet (`EINVAL`), its segments are written one by one and the worker stops joining for good. After a refused UDP packet it stops joining only UDP, since a kernel before 6.2 still takes the TCP ones. Any other write error is fatal as before.
 
 ## 6. Session control (worker)
 

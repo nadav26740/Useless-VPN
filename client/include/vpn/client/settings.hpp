@@ -34,12 +34,15 @@ struct Settings
 	std::vector<TunConfig::Ip4> dns_servers; /**< Empty: use what the server pushes. */
 	bool kill_switch = false;
 	bool udp_silent_drop = true;
+	bool tun_offload = true; /**< TCP and UDP offloads on tun0 (vpn/offload.hpp), if the kernel has them. */
+	bool udp_offload = true; /**< UDP GSO and GRO on the UDP socket (vpn/os/udp_io.hpp), likewise. */
 	std::uint32_t rekey_interval_s = 300;
 	LogLevel log_level = LogLevel::info;
 	std::string log_file; /**< Empty: stderr. */
 	std::string client_key = "/etc/vpnclient/client_key";
 	std::string known_hosts = "/etc/vpnclient/known_hosts";
 	std::string control_socket = "/run/vpnclient/control.sock";
+	std::string control_socket_group; /**< Empty: the socket is root-only (0600). Else 0660 for this group. */
 	std::string state_file = "/var/lib/vpnclient/state";
 };
 

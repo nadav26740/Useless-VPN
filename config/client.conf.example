@@ -10,6 +10,8 @@ dns_servers =                   ; comma separated IPv4 list; empty = use DNS pus
 kill_switch = false
 udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
+tun_offload = true                ; TCP and UDP offloads on tun0; plain tun0 if the kernel refuses them. Restart to change
+udp_offload = true                ; UDP GSO/GRO on the UDP socket; one datagram per call without kernel support. Restart to change
 
 [logging]
 level = info                    ; error | warn | info | debug
@@ -19,4 +21,5 @@ file =                          ; empty = stderr
 client_key = /etc/vpnclient/client_key
 known_hosts = /etc/vpnclient/known_hosts
 control_socket = /run/vpnclient/control.sock
+control_socket_group =          ; empty = root only; a group (e.g. vpnusers) = 0660 for it
 state_file = /var/lib/vpnclient/state

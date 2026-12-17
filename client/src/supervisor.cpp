@@ -138,7 +138,7 @@ Err Supervisor::start(std::string& error)
 		return Err::io;
 	}
 	control_ = std::make_unique<ControlServer>(loop_, static_cast<ControlActions&>(*this), logger_);
-	if (const Err err = control_->open(settings.control_socket, error); Err::ok != err)
+	if (const Err err = control_->open(settings.control_socket, settings.control_socket_group, error); Err::ok != err)
 	{
 		return err;
 	}
@@ -395,9 +395,18 @@ void Supervisor::on_established(const net::SessionEstablished& established)
 		terminate(EXIT_FAILED, "network setup failed", ctrl::Code::internal);
 		return;
 	}
+	if (!network_->offload_error().empty())
+	{
+		logger_.warn("tun0 has {} offloads: {}", network_->tun_offload() ? "only TCP" : "no",
+		             network_->offload_error());
+	}
+	else if (network_->tun_offload())
+	{
+		logger_.debug("tun0 has TCP and UDP offloads");
+	}
 	tun_ = established.config;
 	transport_ = established.transport;
-	send(net::StartData{ network_->tun_fd() });
+	send(net::StartData{ network_->tun_fd(), network_->tun_offload() });
 	backoff_.reset();
 	set_state(ClientState::running);
 }

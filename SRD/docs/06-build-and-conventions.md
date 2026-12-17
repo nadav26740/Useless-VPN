@@ -5,6 +5,7 @@
 ```
 useless-vpn/
 ├── CMakeLists.txt  cmake/VpnTargets.cmake   # build; sources and tests are found automatically
+│                   cmake/VpnInstall.cmake   # install rules for the systemd units and example configs
 ├── SRD/                 # requirements and design
 ├── config/              # example configs and systemd units
 ├── common/              # vpn_common: protocol, crypto, TLS, codecs, files. No libuv
@@ -17,10 +18,12 @@ useless-vpn/
     ├── test_main.hpp  test_util.hpp     # own test harness
     ├── unit/<library>/test_<name>.cpp   # one executable each, registered as <library>.<name>
     ├── integration/     # label "integration", no root
+    ├── load/            # the 100-client test, label "load", no root (08 §2c)
     ├── fuzz/            # libFuzzer targets, -DVPN_FUZZ=ON with clang++
     ├── proverif/        # ProVerif models of the login, label "proverif" when proverif is installed
+    ├── install/         # check of the install rules, label "install", no root
     ├── e2e/             # network-namespace tests, need root
-    └── bench/           # load tests, need root
+    └── bench/           # benchmarks and profiling, -DVPN_BENCH=ON, not run by ctest (08 §5)
 ```
 
 Each library has `include/vpn/...` for headers and `src/*.cpp` for code:
@@ -53,6 +56,16 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure       # -L root or -L integration selects a group
 cmake --build build --target tidy                # clang-tidy, must be clean
 ```
+
+`cmake --install <build>` installs, under the prefix (default `/usr/local`):
+
+| What | Where |
+|---|---|
+| The four programs | `bin/` |
+| `config/vpn-server.service`, `config/vpn-client.service` | `lib/systemd/system/`, or `VPN_SYSTEMD_UNIT_DIR` (relative to the prefix, or absolute). Always `lib/`, which systemd searches, never `lib64/` |
+| `config/*.conf.example` | `share/doc/useless-vpn/` |
+
+The units in `config/` are written for `/usr/local/bin`. The install rewrites their `ExecStart` and `ExecStopPost` paths to `<prefix>/bin` when it runs, so `--prefix` given at install time is honoured. `DESTDIR` isn't part of those paths. Nothing is installed into `/etc`, and no user is created.
 
 Warnings are errors. New source and test files need no CMake change. Tests named `test_<name>_root.cpp` get the label `root` and must skip themselves without root.
 

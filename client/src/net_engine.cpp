@@ -132,7 +132,7 @@ void NetEngine::start_data(const net::StartData& command)
 	{
 		return; // the session ended meanwhile, and main hears about it
 	}
-	if (Err::ok != session_->start_data(command.tun_fd))
+	if (Err::ok != session_->start_data(command.tun_fd, command.tun_offload))
 	{
 		session_->stop(true, ctrl::Code::internal);
 		post(net::Fatal{ "tun0 can't be watched" });

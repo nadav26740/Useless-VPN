@@ -34,11 +34,13 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | C4 | IPv6 | The server can assign an IPv6 address in TUN_CONFIG. If it does, IPv6 goes through tun0 (`::/1`, `8000::/1`). If not, IPv6 is blocked with unreachable routes so it never leaks |
 | C5 | Crash recovery | A state file records every network change, and startup undoes the changes left by a crashed run |
 | C6 | Privileges | Requires root or CAP_NET_ADMIN, checked at startup |
-| C7 | Settings source | Unix control socket with a text-line protocol, used by `vpnctl` and by a future GUI |
+| C7 | Settings source | Unix control socket with a text-line protocol, used by `vpnctl` and by the GUI. Root-only (0600) by default; `paths.control_socket_group` opens it (0660) to one group, for the GUI (owner, 2026-12-17) |
 | C8 | Fingerprint confirmation | Prompt on the TTY if there is one, otherwise through the control socket (`fingerprint accept|reject`) |
 | C9 | Full send queue | Drop data frames, never control frames |
 | C10 | Buffers | Preallocated pool, no `malloc` per packet, no lock (one network thread). Encryption and decryption happen in place |
-| C12 | Batching | Up to 64 packets per TUN read burst, one `uv_write` per batch on TCP, `recvmmsg`/`sendmmsg` on UDP (no GSO) |
+| C12 | Batching | Up to 64 packets per TUN read burst, one `uv_write` per batch on TCP, `recvmmsg`/`sendmmsg` on UDP, with UDP GSO and GRO when the kernel has them (C15, S19; changed 2026-12-14, it was "no GSO") |
+| C14 | TUN offloads | tun0 is opened with `IFF_VNET_HDR` and TCP and UDP offloads when `tunnel.tun_offload = true` (default), the same way as the server's `vpns0` (S18) and with the same code (`vpn/os/tun_io.hpp`): reads of up to 64 KB are cut into segments before sealing, and the server's consecutive TCP segments or UDP datagrams are joined into one tun0 write. No protocol change: each side has them or not on its own. A kernel that refuses them gets a plain tun0 and a warning. Changing the setting needs a restart, since tun0 is reopened |
+| C15 | UDP socket offloads | With `tunnel.udp_offload = true` (default) the UDP socket sends with `UDP_SEGMENT` (GSO) and receives with `UDP_GRO`, with the same code as the server (`vpn/os/udp_io.hpp`). A run of datagrams of the same size (the last may be shorter) goes to the kernel as one message, and the kernel hands back runs of datagrams the same way. On the wire every datagram is what it was, so no protocol change, and each side has it or not on its own. Without kernel support (`UDP_GRO` needs Linux 5.0) datagrams go one by one. If the kernel refuses a GSO message, its datagrams go one by one and GSO stops for good. Restart to change |
 | C13 | Known-hosts check | Done on the network thread during the TLS handshake, before the client reveals its own key. For an unknown server the client disconnects, main prompts, then it reconnects |
 
 ## Implementation
@@ -81,6 +83,8 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | S15 | Anti-spoofing | Data from a client must have that session's assigned source IP, otherwise it's dropped |
 | S16 | Revocation | Removing a user or kicking sends `ERROR REVOKED` (code 0x000C) + CLOSE |
 | S17 | Shared code | `vpn_os` holds the TUN, netlink, nftables, sysctl and state-file helpers. `vpn_loop` holds the Bridge and the LineServer. Both programs use them |
+| S18 | TUN offloads | `vpns0` is opened with `IFF_VNET_HDR` and TCP and UDP offloads (`TUN_F_CSUM`, `TSO4`, `TSO6`, `TSO_ECN`, `USO4`, `USO6`) when `tun_offload = true` (default). A read can be a TCP or UDP super-packet of up to 64 KB, which the worker cuts into MTU-sized packets before sealing. Consecutive TCP segments, or UDP datagrams of one size, of one flow from clients are joined into one write. On the wire nothing changes, so no protocol change, and the client has them or not on its own (C14). A kernel that refuses the offloads gets plain queues, and one without the UDP offloads (before Linux 6.2) only the TCP ones (warning in the log) |
+| S19 | UDP socket offloads | With `udp_offload = true` (default) every worker's UDP socket has `UDP_GRO`, and `ServerSender` joins each client's datagrams of a burst into `UDP_SEGMENT` messages (C15). A GRO read of many datagrams sends on what they made every 64 datagrams, as a read without GRO would. No protocol change. A kernel without them gets the old path and a warning in the log |
 
 ## Deferred
 
@@ -105,7 +109,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 
 ## Review of 2026-12-03 (C++20 rewrite)
 
-The owner chose C++20, our own data path, TLS 1.3, OpenSSL AES-GCM, libuv, `sendmmsg` without GSO, several server threads, libnftables, and our own tests and command-line parsing. The rows above include these changes. The owner also approved three fixes:
+The owner chose C++20, our own data path, TLS 1.3, OpenSSL AES-GCM, libuv, `sendmmsg` without GSO (GSO and GRO were added later, C15 and S19), several server threads, libnftables, and our own tests and command-line parsing. The rows above include these changes. The owner also approved three fixes:
 
 | # | Fix |
 |---|---|

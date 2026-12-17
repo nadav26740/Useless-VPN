@@ -26,6 +26,7 @@ option(VPN_BUILD_TESTS "Build the tests" ON)
 option(VPN_SANITIZERS  "Enable ASan and UBSan in Debug builds" ON)
 option(VPN_WERROR      "Treat compiler warnings as errors" ON)
 option(VPN_FUZZ        "Build the libFuzzer targets (needs clang++)" OFF)
+option(VPN_BENCH       "Build the benchmarks in tests/bench" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
                     -Wnon-virtual-dtor -Woverloaded-virtual)
@@ -56,6 +57,7 @@ pkg_check_modules(LIBNFTABLES REQUIRED IMPORTED_TARGET libnftables)
 find_package(Threads REQUIRED)
 
 include(cmake/VpnTargets.cmake)
+include(cmake/VpnInstall.cmake)
 
 add_subdirectory(common)
 add_subdirectory(loop)
@@ -70,6 +72,9 @@ if (VPN_BUILD_TESTS)
 endif()
 if (VPN_BUILD_TESTS OR VPN_FUZZ)
     add_subdirectory(tests/fuzz)
+endif()
+if (VPN_BENCH)
+    add_subdirectory(tests/bench)
 endif()
 
 # Static analysis of every project source: cmake --build build --target tidy
