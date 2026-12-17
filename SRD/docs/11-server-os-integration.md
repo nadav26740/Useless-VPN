@@ -81,3 +81,5 @@ nat_table = useless_vpn_nat
 - `RuntimeDirectory=vpnserver`, `RuntimeDirectoryMode=0750`, `StateDirectory=vpnserver`
 
 The service starts as root, and the server drops privileges itself (decision S11).
+
+`cmake --install` installs both units (`06` §3). The `vpnserver` user and `/etc/vpnserver` stay manual setup steps.

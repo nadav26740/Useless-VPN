@@ -71,7 +71,7 @@ sudo tests/e2e/run.sh
 sudo tests/e2e/run_server.sh
 ```
 
-The loopback test comes with stage 5. The ProVerif models run only when `proverif` is installed. The fuzz targets need clang and `-DVPN_FUZZ=ON`. See [`SRD/docs/08-testing.md`](../SRD/docs/08-testing.md) for the whole test plan.
+`ctest` also runs a short 100-client test (20 clients, no root). The full one, with 100 clients, is `build/tests/load_clients`; see [`tests/load/README.md`](../tests/load/README.md). The ProVerif models run only when `proverif` is installed. The fuzz targets need clang and `-DVPN_FUZZ=ON`. See [`SRD/docs/08-testing.md`](../SRD/docs/08-testing.md) for the whole test plan.
 
 ## 4. Install
 
@@ -79,16 +79,17 @@ The loopback test comes with stage 5. The ProVerif models run only when `proveri
 sudo cmake --install build-release
 ```
 
-This copies the four binaries to `/usr/local/bin`. Use `--prefix /some/dir` to install somewhere else. If you do, change the paths in the systemd units too.
+This installs:
 
-The install doesn't copy configs or systemd units yet (unit 19 in `SRD/TODO.md`). Take them from `config/`:
+| What | Where |
+|---|---|
+| `vpn-server`, `vpnserverctl`, `vpn-client`, `vpnctl` | `/usr/local/bin` |
+| `vpn-server.service`, `vpn-client.service` | `/usr/local/lib/systemd/system`, which systemd searches |
+| `server.conf.example`, `client.conf.example` | `/usr/local/share/doc/useless-vpn` |
 
-| File | Copy to | Used by |
-|---|---|---|
-| `config/server.conf.example` | `/etc/vpnserver/server.conf` | server |
-| `config/vpn-server.service` | `/etc/systemd/system/` | server |
-| `config/client.conf.example` | `/etc/vpnclient/client.conf` (only without a bundle) | client |
-| `config/vpn-client.service` | `/etc/systemd/system/` | client |
+Nothing goes into `/etc`: the configs and keys are yours to create, so a reinstall never overwrites them. Installing doesn't enable or start a service either.
+
+Use `--prefix /some/dir` to install somewhere else. The units' `ExecStart` then points at `/some/dir/bin`. systemd only searches a few unit folders, so for a prefix other than `/usr/local` or `/usr`, either link the unit with `sudo systemctl link /some/dir/lib/systemd/system/vpn-server.service`, or configure with `-DVPN_SYSTEMD_UNIT_DIR=/etc/systemd/system` to install the units there. Package builds use `DESTDIR` as usual; the paths inside the units leave it out.
 
 Then follow the [server guide](server.md) or the [client guide](client.md).
 
@@ -98,8 +99,7 @@ Stop the services first, so they undo their network changes:
 
 ```sh
 sudo systemctl disable --now vpn-server vpn-client 2>/dev/null
-sudo rm -f /usr/local/bin/{vpn-server,vpnserverctl,vpn-client,vpnctl}
-sudo rm -f /etc/systemd/system/vpn-{server,client}.service
+sudo xargs rm -f < build-release/install_manifest.txt
 sudo systemctl daemon-reload
 ```
 

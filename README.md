@@ -141,7 +141,7 @@ sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-dev
    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
    cmake --build build-release -j
    ```
-3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`
+3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, and the systemd units to `/usr/local/lib/systemd/system`
    ```sh
    sudo cmake --install build-release
    ```
@@ -217,10 +217,10 @@ _For more, see the documentation:_
 - [x] OS access: TUN, netlink routes, nftables, sysctl, crash-safe state file
 - [x] Server and client engines, fuzzing, threat model and ProVerif login model
 - [x] Programs: `vpn-server`, `vpnserverctl`, `vpn-client`, `vpnctl`
-- [ ] Full tests
-    - [ ] Loopback test without root
-    - [ ] End-to-end tests in network namespaces, systemd install rules
-    - [ ] 100-client load test
+- [x] Full tests
+    - [x] Loopback test without root
+    - [x] End-to-end tests in network namespaces, systemd install rules
+    - [x] 100-client load test
 - [ ] Post-quantum cryptography
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)

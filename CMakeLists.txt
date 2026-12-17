@@ -41,6 +41,7 @@ pkg_check_modules(LIBNFTABLES REQUIRED IMPORTED_TARGET libnftables)
 find_package(Threads REQUIRED)
 
 include(cmake/VpnTargets.cmake)
+include(cmake/VpnInstall.cmake)
 
 add_subdirectory(common)
 add_subdirectory(loop)

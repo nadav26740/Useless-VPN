@@ -39,16 +39,40 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 
 ## 2. Integration test (no root): client network thread vs server engine on loopback
 
-`tests/integration/test_session_loopback.cpp` starts a `ServerEngine` (test mode, `--no-tun` behaviour) and a client `NetEngine` in one process on 127.0.0.1. The client gets a fake `ITunDevice` backed by a socketpair. The test checks:
-- The handshake completes and TUN_CONFIG arrives.
-- A packet written to the fake TUN on one side comes out of the other side.
-- With no traffic, the client sends HEARTBEAT after `QUIET` and gets PONG. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD` (the test shortens QUIET and DEAD through a test-only hook).
-- A rekey happens when the interval is set to 1 s, and traffic keeps flowing, including UDP data sent right after REKEY_ACK.
-- The UDP switch works, and fallback happens with `--no-udp`.
-- A second client with the same key replaces the first, and the first sees CLOSE NORMAL.
-- TUN_CONFIG carries the pushed DNS list when configured.
+`tests/integration/test_session_loopback.cpp` runs a `ServerEngine` with one worker on its own thread and client `NetEngine`s on the test's thread, in one process on 127.0.0.1:
+- **tun0:** START_DATA gives the client one end of a `SOCK_SEQPACKET` pair, and the test holds the other end. `ITunDevice` sits one layer up, in the supervisor, so it isn't involved.
+- **vpns0:** the worker also gets one end of a `SOCK_SEQPACKET` pair, so the test can check packets in both directions. One case uses `--no-tun` (EchoTun) instead.
+- **UDP relay:** the client's UDP goes through a relay in the test. The relay reads the clear header of each datagram (tunnel or control, and the key_id), and it can drop or block datagrams. TCP goes straight to the server.
+- **Timings:** `NetTimings` shortens the client's QUIET, DEAD and rekey probe interval. The server's test options (SRD/docs/07-test-server.md) are set in `EngineSetup`.
 
-This works because tun0 sits behind `ITunDevice` and the server's side is behind the same interface.
+The test checks:
+- The handshake completes and TUN_CONFIG arrives, with the pushed DNS list when one is configured.
+- Packets flow both ways over TCP, and over UDP through the relay.
+- With `--no-tun`, a ping to the server's address gets its reply.
+- An idle session stays up for 3 × `DEAD`, because the client's HEARTBEATs get PONGs. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD`.
+- With a rekey interval of 1 s, two rekeys happen while numbered packets flow both ways, and every packet arrives once and in order. The relay drops the UDP_PROBE sent right after the first REKEY_ACK, so the server must switch to the new key on data alone.
+- `tunnel.udp_enabled` moves the data to UDP and back to TCP. With `--no-udp`, the session uses TCP, and turning UDP on is refused.
+- When the relay blocks UDP, the client falls back to TCP and data keeps flowing.
+- A second client with the same key replaces the first, and the first sees CLOSE NORMAL.
+- STOP with CLOSE ends the server's session.
+- A client key that isn't authorized ends with AUTH_FAILED.
+
+## 2b. Install rules (`tests/install/check_install.cmake`, run by `ctest`, no root)
+
+`install.layout` runs `cmake --install` into the build tree twice: once with `--prefix`, once with `DESTDIR` and prefix `/usr/local`. It checks that the programs, units and examples arrived where `06` §3 says, that every `Exec` line of a unit points at `<prefix>/bin` and that the rest of the unit is the file in `config/` unchanged. Where `systemd-analyze` is installed, `systemd-analyze verify` must have nothing to say about the two units.
+
+It changes nothing outside its scratch folder: every path in the install manifest must be inside it, and at the end, also after a failed install, it deletes the folder and puts back the build tree's `install_manifest.txt`, which a real `sudo cmake --install` wrote and the uninstall step reads. It checks that both worked. A run that was killed leaves the real manifest beside it as `install_manifest.txt.saved-by-install-check`, and the next run restores it first.
+
+## 2c. The 100-client test (`tests/load/load_clients`, no root)
+
+`load_clients` starts the real `vpn-server` (test mode `--no-root --no-tun`, `max_clients` set to the number of clients) and runs N clients against it from one thread. The clients speak the protocol with vpn_common's TLS, framing and packet codec, so no TUN device is needed. Client *i* connects from 127.0.0.(2 + *i*), so the per-address limit sees N addresses. `ctest` runs it with 20 clients and a 10 s soak (label `load`); the full run is 100 clients and 60 s. The checks:
+- **Handshake limits (G13):** of 6 idle connections from one address, the 6th is closed before TLS. Of 20 from different addresses, 16 are taken and 4 are closed. When they are abandoned, the server's `pending` count returns to 0.
+- **Logins:** every client logs in, gets TUN_CONFIG with its own address, registers UDP and gets UDP_PROBE_PONG. `vpnserverctl sessions` lists N sessions, all on UDP.
+- **`max_clients`:** client N + 1 is closed before TLS.
+- **Soak:** every client pings the server's tunnel address through its session (EchoTun answers), and every ping is answered. Every client rekeys once, and the server's packets arrive under the new key. No session is lost.
+- **Shutdown:** after `vpnserverctl shutdown`, every client gets CLOSE SHUTDOWN and the server exits with 0.
+
+It also reports the login times, the ping round trips, and the server's memory and CPU from `/proc`. `12-performance.md` §2 has the results. The server dies with the tool (`PR_SET_PDEATHSIG`). SIGINT and SIGTERM stop it and delete its folder, and each run deletes the folders of earlier runs that were killed with SIGKILL.
 
 ## 3. End to end (`tests/e2e/run.sh`, root, network namespaces)
 

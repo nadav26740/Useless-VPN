@@ -44,7 +44,7 @@ What useless-vpn protects, against whom, and what it doesn't. The protocol is in
 | G10 | Revoked users are cut off at once | `delete_user` and `kick` send `ERROR REVOKED` and end the session. `reload` ends sessions whose key is gone | Unit tests |
 | G11 | No traffic leaks outside the tunnel | Two /1 routes, IPv6 routed or blocked (C4), optional kill switch kept during reconnects (C3) | End-to-end tests (unit 19) |
 | G12 | Malformed input can't crash or take over a program | Fixed-size parsers with length checks. Sanitizers in Debug builds. No exception leaves a libuv callback | 10 fuzz targets, ASan and UBSan |
-| G13 | One client or source can't exhaust the server | `max_clients`, 16 handshakes in progress, 5 handshakes per source IP per 10 s, 10 s handshake timeout, refusal before TLS (S10). `TCP_HIGH_WATER` per session | Unit tests, 100-client test (unit 20) |
+| G13 | One client or source can't exhaust the server | `max_clients`, 16 handshakes in progress, 5 handshakes per source IP per 10 s, 10 s handshake timeout, refusal before TLS (S10). `TCP_HIGH_WATER` per session | Unit tests, the 100-client test (`tests/load`, `08` §2c) |
 | G14 | Secrets don't leak through logs or freed memory | Secrets only in `SecretBytes`, wiped on destruction. Never logged. Key files 0600 | Code review |
 
 ## 4. Known limits and accepted risks
