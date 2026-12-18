@@ -2,8 +2,13 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately to the repository owner, not in a public issue. Include
-the version or commit, what an attacker can do, and the steps to reproduce it.
+Please report security problems privately, not in a public issue: use the
+[**Report a vulnerability**](https://github.com/nadav26740/Useless-VPN/security/advisories/new)
+form on the repository's Security tab. Only you and the maintainer see the report. Include the
+version or commit, what an attacker can do, and the steps to reproduce it.
+
+The fix is worked out with you in a draft security advisory, which is published, with a CVE when
+one is warranted, once a fixed version is out.
 
 Only the newest release and the newest commit of `main` are supported. The old C version (on `main`
 up to commit `3e1ec55`) is not.
