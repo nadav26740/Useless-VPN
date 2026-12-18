@@ -5,7 +5,8 @@
 Please report security problems privately to the repository owner, not in a public issue. Include
 the version or commit, what an attacker can do, and the steps to reproduce it.
 
-Only the newest commit of the `cpp20` branch is supported. The old C version on `main` is not.
+Only the newest release and the newest commit of `main` are supported. The old C version (on `main`
+up to commit `3e1ec55`) is not.
 
 ## What useless-vpn protects
 

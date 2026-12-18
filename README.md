@@ -275,25 +275,20 @@ The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](http
 <!-- CONTRIBUTING -->
 ## Contributing
 
-Contributions are welcome. If you have a suggestion that would make this better, please fork the repo and create a pull request. You can also simply open an issue with the tag "enhancement".
+Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how to report a bug, which changes need an issue first, how to build and test, and the code style. In short:
 
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Build and test (see below)
-4. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-5. Push to the Branch (`git push origin feature/AmazingFeature`)
-6. Open a Pull Request
+1. Open an [issue](https://github.com/nadav26740/Useless-VPN/issues/new/choose) first for a change to the protocol, a public interface or the dependencies
+2. Fork the project and create a branch from `main`
+3. Build in Debug and run the tests and clang-tidy:
+   ```sh
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan and UBSan on
+   cmake --build build -j
+   ctest --test-dir build --output-on-failure
+   cmake --build build --target tidy
+   ```
+4. Open a pull request and fill in its checklist
 
-Before you open a pull request, check that the Debug build has no warnings and that the tests and clang-tidy pass:
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan and UBSan on
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-cmake --build build --target tidy
-```
-
-The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first. Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
+Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
