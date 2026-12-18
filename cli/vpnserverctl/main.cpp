@@ -68,11 +68,11 @@ int run(std::span<const std::string_view> args)
 		return usage();
 	}
 	cli::LineReply reply;
-	std::string error;
+	cli::Failure failure;
 
-	if (vpn::Err::ok != cli::request(socket, args, command->list, reply, error))
+	if (vpn::Err::ok != cli::request(socket, args, command->list, reply, failure))
 	{
-		std::cerr << "vpnserverctl: " << error << '\n';
+		std::cerr << "vpnserverctl: " << failure.text << '\n';
 		return EXIT_USAGE;
 	}
 	if (!reply.ok)

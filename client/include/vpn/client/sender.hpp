@@ -82,6 +82,9 @@ public:
 	/** @return IP packets queued for the server. */
 	[[nodiscard]] std::uint64_t sent() const noexcept;
 
+	/** @return The IP bytes of the packets queued for the server, before framing and sealing. */
+	[[nodiscard]] std::uint64_t sent_bytes() const noexcept;
+
 private:
 	/**
 	 * @brief Gives the gathered frames to TLS as one record.
@@ -100,6 +103,7 @@ private:
 	std::vector<std::uint8_t> record_; // data frames for the next SSL_write; never reallocates
 	std::uint64_t dropped_ = 0;
 	std::uint64_t sent_ = 0;
+	std::uint64_t sent_bytes_ = 0;
 };
 
 } // namespace vpn::client

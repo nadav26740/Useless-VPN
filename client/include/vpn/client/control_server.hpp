@@ -13,6 +13,7 @@
 #include "vpn/loop/uv.hpp"
 #include "vpn/tun_config.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -46,6 +47,7 @@ struct ClientStatus
 	TunConfig::Ip4 server{};
 	PacketCounters counters;
 	std::uint64_t reconnects = 0;
+	std::optional<std::chrono::system_clock::time_point> since; /**< Entered RUNNING; none if not. */
 };
 
 /** The reply to `set`. */

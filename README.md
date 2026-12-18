@@ -67,7 +67,18 @@ bundle=/etc/vpnserver/clients/bundles/alice.bundle fingerprint=SHA256:...
 
 $ sudo vpnctl import alice.bundle && sudo vpn-client
 $ sudo vpnctl status
-state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=none server=203.0.113.10 rx_packets=812 tx_packets=790 dropped=0 reconnects=0
+state=RUNNING
+transport=udp
+tun_ip=10.8.0.2/24
+tun_ip6=none
+server=203.0.113.10
+rx_packets=812
+tx_packets=790
+dropped=0
+reconnects=0
+rx_bytes=1045210
+tx_bytes=98312
+since=2026-12-18T09:30:05Z
 ```
 
 Useless VPN is a client and a server for Linux. The server assigns tunnel addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet. The client routes all traffic through the tunnel and undoes every change when it stops.
@@ -77,17 +88,17 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 * **Modern crypto.** A TLS 1.3 login with forward secrecy, then AES-256-GCM, with keys renewed every 5 minutes on UDP.
 * **No leaks.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
 * **Clean hosts.** Both programs record each network change before making it, and undo it on exit or after a crash.
-* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`).
+* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`). `vpnctl --format=json` prints every answer and event as one JSON object per line.
 
 | Part | Binary | Status |
 |---|---|---|
-| Client | `vpn-client` | Implemented, not yet tested as root |
+| Client | `vpn-client` | Implemented, tested as root |
 | Client control tool | `vpnctl` | Implemented |
-| Server (about 100 clients, max 250) | `vpn-server` | Implemented, not yet tested as root |
+| Server (about 100 clients, max 250) | `vpn-server` | Implemented, tested as root |
 | Server admin tool | `vpnserverctl` | Implemented |
-| GUI | WIP | Deferred |
+| Desktop GUI | [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI) (separate repo) | In progress |
 
-> **Status:** the programs pass their unit tests, but nobody has run them together as root yet. If something fails, run with `-v` and keep the log.
+> **Status:** the programs pass their unit tests, and the end-to-end tests ran them together as root in network namespaces (client and server, 2026-12-16). If something fails, run with `-v` and keep the log.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -143,7 +154,7 @@ Amazon Linux 2023, RHEL 9 and similar ship g++ 11, which is too old: see [Instal
    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
    cmake --build build-release -j
    ```
-3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, and the systemd units to `/usr/local/lib/systemd/system`
+3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, the systemd units to `/usr/local/lib/systemd/system`, and the polkit rule `50-useless-vpn.rules` to `/usr/share/polkit-1/rules.d`
    ```sh
    sudo cmake --install build-release
    ```
@@ -193,8 +204,28 @@ Control it from a second terminal:
 ```sh
 sudo vpnctl status
 sudo vpnctl watch                          # live events until Ctrl+C
+sudo vpnctl get                            # every setting, one key=value per line
 sudo vpnctl set tunnel.kill_switch true
 sudo vpnctl disconnect                     # or Ctrl+C in the vpn-client terminal
+```
+
+To start the client without a password (as the GUI does), add your user to the group `vpnusers`. The installed polkit rule then lets you run exactly `pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, with or without `-v`; anything else still asks for the admin password. Set `control_socket_group = vpnusers` under `[paths]` in `client.conf` to use `vpnctl` without `sudo` as well. See [Install](docs/install.md#start-the-client-without-a-password-polkit-for-the-gui) for why the rule lives in `/usr/share/polkit-1/rules.d`.
+
+```sh
+sudo groupadd --system vpnusers
+sudo usermod -aG vpnusers "$USER"          # then log out and in again
+pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf -v   # no password prompt
+```
+
+For scripts and the GUI, `--format=json` prints one JSON object per line, errors included:
+
+```console
+$ sudo vpnctl --format=json status
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+$ sudo vpnctl --format=json get tunnel.kill_switch
+{"key":"tunnel.kill_switch","value":"true"}
+$ vpnctl --format=json status              # without sudo, on a root-only socket
+{"error":"no_access","text":"can't connect to /run/vpnclient/control.sock: Permission denied"}
 ```
 
 _For more, see the documentation:_
@@ -228,7 +259,12 @@ _For more, see the documentation:_
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
     - [ ] Post-quantum host and client keys (ML-DSA)
-- [ ] GUI, using the client's control socket
+- [x] Core changes for the GUI
+    - [x] `vpnctl status` shows bytes in and out and since when it is connected
+    - [x] `vpnctl --format=json`, and `vpnctl get` without a key
+    - [x] A polkit rule so that members of `vpnusers` can start the client without a password
+    - [x] `logging.file` changes only by a restart, so nobody on the control socket can choose a file for root to write
+- [ ] Desktop GUI, in its own repo: [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)
 
 The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.
 

@@ -9,6 +9,7 @@
 set(programs vpn-server vpnserverctl vpn-client vpnctl)
 set(units vpn-server.service vpn-client.service)
 set(examples server.conf.example client.conf.example)
+set(polkit_rule 50-useless-vpn.rules)
 
 set(manifest ${BUILD_DIR}/install_manifest.txt)
 set(saved_manifest ${BUILD_DIR}/install_manifest.txt.saved-by-install-check)
@@ -60,6 +61,19 @@ function(install_into prefix destdir)
     endforeach()
 endfunction()
 
+# Checks the installed polkit rule: config/50-useless-vpn.rules unchanged.
+function(check_polkit_rule path)
+    if (NOT EXISTS ${path})
+        fail("${polkit_rule} is missing: ${path}")
+        return()
+    endif()
+    file(READ ${path} installed)
+    file(READ ${SOURCE_DIR}/config/${polkit_rule} original)
+    if (NOT installed STREQUAL original)
+        fail("${path} differs from config/${polkit_rule}")
+    endif()
+endfunction()
+
 # Checks one installed unit: ExecStart and ExecStopPost point at <prefix>/bin, and the rest is
 # config/<unit> unchanged.
 function(check_unit path prefix)
@@ -108,6 +122,8 @@ endforeach()
 if (EXISTS ${BUILD_DIR}/install-units)
     fail("the rewritten units were left in ${BUILD_DIR}/install-units")
 endif()
+# Another prefix: the rule stays under it, since it names /usr/local/bin/vpn-client.
+check_polkit_rule(${prefix}/share/polkit-1/rules.d/${polkit_rule})
 
 # 2. DESTDIR, as a package build uses it: the paths inside the units leave DESTDIR out.
 set(destdir ${WORK_DIR}/destdir)
@@ -115,6 +131,11 @@ install_into(/usr/local ${destdir})
 foreach (unit ${units})
     check_unit(${destdir}/usr/local/lib/systemd/system/${unit} /usr/local)
 endforeach()
+# /usr/local: the rule goes where every polkit version reads it, outside the prefix.
+check_polkit_rule(${destdir}/usr/share/polkit-1/rules.d/${polkit_rule})
+if (EXISTS ${destdir}/usr/local/share/polkit-1)
+    fail("the polkit rule was installed under /usr/local too")
+endif()
 
 # 3. systemd's own check, where it is installed. It also checks that ExecStart is executable.
 #    Other units on the host may produce warnings: only lines about ours count.

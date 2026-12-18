@@ -34,7 +34,13 @@ Because the server's key came in the bundle, the client trusts that server witho
 sudo vpn-client -c /etc/vpnclient/client.conf -v
 ```
 
-`-c` defaults to `/etc/vpnclient/client.conf`, and `-v` turns on debug logging. Wait for a line like `session established over tcp`. All your IPv4 traffic now goes through the server.
+`-c` defaults to `/etc/vpnclient/client.conf`, and `-v` turns on debug logging. Members of the group `vpnusers` can start exactly this command with `pkexec` instead of `sudo`, without a password, through the installed polkit rule ([Install](install.md#start-the-client-without-a-password-polkit-for-the-gui)):
+
+```sh
+pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf -v
+```
+
+ Wait for a line like `session established over tcp`. All your IPv4 traffic now goes through the server.
 
 Stop with Ctrl+C or `sudo vpnctl disconnect`. The client then removes everything it changed and exits with code 0.
 
@@ -55,8 +61,21 @@ sudo vpnctl status
 ```
 
 ```
-state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=none server=203.0.113.10 rx_packets=812 tx_packets=790 dropped=0 reconnects=0
+state=RUNNING
+transport=udp
+tun_ip=10.8.0.2/24
+tun_ip6=none
+server=203.0.113.10
+rx_packets=812
+tx_packets=790
+dropped=0
+reconnects=0
+rx_bytes=1045210
+tx_bytes=98312
+since=2026-12-18T09:30:05Z
 ```
+
+The counters cover every session since the client started. `rx_bytes` and `tx_bytes` count the IP packets inside the tunnel, without the VPN's own framing and encryption. `since` is when the client last reached `RUNNING`, in UTC; it is `none` in every other state.
 
 | `state` | Means |
 |---|---|
@@ -97,7 +116,7 @@ sudo vpnctl set tunnel.kill_switch true
 | `tunnel.tun_offload` | `true` | no: edit the file and restart | let the kernel hand `tun0` TCP and UDP packets of up to 64 KB, and join the server's TCP segments and UDP datagrams before writing them. Fewer system calls per byte; the server sees no difference. The UDP part needs Linux 6.2 or later. If the kernel refuses, the client uses what it has, down to a plain `tun0`, and logs a warning |
 | `tunnel.udp_offload` | `true` | no: edit the file and restart | send datagrams to the kernel in batches of up to 64 KB (UDP GSO) and take them back the same way (UDP GRO). The datagrams on the wire are the same; it only saves system calls and kernel work. Without kernel support (Linux 5.0 or later) the client sends them one by one |
 | `logging.level` | `info` | yes | `error`, `warn`, `info` or `debug` |
-| `logging.file` | empty | yes | log file. Empty means stderr |
+| `logging.file` | empty | no: edit the file and restart | log file. Empty means stderr. The client opens it as root, so it can't be changed through the control socket |
 | `paths.client_key` | `/etc/vpnclient/client_key` | no | |
 | `paths.known_hosts` | `/etc/vpnclient/known_hosts` | no | |
 | `paths.control_socket` | `/run/vpnclient/control.sock` | no | |
@@ -189,17 +208,18 @@ Each change is written to the state file (`/var/lib/vpnclient/state`) before it'
 ## 9. `vpnctl` reference
 
 ```
-vpnctl [-s <socket_path>] status | get <key> | set <key> <value> | disconnect
-vpnctl [-s <socket_path>] fingerprint accept|reject
-vpnctl [-s <socket_path>] watch
-vpnctl keygen <out_path>
-vpnctl import <bundle> [--dir /etc/vpnclient] [--force]
+vpnctl [--format=json] [-s <socket_path>] status | get [<key>] | set <key> <value> | disconnect
+vpnctl [--format=json] [-s <socket_path>] fingerprint accept|reject
+vpnctl [--format=json] [-s <socket_path>] watch
+vpnctl [--format=json] keygen <out_path>
+vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]
 ```
 
 | Command | Needs a running client | Does |
 |---|---|---|
-| `status` | yes | state, transport, tunnel addresses, counters |
+| `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since |
 | `get <key>` | yes | prints one setting |
+| `get` | yes | prints every setting, one `key=value` per line |
 | `set <key> <value>` | yes | changes and saves one setting |
 | `disconnect` | yes | the client cleans up and exits |
 | `fingerprint accept` / `reject` | yes | answers the question about an unknown server |
@@ -207,6 +227,29 @@ vpnctl import <bundle> [--dir /etc/vpnclient] [--force]
 | `keygen <out_path>` | no | makes a key file (0600) and prints the public key line. Refuses to overwrite a file |
 | `import <bundle>` | no | installs a bundle from the server admin |
 
-`-s` defaults to `/run/vpnclient/control.sock`. Exit codes: 0 on success, 1 when the client refused the command, 2 when the socket can't be reached or the usage is wrong.
+`-s` defaults to `/run/vpnclient/control.sock`. Options go before the command. Exit codes: 0 on success, 1 when the client refused the command, 2 when the socket can't be reached or the usage is wrong.
+
+### JSON output
+
+With `--format=json` every command prints one JSON object on one line to stdout, errors included, and `watch` prints one object per event. Only the usage text goes to stderr. Values that text mode prints as `none` are `null`, counters are numbers, and setting values are strings:
+
+```console
+$ sudo vpnctl --format=json status
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+$ sudo vpnctl --format=json get
+{"settings":{"server.ip":"203.0.113.10","server.tcp_port":"443",...,"paths.state_file":"/var/lib/vpnclient/state"}}
+$ sudo vpnctl --format=json set tunnel.rekey_interval_s 5
+{"error":"invalid","text":"..."}
+$ sudo vpnctl --format=json watch
+{"event":"state","state":"RECONNECTING"}
+{"event":"reconnect","delay_ms":1730,"reason":"connection lost"}
+```
+
+| Exit | `error` |
+|---|---|
+| 1 | the client's error code (`invalid`, `rejected`, `busy`, `not_connected`, `unknown_key`, `no_pending_fingerprint`, ...), or `import_failed` / `keygen_failed` |
+| 2 | `no_access` (run it with sudo, or see `paths.control_socket_group`), `not_running` (no client on the socket), `usage`, or `io` |
+
+Fields may be added in later versions, so ignore the ones you don't know. Every command, field and event is listed in [`SRD/docs/04-config-and-control.md`](../SRD/docs/04-config-and-control.md) §5.
 
 The control socket speaks a simple line protocol, which a GUI can use too. It is described in [`SRD/docs/04-config-and-control.md`](../SRD/docs/04-config-and-control.md) §4.

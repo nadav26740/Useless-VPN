@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <grp.h>
 #include <mutex>
@@ -55,8 +56,11 @@ struct FakeActions final : public client::ControlActions
 		status.tun->tun_ip = { 10, 8, 0, 2 };
 		status.tun->tun_ip6 = TunIp6{ { 0xFD, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 }, 64 };
 		status.server = { 203, 0, 113, 10 };
-		status.counters = { 11, 22, 3 };
+		status.counters = { 11, 22, 3, 1500, 2600 };
 		status.reconnects = 4;
+		status.since = std::chrono::sys_days{ std::chrono::year{ 2026 } / 12 / 18 } +
+		               std::chrono::hours{ 9 } + std::chrono::minutes{ 30 } +
+		               std::chrono::milliseconds{ 5750 };
 		done(status);
 	}
 
@@ -321,7 +325,8 @@ TEST(status_has_every_field)
 	const Fixture f;
 
 	ASSERT_EQ(Lines{ "OK state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=fd00:8::2/64 "
-	                 "server=203.0.113.10 rx_packets=11 tx_packets=22 dropped=3 reconnects=4" },
+	                 "server=203.0.113.10 rx_packets=11 tx_packets=22 dropped=3 reconnects=4 "
+	                 "rx_bytes=1500 tx_bytes=2600 since=2026-12-18T09:30:05Z" },
 	          f.ask("status"));
 }
 
@@ -331,7 +336,8 @@ TEST(status_without_a_tunnel_says_none)
 
 	status.state = client::ClientState::reconnecting;
 	ASSERT_EQ(std::string("state=RECONNECTING transport=none tun_ip=none tun_ip6=none "
-	                      "server=0.0.0.0 rx_packets=0 tx_packets=0 dropped=0 reconnects=0"),
+	                      "server=0.0.0.0 rx_packets=0 tx_packets=0 dropped=0 reconnects=0 "
+	                      "rx_bytes=0 tx_bytes=0 since=none"),
 	          ControlServer::status_text(status));
 }
 

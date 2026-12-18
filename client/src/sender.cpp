@@ -81,6 +81,8 @@ Err Sender::send_udp_control(const ctrl::Message& message)
 
 Err Sender::send_packet(BufferPtr packet) noexcept
 {
+	const std::size_t size = packet->data().size();
+
 	if (DataTransport::udp == transport_)
 	{
 		const Err err = codec_.seal(*packet, PacketKind::tunnel);
@@ -96,6 +98,7 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 		}
 		udp_.queue(std::move(packet));
 		++sent_;
+		sent_bytes_ += size;
 		return Err::ok;
 	}
 	// Dropped here, before TLS: bytes that TLS has made can never be dropped.
@@ -115,6 +118,7 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 	// Fits in the capacity reserved by the constructor, so it never allocates.
 	record_.insert(record_.end(), frame.begin(), frame.end());
 	++sent_;
+	sent_bytes_ += size;
 	return Err::ok;
 }
 
@@ -158,6 +162,11 @@ std::uint64_t Sender::dropped() const noexcept
 std::uint64_t Sender::sent() const noexcept
 {
 	return sent_;
+}
+
+std::uint64_t Sender::sent_bytes() const noexcept
+{
+	return sent_bytes_;
 }
 
 } // namespace vpn::client

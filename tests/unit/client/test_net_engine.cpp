@@ -712,6 +712,8 @@ TEST(data_flows_over_tcp_after_start_data)
 	ASSERT_EQ(1U, stats->counters.rx_packets);
 	ASSERT_EQ(1U, stats->counters.tx_packets);
 	ASSERT_EQ(1U, stats->counters.dropped); // the packet before START_DATA
+	ASSERT_EQ(in.size(), stats->counters.rx_bytes);
+	ASSERT_EQ(out.size(), stats->counters.tx_bytes);
 }
 
 TEST(data_flows_over_udp)

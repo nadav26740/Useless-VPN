@@ -4,6 +4,7 @@
 
 #include <arpa/inet.h>
 #include <array>
+#include <chrono>
 #include <exception>
 #include <format>
 #include <grp.h>
@@ -36,6 +37,12 @@ std::string ip6_text(const std::optional<TunConfig>& tun)
 		return "none";
 	}
 	return std::format("{}/{}", text.data(), tun->tun_ip6->prefix_len);
+}
+
+/** @return ISO 8601 UTC to the second, e.g. "2026-12-18T09:30:00Z", or "none". */
+std::string time_text(const std::optional<std::chrono::system_clock::time_point>& time)
+{
+	return time ? std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(*time)) : "none";
 }
 
 /** chown's "leave the owner as it is". */
@@ -154,12 +161,13 @@ void ControlServer::broadcast(std::string_view text)
 std::string ControlServer::status_text(const ClientStatus& status)
 {
 	return std::format("state={} transport={} tun_ip={} tun_ip6={} server={} rx_packets={} "
-	                   "tx_packets={} dropped={} reconnects={}",
+	                   "tx_packets={} dropped={} reconnects={} rx_bytes={} tx_bytes={} since={}",
 	                   to_string(status.state),
 	                   status.transport ? to_string(*status.transport) : "none",
 	                   ip4_text(status.tun), ip6_text(status.tun), values::to_text(status.server),
 	                   status.counters.rx_packets, status.counters.tx_packets,
-	                   status.counters.dropped, status.reconnects);
+	                   status.counters.dropped, status.reconnects, status.counters.rx_bytes,
+	                   status.counters.tx_bytes, time_text(status.since));
 }
 
 LineServer::Handler ControlServer::command(std::size_t fields, Run run)

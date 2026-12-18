@@ -21,6 +21,7 @@ Err OutgoingModule::start(int tun_fd, Packet on_packet, BurstDone on_burst_done,
 	if (nullptr != writer_)
 	{
 		written_ += writer_->written();
+		written_bytes_ += writer_->written_bytes();
 		writer_dropped_ += writer_->dropped();
 	}
 	if (nullptr != reader_)
@@ -132,6 +133,11 @@ std::uint64_t OutgoingModule::dropped() const noexcept
 std::uint64_t OutgoingModule::written() const noexcept
 {
 	return written_ + ((nullptr == writer_) ? 0 : writer_->written());
+}
+
+std::uint64_t OutgoingModule::written_bytes() const noexcept
+{
+	return written_bytes_ + ((nullptr == writer_) ? 0 : writer_->written_bytes());
 }
 
 } // namespace vpn::client

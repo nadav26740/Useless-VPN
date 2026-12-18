@@ -34,14 +34,15 @@ std::pair<std::string_view, std::string_view> split_field(std::string_view field
 	return { field.substr(0, equals), field.substr(equals + 1) };
 }
 
-Err connect_to(const std::string& path, vpn::UniqueFd& fd, std::string& error)
+Err connect_to(const std::string& path, vpn::UniqueFd& fd, Failure& failure)
 {
 	sockaddr_un address{};
 
 	if (path.size() >= sizeof(address.sun_path))
 	{
-		error = "socket path is too long: " + path;
-		return Err::invalid;
+		failure.sys_errno = ENAMETOOLONG;
+		failure.text = "socket path is too long: " + path;
+		return Err::io;
 	}
 	address.sun_family = AF_UNIX;
 	std::ranges::copy(path, address.sun_path);
@@ -49,13 +50,14 @@ Err connect_to(const std::string& path, vpn::UniqueFd& fd, std::string& error)
 	if (!fd ||
 	    0 != ::connect(fd.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)))
 	{
-		error = "can't connect to " + path + ": " + std::strerror(errno);
+		failure.sys_errno = errno;
+		failure.text = "can't connect to " + path + ": " + std::strerror(failure.sys_errno);
 		return Err::io;
 	}
 	return Err::ok;
 }
 
-Err send_all(int fd, std::string_view data, std::string& error)
+Err send_all(int fd, std::string_view data, Failure& failure)
 {
 	while (!data.empty())
 	{
@@ -67,7 +69,7 @@ Err send_all(int fd, std::string_view data, std::string& error)
 		}
 		if (0 > sent)
 		{
-			error = std::string("can't send the command: ") + std::strerror(errno);
+			failure.text = std::string("can't send the command: ") + std::strerror(errno);
 			return Err::io;
 		}
 		data.remove_prefix(static_cast<std::size_t>(sent));
@@ -76,7 +78,7 @@ Err send_all(int fd, std::string_view data, std::string& error)
 }
 
 /** @brief Reads the next line, waiting at most timeout_ms for each chunk (-1: no limit). */
-Err read_line(int fd, vpn::line::Reader& reader, std::string& line, std::string& error,
+Err read_line(int fd, vpn::line::Reader& reader, std::string& line, Failure& failure,
               int timeout_ms = REPLY_TIMEOUT_MS)
 {
 	for (;;)
@@ -90,7 +92,7 @@ Err read_line(int fd, vpn::line::Reader& reader, std::string& line, std::string&
 		}
 		else if (Err::again != err)
 		{
-			error = "the reply has a line that is too long";
+			failure.text = "the reply has a line that is too long";
 			return Err::protocol;
 		}
 		pollfd waiting{ fd, POLLIN, 0 };
@@ -102,7 +104,7 @@ Err read_line(int fd, vpn::line::Reader& reader, std::string& line, std::string&
 		}
 		if (0 == ready)
 		{
-			error = "no reply within 10 s";
+			failure.text = "no reply within 10 s";
 			return Err::timeout;
 		}
 		const std::span<char> space = reader.space();
@@ -114,25 +116,24 @@ Err read_line(int fd, vpn::line::Reader& reader, std::string& line, std::string&
 		}
 		if (0 >= got)
 		{
-			error = "the server closed the connection without a reply";
+			failure.text = "the server closed the connection without a reply";
 			return Err::closed;
 		}
 		reader.commit(static_cast<std::size_t>(got));
 	}
 }
 
-/** @brief Checks the fields, connects and sends them as one line. */
-Err send_command(const std::string& path, std::span<const std::string_view> fields,
-                 vpn::UniqueFd& fd, std::string& error)
+/** @brief Checks the fields and joins them into one line. */
+Err format_command(std::span<const std::string_view> fields, std::string& command, Failure& failure)
 {
-	std::string command;
+	command.clear();
 
 	for (const std::string_view field : fields)
 	{
 		if (field.empty() || std::ranges::any_of(field, [](char c)
 		                                         { return ' ' == c || '\t' == c || '\n' == c || '\r' == c; }))
 		{
-			error = "an argument is empty or holds whitespace";
+			failure.text = "an argument is empty or holds whitespace";
 			return Err::invalid;
 		}
 		command += command.empty() ? "" : " ";
@@ -141,21 +142,34 @@ Err send_command(const std::string& path, std::span<const std::string_view> fiel
 	command += '\n';
 	if (fields.empty() || vpn::line::MAX_LEN < command.size())
 	{
-		error = "the command is empty or too long";
+		failure.text = "the command is empty or too long";
 		return Err::invalid;
 	}
-	if (const Err err = connect_to(path, fd, error); Err::ok != err)
+	return Err::ok;
+}
+
+/** @brief Checks the fields, connects and sends them as one line. */
+Err send_command(const std::string& path, std::span<const std::string_view> fields,
+                 vpn::UniqueFd& fd, Failure& failure)
+{
+	std::string command;
+
+	if (const Err err = format_command(fields, command, failure); Err::ok != err)
 	{
 		return err;
 	}
-	return send_all(fd.get(), command, error);
+	if (const Err err = connect_to(path, fd, failure); Err::ok != err)
+	{
+		return err;
+	}
+	return send_all(fd.get(), command, failure);
 }
 
 /** @brief Reads the OK or ERR line. @param line Receives it. */
 Err read_reply(int fd, vpn::line::Reader& reader, std::string& line, LineReply& reply,
-               std::string& error)
+               Failure& failure)
 {
-	if (const Err err = read_line(fd, reader, line, error); Err::ok != err)
+	if (const Err err = read_line(fd, reader, line, failure); Err::ok != err)
 	{
 		return err;
 	}
@@ -163,7 +177,7 @@ Err read_reply(int fd, vpn::line::Reader& reader, std::string& line, LineReply& 
 
 	if (vpn::line::Kind::ok != kind && vpn::line::Kind::err != kind)
 	{
-		error = "the reply isn't OK or ERR: " + line;
+		failure.text = "the reply isn't OK or ERR: " + line;
 		return Err::protocol;
 	}
 	reply = {};
@@ -175,11 +189,11 @@ Err read_reply(int fd, vpn::line::Reader& reader, std::string& line, LineReply& 
 } // namespace
 
 Err request(const std::string& path, std::span<const std::string_view> fields, bool list,
-            LineReply& reply, std::string& error)
+            LineReply& reply, Failure& failure)
 {
 	vpn::UniqueFd fd;
 
-	if (const Err err = send_command(path, fields, fd, error); Err::ok != err)
+	if (const Err err = send_command(path, fields, fd, failure); Err::ok != err)
 	{
 		return err;
 	}
@@ -188,7 +202,7 @@ Err request(const std::string& path, std::span<const std::string_view> fields, b
 	vpn::line::Reader reader;
 	std::string line;
 
-	if (const Err err = read_reply(fd.get(), reader, line, reply, error); Err::ok != err)
+	if (const Err err = read_reply(fd.get(), reader, line, reply, failure); Err::ok != err)
 	{
 		return err;
 	}
@@ -200,18 +214,18 @@ Err request(const std::string& path, std::span<const std::string_view> fields, b
 
 	if (!count)
 	{
-		error = "a list reply doesn't start with count=: " + line;
+		failure.text = "a list reply doesn't start with count=: " + line;
 		return Err::protocol;
 	}
 	for (std::size_t i = 0; *count > i; ++i)
 	{
-		if (const Err err = read_line(fd.get(), reader, line, error); Err::ok != err)
+		if (const Err err = read_line(fd.get(), reader, line, failure); Err::ok != err)
 		{
 			return err;
 		}
 		if (vpn::line::Kind::row != vpn::line::kind_of(line))
 		{
-			error = "a list has a line that isn't a ROW: " + line;
+			failure.text = "a list has a line that isn't a ROW: " + line;
 			return Err::protocol;
 		}
 		reply.rows.emplace_back(vpn::line::rest_of(line));
@@ -220,28 +234,28 @@ Err request(const std::string& path, std::span<const std::string_view> fields, b
 }
 
 Err stream(const std::string& path, std::span<const std::string_view> fields, LineReply& reply,
-           const std::function<void(std::string_view line)>& on_line, std::string& error)
+           const std::function<void(std::string_view line)>& on_line, Failure& failure)
 {
 	vpn::UniqueFd fd;
 
-	if (const Err err = send_command(path, fields, fd, error); Err::ok != err)
+	if (const Err err = send_command(path, fields, fd, failure); Err::ok != err)
 	{
 		return err;
 	}
 	vpn::line::Reader reader;
 	std::string line;
 
-	if (const Err err = read_reply(fd.get(), reader, line, reply, error); Err::ok != err)
+	if (const Err err = read_reply(fd.get(), reader, line, reply, failure); Err::ok != err)
 	{
 		return err;
 	}
 	while (reply.ok)
 	{
-		const Err err = read_line(fd.get(), reader, line, error, -1);
+		const Err err = read_line(fd.get(), reader, line, failure, -1);
 
 		if (Err::closed == err)
 		{
-			error.clear();
+			failure.text.clear();
 			break;
 		}
 		if (Err::ok != err)
@@ -251,6 +265,33 @@ Err stream(const std::string& path, std::span<const std::string_view> fields, Li
 		on_line(line);
 	}
 	return Err::ok;
+}
+
+Err Connection::open(const std::string& path, Failure& failure)
+{
+	reader_ = {};
+	return connect_to(path, fd_, failure);
+}
+
+Err Connection::ask(std::span<const std::string_view> fields, LineReply& reply, Failure& failure)
+{
+	std::string command;
+	std::string line;
+
+	if (const Err err = format_command(fields, command, failure); Err::ok != err)
+	{
+		return err;
+	}
+	if (!fd_)
+	{
+		failure.text = "not connected";
+		return Err::closed;
+	}
+	if (const Err err = send_all(fd_.get(), command, failure); Err::ok != err)
+	{
+		return err;
+	}
+	return read_reply(fd_.get(), reader_, line, reply, failure);
 }
 
 std::string format_table(std::span<const std::string> rows)
