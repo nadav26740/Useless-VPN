@@ -1,0 +1,9 @@
+# The template chooser: only the forms in this folder, plus these links.
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/nadav26740/Useless-VPN/blob/main/SECURITY.md
+    about: Report it privately as SECURITY.md explains. Never in a public issue.
+  - name: Install, setup and usage guides
+    url: https://github.com/nadav26740/Useless-VPN/tree/main/docs
+    about: The server, client, install and Docker guides. Read them before asking how to set something up.
