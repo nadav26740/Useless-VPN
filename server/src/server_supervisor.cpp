@@ -380,6 +380,16 @@ Err ServerSupervisor::open_network(std::size_t workers, std::string& error)
 	{
 		return err;
 	}
+	bool big_buffers = true;
+	for (const UniqueFd& socket : udp_.sockets)
+	{
+		big_buffers = os::set_udp_buffers(socket.get(), os::UDP_SOCKET_BUFFER) && big_buffers;
+	}
+	if (!big_buffers)
+	{
+		logger_.warn("the UDP sockets have buffers under {} bytes: bursts may be dropped",
+		             os::UDP_SOCKET_BUFFER);
+	}
 	udp_gso_ = settings_.udp_offload && os::udp_gso_supported(udp_.sockets.front().get());
 	udp_gro_ = settings_.udp_offload;
 	for (const UniqueFd& socket : udp_.sockets)

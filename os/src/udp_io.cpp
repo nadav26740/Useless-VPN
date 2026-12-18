@@ -77,6 +77,26 @@ bool udp_gso_supported(int fd) noexcept
 	return 0 == ::getsockopt(fd, SOL_UDP, UDP_SEGMENT, &size, &length);
 }
 
+bool set_udp_buffers(int fd, int bytes) noexcept
+{
+	const auto set_one = [fd, bytes](int forced, int capped)
+	{
+		int size = 0;
+		socklen_t length = sizeof(size);
+
+		if (0 != ::setsockopt(fd, SOL_SOCKET, forced, &bytes, sizeof(bytes)))
+		{
+			(void)::setsockopt(fd, SOL_SOCKET, capped, &bytes, sizeof(bytes));
+		}
+		// The kernel doubles the size it was given, for its own overhead, and reports that.
+		return 0 == ::getsockopt(fd, SOL_SOCKET, capped, &size, &length) && bytes <= size;
+	};
+	const bool send = set_one(SO_SNDBUFFORCE, SO_SNDBUF);
+	const bool receive = set_one(SO_RCVBUFFORCE, SO_RCVBUF);
+
+	return send && receive;
+}
+
 UdpSender::UdpSender(bool gso) noexcept : gso_(gso)
 {
 }

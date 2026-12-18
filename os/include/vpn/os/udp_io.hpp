@@ -38,6 +38,25 @@ namespace vpn::os
  */
 [[nodiscard]] bool udp_gso_supported(int fd) noexcept;
 
+/**
+ * Bytes asked for each tunnel UDP socket's send and receive buffers. The kernel default (about
+ * 208 KB) holds under 100 full datagrams once their kernel overhead is counted: a burst bigger than
+ * that is dropped, and the tunnelled TCP connections then slow down hard on links with real delay.
+ */
+inline constexpr int UDP_SOCKET_BUFFER = 4 * 1024 * 1024;
+
+/**
+ * @brief Enlarges a UDP socket's send and receive buffers. Tries SO_SNDBUFFORCE and
+ *        SO_RCVBUFFORCE first, which need CAP_NET_ADMIN and ignore net.core.wmem_max and
+ *        rmem_max; then SO_SNDBUF and SO_RCVBUF, which the kernel caps at those sysctls.
+ * @param fd The socket.
+ * @param bytes The size to ask for, e.g. UDP_SOCKET_BUFFER.
+ * @return true when both buffers hold at least @p bytes. false when the kernel gave less, e.g.
+ *         without CAP_NET_ADMIN and with small sysctl caps: the socket still works, with smaller
+ *         buffers.
+ */
+[[nodiscard]] bool set_udp_buffers(int fd, int bytes) noexcept;
+
 /** One datagram to send. */
 struct OutDatagram
 {
