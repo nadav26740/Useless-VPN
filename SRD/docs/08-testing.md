@@ -61,7 +61,7 @@ The test checks:
 
 ## 2b. Install rules (`tests/install/check_install.cmake`, run by `ctest`, no root)
 
-`install.layout` runs `cmake --install` into the build tree twice: once with `--prefix`, once with `DESTDIR` and prefix `/usr/local`. It checks that the programs, units and examples arrived where `06` §3 says, that every `Exec` line of a unit points at `<prefix>/bin` and that the rest of the unit is the file in `config/` unchanged. Where `systemd-analyze` is installed, `systemd-analyze verify` must have nothing to say about the two units.
+`install.layout` runs `cmake --install` into the build tree twice: once with `--prefix`, once with `DESTDIR` and prefix `/usr/local`. It checks that the programs, units, examples and the polkit rule arrived where `06` §3 says (the rule under the prefix with `--prefix`, in `/usr/share/polkit-1/rules.d` under `DESTDIR` for `/usr/local`, unchanged), that every `Exec` line of a unit points at `<prefix>/bin` and that the rest of the unit is the file in `config/` unchanged. Where `systemd-analyze` is installed, `systemd-analyze verify` must have nothing to say about the two units.
 
 It changes nothing outside its scratch folder: every path in the install manifest must be inside it, and at the end, also after a failed install, it deletes the folder and puts back the build tree's `install_manifest.txt`, which a real `sudo cmake --install` wrote and the uninstall step reads. It checks that both worked. A run that was killed leaves the real manifest beside it as `install_manifest.txt.saved-by-install-check`, and the next run restores it first.
 

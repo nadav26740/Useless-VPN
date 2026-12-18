@@ -63,6 +63,7 @@ What useless-vpn protects, against whom, and what it doesn't. The protocol is in
 | R10 | **Core dumps and swap** could hold keys. No `PR_SET_DUMPABLE`, `mlock` or systemd sandboxing is used yet | Open item for the owner (§6) |
 | R11 | **The client runs as root** (or with CAP_NET_ADMIN), with no privilege drop | It needs to change routes, DNS and nftables while running. The control socket is 0600 by default, so only root can steer it. With `paths.control_socket_group` (for the GUI) it is 0660 and every member of that group can disconnect, change settings, turn the kill switch off and accept a new server's fingerprint. That group is then the trust boundary: add only people who may control this machine's VPN. The client checks every `set` value as before |
 | R12 | **DNS without the kill switch** may use the system resolver during a reconnect | Turn on `kill_switch` |
+| R13 | **Members of `vpnusers` can start the client as root** without a password, through `pkexec` and the polkit rule `50-useless-vpn.rules` (C17, for the GUI) | The rule allows only `/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, with or without `-v`: the root-owned config, so a member can't choose another config, key or program. Every other command line falls through to the admin password. As with R11, membership of `vpnusers` is the trust boundary. Without the group the rule allows nothing |
 
 ## 5. Out of scope
 

@@ -154,7 +154,7 @@ Amazon Linux 2023, RHEL 9 and similar ship g++ 11, which is too old: see [Instal
    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
    cmake --build build-release -j
    ```
-3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, and the systemd units to `/usr/local/lib/systemd/system`
+3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, the systemd units to `/usr/local/lib/systemd/system`, and the polkit rule `50-useless-vpn.rules` to `/usr/share/polkit-1/rules.d`
    ```sh
    sudo cmake --install build-release
    ```
@@ -209,6 +209,14 @@ sudo vpnctl set tunnel.kill_switch true
 sudo vpnctl disconnect                     # or Ctrl+C in the vpn-client terminal
 ```
 
+To start the client without a password (as the GUI does), add your user to the group `vpnusers`. The installed polkit rule then lets you run exactly `pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, with or without `-v`; anything else still asks for the admin password. Set `control_socket_group = vpnusers` under `[paths]` in `client.conf` to use `vpnctl` without `sudo` as well. See [Install](docs/install.md#start-the-client-without-a-password-polkit-for-the-gui) for why the rule lives in `/usr/share/polkit-1/rules.d`.
+
+```sh
+sudo groupadd --system vpnusers
+sudo usermod -aG vpnusers "$USER"          # then log out and in again
+pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf -v   # no password prompt
+```
+
 For scripts and the GUI, `--format=json` prints one JSON object per line, errors included:
 
 ```console
@@ -216,7 +224,7 @@ $ sudo vpnctl --format=json status
 {"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
 $ sudo vpnctl --format=json get tunnel.kill_switch
 {"key":"tunnel.kill_switch","value":"true"}
-$ vpnctl --format=json status              # without sudo
+$ vpnctl --format=json status              # without sudo, on a root-only socket
 {"error":"no_access","text":"can't connect to /run/vpnclient/control.sock: Permission denied"}
 ```
 
@@ -254,7 +262,7 @@ _For more, see the documentation:_
 - [ ] Core changes for the GUI
     - [x] `vpnctl status` shows bytes in and out and since when it is connected
     - [x] `vpnctl --format=json`, and `vpnctl get` without a key
-    - [ ] A polkit rule so that members of `vpnusers` can start the client without a password
+    - [x] A polkit rule so that members of `vpnusers` can start the client without a password
 - [ ] GUI, using the client's control socket
 
 The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.

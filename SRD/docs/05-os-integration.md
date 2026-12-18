@@ -80,6 +80,8 @@ At startup, if the file exists: undo the recorded entries in reverse order, log 
 
 At startup: if `geteuid() == 0`, the client continues. Otherwise it checks with `capget()` that `CAP_NET_ADMIN` is in the effective set, **and** that `/etc/resolv.conf` is writable when `tunnel.dns_servers` isn't empty. If not, it logs `error "requires root or CAP_NET_ADMIN"` and exits 1.
 
+The GUI starts the client as root with `pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf [-v]`. The polkit rule `config/50-useless-vpn.rules` lets members of the group `vpnusers` do that without a password (decision C17); every other command line falls through to polkit's normal rules. The client itself doesn't know how it was started.
+
 ## 8. systemd unit
 
 `config/vpn-client.service`, installed by `cmake --install` (`06` §3): `Type=simple`, `ExecStart=/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, `Restart=on-failure`, `RuntimeDirectory=vpnclient`, `StateDirectory=vpnclient`.

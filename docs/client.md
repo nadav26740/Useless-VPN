@@ -34,7 +34,13 @@ Because the server's key came in the bundle, the client trusts that server witho
 sudo vpn-client -c /etc/vpnclient/client.conf -v
 ```
 
-`-c` defaults to `/etc/vpnclient/client.conf`, and `-v` turns on debug logging. Wait for a line like `session established over tcp`. All your IPv4 traffic now goes through the server.
+`-c` defaults to `/etc/vpnclient/client.conf`, and `-v` turns on debug logging. Members of the group `vpnusers` can start exactly this command with `pkexec` instead of `sudo`, without a password, through the installed polkit rule ([Install](install.md#start-the-client-without-a-password-polkit-for-the-gui)):
+
+```sh
+pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf -v
+```
+
+ Wait for a line like `session established over tcp`. All your IPv4 traffic now goes through the server.
 
 Stop with Ctrl+C or `sudo vpnctl disconnect`. The client then removes everything it changed and exits with code 0.
 
