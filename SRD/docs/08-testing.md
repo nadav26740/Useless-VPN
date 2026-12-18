@@ -20,6 +20,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_keyfile.cpp` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
 | `test_backoff.cpp` | BackoffPolicy with injected randomness | 1, 2, 4 … 60, 60, each delay 50–100% of that, then reset |
 | `test_ctlproto.cpp` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
+| `test_json.cpp` | `vpn/json.hpp` | Quotes, backslashes and every control character escaped (`\u00XX`), UTF-8 copied, member order, numbers up to 2^64−1, null, booleans, the nested `settings` object |
+| `test_vpnctl_control.cpp`, `test_vpnctl_offline.cpp` | The real vpnctl against a ControlServer with fake actions, and offline | Text output of every command; with `--format=json` every command and every event, the client's `ERR` codes on exit 1, `no_access`, `not_running` (ENOENT and ECONNREFUSED), `usage` and `io` on exit 2, nothing on stderr but the usage text, escaping, `get` without a key in both formats against the client's own key list, `import` and `keygen` |
 | `test_bridge.cpp` | Shared Bridge | Messages cross threads in order in both directions (two threads, two loops), coalesced wakeups drain everything |
 | `test_line_server.cpp` | Shared LineServer | Command table dispatch, several clients, reply order, `ROW` lists, 1024-byte limit |
 | `test_state_file.cpp` | Shared StateFile | Record, reload, undo in reverse order, clear, rewrite through a kept fd |
@@ -59,7 +61,7 @@ The test checks:
 
 ## 2b. Install rules (`tests/install/check_install.cmake`, run by `ctest`, no root)
 
-`install.layout` runs `cmake --install` into the build tree twice: once with `--prefix`, once with `DESTDIR` and prefix `/usr/local`. It checks that the programs, units and examples arrived where `06` §3 says, that every `Exec` line of a unit points at `<prefix>/bin` and that the rest of the unit is the file in `config/` unchanged. Where `systemd-analyze` is installed, `systemd-analyze verify` must have nothing to say about the two units.
+`install.layout` runs `cmake --install` into the build tree twice: once with `--prefix`, once with `DESTDIR` and prefix `/usr/local`. It checks that the programs, units, examples and the polkit rule arrived where `06` §3 says (the rule under the prefix with `--prefix`, in `/usr/share/polkit-1/rules.d` under `DESTDIR` for `/usr/local`, unchanged), that every `Exec` line of a unit points at `<prefix>/bin` and that the rest of the unit is the file in `config/` unchanged. Where `systemd-analyze` is installed, `systemd-analyze verify` must have nothing to say about the two units.
 
 It changes nothing outside its scratch folder: every path in the install manifest must be inside it, and at the end, also after a failed install, it deletes the folder and puts back the build tree's `install_manifest.txt`, which a real `sudo cmake --install` wrote and the uninstall step reads. It checks that both worked. A run that was killed leaves the real manifest beside it as `install_manifest.txt.saved-by-install-check`, and the next run restores it first.
 
@@ -80,7 +82,7 @@ It also reports the login times, the ping round trips, and the server's memory a
 2. Generate keys with `vpnctl keygen` and write a temporary client config (server 10.99.0.1, high ports such as 4443/45550, paths in a temp dir).
 3. Start `vpn-server` (Debug build, config from `07` §2) in `vpn-srv`. Create the user with `vpnserverctl create_user alice` and install the bundle in `vpn-cli` with `vpnctl import`. Start `vpn-client` in `vpn-cli` and check that no fingerprint prompt appears, because known_hosts came from the bundle. Repeat once with a client set up by `vpnctl keygen` to test `vpnctl fingerprint accept`.
 4. Check each of these:
-   - `vpnctl status` reaches `state=RUNNING` within 10 s.
+   - `vpnctl status` reaches `state=RUNNING` within 10 s. After the pings it shows `rx_bytes` and `tx_bytes` above 0 and `since` as an ISO 8601 UTC time.
    - `ping -c 3 10.8.0.1` succeeds in `vpn-cli`.
    - With `ipv6_enabled = true` in the server's config: `ping -6 -c 3 fd00:8::1` succeeds. With `false`: `ip -6 route` shows the unreachable `::/1` and `8000::/1` routes.
    - `ip route` in `vpn-cli` shows the def1 routes and the server host route.
@@ -124,3 +126,20 @@ Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no
 - `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
 
 A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.
+
+## 6. Continuous integration and releases (GitHub Actions, `.github/workflows/`)
+
+Every push to any branch and every pull request runs two workflows on GitHub's Ubuntu 24.04 runners, the oldest supported toolchain (g++ 13, clang 18). A newer push to the same branch cancels the older run.
+
+| Workflow | Job | What it runs |
+|---|---|---|
+| `ci.yml` | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
+| | `root` | Debug build; `sudo ctest -L root`, then `sudo tests/e2e/run.sh` and `sudo tests/e2e/run_server.sh`. The runner has passwordless `sudo` and network namespaces. On failure the end-to-end logs are kept as an artifact |
+| | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |
+| | `release-build` | Release build, warnings are errors, and `ctest` |
+| | `docker` | Builds the server image from the `Dockerfile` without pushing it |
+| `fuzz.yml` | `fuzz` | Each libFuzzer target for 60 s from its corpus (clang, ASan, UBSan). A crash fails the job and keeps its input as an artifact |
+
+Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image goes to `ghcr.io/nadav26740/useless-vpn` tagged `<version>` and `latest`, and the same image, saved with `docker save` as `useless-vpn-server-v<version>-docker-amd64.tar.gz`, goes on the GitHub Release with its SHA-256 sum.
+
+ProVerif isn't installed on the runners, so its models run only on a developer machine. The quality gates of §4 still hold before each commit; CI checks them again.

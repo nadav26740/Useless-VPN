@@ -42,7 +42,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 | START_DATA | tun_fd, tun_offload | Start `uv_poll` on tun0 and enable data forwarding. `tun_offload` says whether tun0 has offloads (`05` §2) |
 | APPLY_SETTING | key, value | `tunnel.udp_enabled`: run the UDP switch (`02` §8). `tunnel.udp_silent_drop`, `tunnel.rekey_interval_s`: apply locally |
 | STOP | send_close: bool, reason code | Send CLOSE if asked, `uv_close` every handle, zeroize keys, post STOPPED. If `send_close`, the loop exits afterwards |
-| QUERY_STATS | query id | Post STATS with the packet counters of every session since the thread started |
+| QUERY_STATS | query id | Post STATS with the packet and byte counters of every session since the thread started |
 
 **Events, network → main**
 
@@ -52,7 +52,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 | SESSION_ESTABLISHED | the whole TUN_CONFIG (IPv4, optional IPv6, optional pushed DNS list), transport | Run NetworkSetup, then send START_DATA |
 | SETTING_RESULT | key, applied: bool, reason | Save the config on success, reply to the CLI or GUI client, broadcast `EVENT setting` (only for `tunnel.udp_enabled`) |
 | TRANSPORT_CHANGED | transport, reason (`udp_enabled`, `udp_disabled` or `fallback <CODE>`) | A running session moved its IP packets to another transport: broadcast `EVENT transport` (`04` §4) |
-| STATS | query id, rx_packets, tx_packets, dropped | Answer the `status` command that sent QUERY_STATS |
+| STATS | query id, rx_packets, tx_packets, dropped, rx_bytes, tx_bytes | Answer the `status` command that sent QUERY_STATS. Main adds `since`, the wall-clock time of its last entry into RUNNING |
 | CONNECTION_LOST | reason | Reconnect (§4.4) |
 | FATAL | reason | Terminate (§4.5) |
 | STOPPED | | Continue the pending reconnect or termination |

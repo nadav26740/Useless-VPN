@@ -5,6 +5,9 @@
 #ifndef VPNCTL_COMMANDS_HPP
 #define VPNCTL_COMMANDS_HPP
 
+#include "output.hpp"
+
+#include <array>
 #include <span>
 #include <string>
 #include <string_view>
@@ -24,37 +27,70 @@ using Args = std::span<const std::string_view>;
 inline constexpr std::string_view DEFAULT_SOCKET = "/run/vpnclient/control.sock";
 
 /**
- * @brief Prints how to use the program to stderr.
- * @return EXIT_USAGE.
+ * Every setting `get` can read, in the order of the client's config file
+ * (SRD/docs/04-config-and-control.md §2). `vpnctl get` without a key asks for each of them.
+ * tests/unit/cli checks the list against the client's own.
  */
-int usage();
+inline constexpr std::array<std::string_view, 17> SETTING_KEYS{
+	"server.ip",
+	"server.tcp_port",
+	"server.udp_port",
+	"tunnel.udp_enabled",
+	"tunnel.dns_servers",
+	"tunnel.kill_switch",
+	"tunnel.tun_offload",
+	"tunnel.udp_offload",
+	"tunnel.udp_silent_drop",
+	"tunnel.rekey_interval_s",
+	"logging.level",
+	"logging.file",
+	"paths.client_key",
+	"paths.known_hosts",
+	"paths.control_socket",
+	"paths.control_socket_group",
+	"paths.state_file",
+};
 
 /**
- * @brief `keygen <out_path>`: writes a new key file and prints its public key.
+ * @brief Prints how to use the program to stderr. In JSON it also prints
+ *        `{"error":"usage","text":""}` to stdout.
+ * @param format The output format.
+ * @return EXIT_USAGE.
+ */
+int usage(Format format);
+
+/**
+ * @brief `keygen <out_path>`: writes a new key file and prints its public key. JSON:
+ *        `{"public_key":"ed25519 <base64>"}`; a failure is `keygen_failed`.
+ * @param format The output format.
  * @param args Arguments.
  * @return EXIT_OK; EXIT_ERROR when the file exists or can't be written; EXIT_USAGE.
  */
-int keygen(Args args);
+int keygen(Format format, Args args);
 
 /**
  * @brief `import <bundle> [--dir <dir>] [--force]`: installs a user bundle made by the server.
+ *        JSON: `{"name":"<user>","dir":"<absolute dir>"}`; a failure is `import_failed`.
+ * @param format The output format.
  * @param args Arguments.
  * @return EXIT_OK; EXIT_ERROR when the bundle is bad, a file is in the way or writing fails;
  *         EXIT_USAGE.
  */
-int import_bundle(Args args);
+int import_bundle(Format format, Args args);
 
 /**
- * @brief The commands over the control socket (SRD/docs/04-config-and-control.md §4): status, get,
- *        set, disconnect, fingerprint accept|reject, and watch, which subscribes and prints events
- *        until the client stops.
+ * @brief The commands over the control socket (SRD/docs/04-config-and-control.md §4): status,
+ *        get [<key>], set, disconnect, fingerprint accept|reject, and watch, which subscribes and
+ *        prints events until the client stops. `get` without a key asks for every SETTING_KEYS
+ *        entry over one connection and skips those the client calls unknown_key.
+ * @param format The output format.
  * @param socket The socket path.
  * @param command The command name.
  * @param args Its arguments.
- * @return EXIT_OK; EXIT_ERROR for an ERR reply, printed to stderr; EXIT_USAGE for wrong usage or
- *         when the client can't be reached.
+ * @return EXIT_OK; EXIT_ERROR for an ERR reply; EXIT_USAGE for wrong usage or when the client
+ *         can't be reached.
  */
-int control(const std::string& socket, std::string_view command, Args args);
+int control(Format format, const std::string& socket, std::string_view command, Args args);
 
 } // namespace vpnctl
 

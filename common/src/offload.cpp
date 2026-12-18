@@ -569,6 +569,12 @@ std::size_t Coalescer::segments() const noexcept
 	return count_;
 }
 
+std::size_t Coalescer::bytes() const noexcept
+{
+	// Each segment after the first lost its copy of the headers when it was joined.
+	return (0 == count_) ? 0 : size_ + (count_ - 1) * headers_;
+}
+
 std::span<const std::uint8_t> Coalescer::finish() noexcept
 {
 	VnetHeader header;

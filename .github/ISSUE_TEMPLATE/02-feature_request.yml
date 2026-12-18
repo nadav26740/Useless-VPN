@@ -1,0 +1,52 @@
+name: Feature request
+description: Propose a new feature or a change to how useless-vpn works.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/nadav26740/Useless-VPN#roadmap) and the [plan](https://github.com/nadav26740/Useless-VPN/blob/main/SRD/TODO.md) first: it may already be planned. A change to the wire protocol, a recorded decision, a public interface or the dependencies is agreed here before anyone writes code, as [CONTRIBUTING.md](https://github.com/nadav26740/Useless-VPN/blob/main/CONTRIBUTING.md) explains.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can't you do today, or what is hard? Describe the situation, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should useless-vpn do? Include commands, config keys or output you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Other ways to solve it, including ways that work today.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - vpn-client or vpnctl
+        - vpn-server or vpnserverctl
+        - Docker image
+        - Build or install
+        - Tests or CI
+        - Docs
+        - Other or not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: What it would change
+      description: Tick all that apply. Not sure? Leave them empty.
+      options:
+        - label: The wire protocol (`SRD/docs/02-protocol.md`)
+        - label: A command, its output, a config key or a file format
+        - label: A new dependency
+        - label: I would like to send the pull request myself

@@ -7,6 +7,8 @@
 #define CLI_LINE_CLIENT_HPP
 
 #include "vpn/error.hpp"
+#include "vpn/line_proto.hpp"
+#include "vpn/unique_fd.hpp"
 
 #include <functional>
 #include <span>
@@ -16,6 +18,13 @@
 
 namespace cli
 {
+
+/** Why a command got no reply. */
+struct Failure
+{
+	std::string text; /**< A readable message. */
+	int sys_errno = 0; /**< errno of a failed connect(), e.g. ENOENT or EACCES; 0 otherwise. */
+};
 
 /** A whole reply. */
 struct LineReply
@@ -31,13 +40,14 @@ struct LineReply
  * @param fields The command and its arguments. None may be empty or hold whitespace.
  * @param list Whether the reply is a list: "OK count=<n>" and n ROW lines.
  * @param reply Receives the reply.
- * @param error Receives a readable message on failure.
+ * @param failure Receives why on failure.
  * @return Err::ok; Err::invalid for a field that can't be sent; Err::io when the socket can't be
- *         reached; Err::timeout after 10 s without a reply; Err::closed when the server closed
- *         before replying; or Err::protocol for a reply that isn't one.
+ *         reached (failure.sys_errno says why when connect() refused) or a send fails;
+ *         Err::timeout after 10 s without a reply; Err::closed when the server closed before
+ *         replying; or Err::protocol for a reply that isn't one.
  */
 vpn::Err request(const std::string& path, std::span<const std::string_view> fields, bool list,
-                 LineReply& reply, std::string& error);
+                 LineReply& reply, Failure& failure);
 
 /**
  * @brief Connects, sends one command, reads its reply and, after OK, passes every line that
@@ -47,12 +57,38 @@ vpn::Err request(const std::string& path, std::span<const std::string_view> fiel
  * @param fields The command and its arguments, as for request().
  * @param reply Receives the reply. Nothing follows an ERR.
  * @param on_line Gets each line, e.g. "EVENT state RUNNING".
- * @param error Receives a readable message on failure.
+ * @param failure Receives why on failure.
  * @return Err::ok once the other side closed, or after an ERR reply; otherwise the failures of
  *         request().
  */
 vpn::Err stream(const std::string& path, std::span<const std::string_view> fields, LineReply& reply,
-                const std::function<void(std::string_view line)>& on_line, std::string& error);
+                const std::function<void(std::string_view line)>& on_line, Failure& failure);
+
+/** One connection for several commands in a row, each with a one-line reply. */
+class Connection
+{
+public:
+	/**
+	 * @brief Connects.
+	 * @param path Socket path.
+	 * @param failure Receives why on failure.
+	 * @return Err::ok; Err::io when the socket can't be reached (failure.sys_errno says why).
+	 */
+	vpn::Err open(const std::string& path, Failure& failure);
+
+	/**
+	 * @brief Sends one command and waits for its OK or ERR line. Not for lists or `subscribe`.
+	 * @param fields The command and its arguments, as for request().
+	 * @param reply Receives the reply.
+	 * @param failure Receives why on failure.
+	 * @return As request(). Err::closed also when open() didn't succeed.
+	 */
+	vpn::Err ask(std::span<const std::string_view> fields, LineReply& reply, Failure& failure);
+
+private:
+	vpn::UniqueFd fd_;
+	vpn::line::Reader reader_;
+};
 
 /**
  * @brief Formats rows of `key=value` fields as a table with a header, columns separated by two

@@ -86,6 +86,9 @@ public:
 	/** @return Packets written to tun0. */
 	[[nodiscard]] std::uint64_t written() const noexcept;
 
+	/** @return The IP bytes of the packets written to tun0. */
+	[[nodiscard]] std::uint64_t written_bytes() const noexcept;
+
 private:
 	void read_burst() noexcept;
 
@@ -100,6 +103,7 @@ private:
 	std::unique_ptr<os::TunWriter> writer_;
 	std::uint64_t dropped_ = 0; // write() while stopped
 	std::uint64_t written_ = 0; // by writers of earlier starts
+	std::uint64_t written_bytes_ = 0;
 	std::uint64_t writer_dropped_ = 0;
 	std::uint64_t reader_dropped_ = 0;
 };

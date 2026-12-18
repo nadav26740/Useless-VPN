@@ -1,0 +1,106 @@
+# Docker (server)
+
+The `Dockerfile` builds a server-only image on Ubuntu 24.04 (g++ 13), so the host's own compiler doesn't matter. The image holds `vpn-server` and `vpnserverctl`. Run the client and `vpnctl` on the client machine, as the [Client guide](client.md) explains.
+
+## 1. Build the image
+
+Every version tag also publishes the image for `linux/amd64` as `ghcr.io/nadav26740/useless-vpn:<version>` (and `:latest`). GitHub makes a new package private, so the repo owner must set it to public once (the package's settings on GitHub) before others can pull it. To use it instead of building, `docker pull ghcr.io/nadav26740/useless-vpn:latest` and run that name wherever this guide says `useless-vpn`.
+
+### On the server itself
+
+```sh
+docker build -t useless-vpn .                       # add --build-arg JOBS=1 on a 1 GB machine
+```
+
+### On another machine, then copy it over
+
+The image must match the server's CPU. Check it on the server with `uname -m`: `x86_64` needs `linux/amd64`, `aarch64` (for example AWS Graviton) needs `linux/arm64`.
+
+```sh
+# On the build machine
+docker buildx build --platform linux/amd64 -t useless-vpn --load .
+docker save useless-vpn | gzip > useless-vpn.tar.gz
+scp useless-vpn.tar.gz user@server:
+
+# On the server
+gunzip -c useless-vpn.tar.gz | docker load
+```
+
+Building for another CPU (for example `linux/arm64` on an x86 laptop) runs the compiler under QEMU. Install it once with `docker run --privileged --rm tonistiigi/binfmt --install arm64`. It works, but the build is many times slower than building on the server.
+
+### From a GitHub Release
+
+Every version tag also attaches the `linux/amd64` image to its GitHub Release, as `useless-vpn-server-v<version>-docker-amd64.tar.gz`. It is the same image as on ghcr.io. Download it and its `.sha256` file, then:
+
+```sh
+sha256sum -c useless-vpn-server-v<version>-docker-amd64.tar.gz.sha256
+docker load -i useless-vpn-server-v<version>-docker-amd64.tar.gz    # tags useless-vpn:<version> and useless-vpn:latest
+```
+
+To make the same files yourself, for example for `arm64`, run `docker/release-image.sh [amd64|arm64] [JOBS]` from a clean checkout of the release commit. It writes them to `dist/`.
+
+## 2. Prepare the host
+
+- The host kernel needs `nf_tables` and `tun`. A container can't load kernel modules, so load them on the host and keep them loaded after a reboot:
+
+  ```sh
+  sudo modprobe -a nf_tables tun
+  printf 'nf_tables\ntun\n' | sudo tee /etc/modules-load.d/useless-vpn.conf
+  ```
+
+- Open TCP 443 and UDP 52550 to the clients in every firewall in front of the host. On AWS EC2 that is the instance's security group.
+- Nothing else on the host may listen on TCP 443.
+
+## 3. Run it
+
+```sh
+docker run -d --name vpn-server --restart unless-stopped \
+	--cap-add NET_ADMIN --device /dev/net/tun \
+	--security-opt systempaths=unconfined \
+	-p 443:443/tcp -p 52550:52550/udp \
+	-e VPN_PUBLIC_ADDRESS=203.0.113.10 \
+	-v vpnserver-etc:/etc/vpnserver -v vpnserver-state:/var/lib/vpnserver \
+	--log-opt max-size=10m --log-opt max-file=3 \
+	useless-vpn
+```
+
+- `VPN_PUBLIC_ADDRESS` is the IPv4 that clients connect to. On EC2 it is the instance's public IPv4 or Elastic IP, not its private address. Use an Elastic IP: a plain public IP changes when the instance stops, and every user bundle holds the address. On the first start the container writes `/etc/vpnserver/server.conf` with it, and creates the host key and the client files. Later starts keep them.
+- Keep the host ports equal to `tcp_port` and `udp_port` in `server.conf` (443 and 52550 by default). The bundles tell clients to use those ports.
+- `NET_ADMIN` and `/dev/net/tun` let the server create its tunnel and nftables rules in the container's network namespace.
+- `systempaths=unconfined` makes `/proc/sys` writable. The server sets `net.ipv4.ip_forward` itself, and Docker mounts `/proc/sys` read-only by default. The setting only affects the container's own network namespace.
+- Add `-v` after `useless-vpn` for debug logging on the first run.
+
+To change other settings, edit the config in the volume and restart:
+
+```sh
+docker cp vpn-server:/etc/vpnserver/server.conf .
+nano server.conf
+docker cp server.conf vpn-server:/etc/vpnserver/server.conf
+docker restart vpn-server
+```
+
+## 4. Manage users
+
+```sh
+docker exec vpn-server vpnserverctl create_user alice
+docker cp vpn-server:/etc/vpnserver/clients/bundles/alice.bundle .
+docker exec vpn-server rm /etc/vpnserver/clients/bundles/alice.bundle
+docker exec vpn-server vpnserverctl status
+docker logs -f vpn-server
+```
+
+## 5. Update to a new image
+
+The users, the host key and the config live in the `vpnserver-etc` volume, so a new container keeps them:
+
+```sh
+docker stop vpn-server && docker rm vpn-server
+# load or build the new image, then run the same `docker run` as above
+```
+
+Keep a copy of the volume. Losing the host key means every user needs a new bundle:
+
+```sh
+docker run --rm -v vpnserver-etc:/etc/vpnserver -v "$PWD":/backup ubuntu:24.04 \
+	tar czf /backup/vpnserver-etc.tar.gz -C /etc vpnserver
+```

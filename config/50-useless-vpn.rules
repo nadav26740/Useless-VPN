@@ -1,0 +1,26 @@
+// useless-vpn: members of the group vpnusers may start the VPN client as root through pkexec
+// without a password, but only as exactly this command, with the default config:
+//
+//   pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf [-v]
+//
+// Any other program, path or arguments fall through to the normal rules, which ask for the admin
+// password. The desktop GUI starts the client this way. Create the group and add users as
+// docs/install.md explains; without the group this rule allows nothing. The risk is listed in
+// SRD/docs/13-threat-model.md (R13).
+polkit.addRule(function(action, subject) {
+    var program = "/usr/local/bin/vpn-client";
+    var config = "-c /etc/vpnclient/client.conf";
+    var allowed = [
+        program + " " + config,
+        program + " " + config + " -v",
+        program + " -v " + config
+    ];
+
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        subject.isInGroup("vpnusers") &&
+        action.lookup("program") == program &&
+        allowed.indexOf(action.lookup("command_line")) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

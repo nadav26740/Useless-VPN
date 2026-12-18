@@ -1,0 +1,99 @@
+name: Bug report
+description: Something in useless-vpn doesn't work as the docs say.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A **security problem** goes privately to the maintainer, as [SECURITY.md](https://github.com/nadav26740/Useless-VPN/blob/main/SECURITY.md) explains, not here.
+
+        Never paste a private key (`client_key`, `host_key`), a user bundle or packet contents. Remove addresses you don't want to show.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Where does it go wrong?
+      options:
+        - vpn-client or vpnctl
+        - vpn-server or vpnserverctl
+        - Docker image
+        - Build or install
+        - Tests or CI
+        - Docs
+        - Other or not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: A release tag, or the output of `git rev-parse --short HEAD`.
+      placeholder: v0.2.0 or 46a9d11
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Tunnel transport
+      description: Which transport was the tunnel using?
+      options:
+        - UDP
+        - TCP (set by `transport=tcp`, or after a fallback from UDP)
+        - No tunnel yet (fails before or during the login)
+        - Not related to the tunnel
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: For the machine where it fails, and the other end if it matters.
+      placeholder: |
+        Distribution: Ubuntu 24.04
+        Kernel (uname -r): 6.8.0-49-generic
+        Compiler: g++ 13.3
+        Installed by: cmake --install / Docker image / release tarball
+        Network: client behind home NAT, server on EC2
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the exact error message.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran, in order, starting from a known state.
+      placeholder: |
+        1. sudo vpnserverctl create_user alice
+        2. sudo vpnctl import alice.bundle
+        3. sudo vpn-client -c /etc/vpnclient/client.conf -v
+        4. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run the failing program with `-v` for debug logs, or use `journalctl -u <unit>` / `docker logs`. Paste the relevant part.
+      render: shell
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The settings that differ from the example `client.conf` or `server.conf`. No keys.
+      render: ini
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues for this problem.
+          required: true
+        - label: This report contains no private keys, bundles or packet contents.
+          required: true

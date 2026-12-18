@@ -26,6 +26,18 @@ Fedora:
 sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-devel nftables-devel
 ```
 
+Amazon Linux 2023, RHEL 9 and similar ship g++ 11 as `gcc-c++`, which has no `<format>`. Install a newer compiler next to it and point CMake at it in a fresh build directory:
+
+```sh
+# Amazon Linux 2023
+sudo dnf install gcc14 gcc14-c++
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=gcc14-g++
+
+# RHEL / Rocky / Alma 9
+sudo dnf install gcc-toolset-13
+scl enable gcc-toolset-13 -- cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+```
+
 Install the `-dev` / `-devel` packages, not just the runtime libraries. Many systems already ship `libssl.so`, `libmnl.so` and `libnftables.so`, but the build also needs the headers and the `.pc` files. Check that pkg-config finds all four:
 
 ```sh
@@ -37,6 +49,8 @@ If one is missing, `cmake` stops at configure time with `Package '<name>' not fo
 The kernel needs the TUN driver (`/dev/net/tun`) and nftables. Both are standard on current distributions.
 
 ## 2. Build
+
+Every version tag also gets a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) with the installed files for Ubuntu 24.04 x86_64 (`useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz`, built in Release). It needs the runtime libraries (`sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`); unpack it and copy its `usr/` tree to `/`. On any other system, build from source:
 
 For use, build in Release mode:
 
@@ -86,10 +100,38 @@ This installs:
 | `vpn-server`, `vpnserverctl`, `vpn-client`, `vpnctl` | `/usr/local/bin` |
 | `vpn-server.service`, `vpn-client.service` | `/usr/local/lib/systemd/system`, which systemd searches |
 | `server.conf.example`, `client.conf.example` | `/usr/local/share/doc/useless-vpn` |
+| `50-useless-vpn.rules`, the polkit rule for starting the client without a password | `/usr/share/polkit-1/rules.d` (see below) |
 
 Nothing goes into `/etc`: the configs and keys are yours to create, so a reinstall never overwrites them. Installing doesn't enable or start a service either.
 
-Use `--prefix /some/dir` to install somewhere else. The units' `ExecStart` then points at `/some/dir/bin`. systemd only searches a few unit folders, so for a prefix other than `/usr/local` or `/usr`, either link the unit with `sudo systemctl link /some/dir/lib/systemd/system/vpn-server.service`, or configure with `-DVPN_SYSTEMD_UNIT_DIR=/etc/systemd/system` to install the units there. Package builds use `DESTDIR` as usual; the paths inside the units leave it out.
+### Start the client without a password (polkit, for the GUI)
+
+The desktop GUI starts the client with `pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`. The polkit rule `50-useless-vpn.rules` lets members of the group `vpnusers` run exactly that command, with or without `-v`, without typing a password. pkexec asks for the admin password as usual for any other program, path or arguments, and for everyone outside the group. Until the group exists, the rule allows nothing.
+
+Create the group and add each user who may start the VPN:
+
+```sh
+sudo groupadd --system vpnusers
+sudo usermod -aG vpnusers <user>
+```
+
+The user must log out and in again before the new group counts. Check with `id <user>`, then try it from that user's desktop session:
+
+```sh
+pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf    # no password prompt
+```
+
+To let the same users run `vpnctl` without `sudo`, also set `control_socket_group = vpnusers` under `[paths]` in `client.conf` ([client guide](client.md#4-settings)).
+
+A member of `vpnusers` can start the client as root this way, with the root-owned config in `/etc/vpnclient`. Add only people who may control this machine's VPN ([threat model](../SRD/docs/13-threat-model.md), R13).
+
+**Why `/usr/share/polkit-1/rules.d`.** polkit doesn't read rules from `/usr/local`: older versions read only `/etc/polkit-1/rules.d` and `/usr/share/polkit-1/rules.d` (newer ones also read `/usr/local/share/polkit-1/rules.d` and `/run/polkit-1/rules.d`). `/etc/polkit-1/rules.d` belongs to the admin, and this install puts nothing into `/etc`, so the rule goes to `/usr/share/polkit-1/rules.d`, where installed software puts its rules. That holds for the prefixes `/usr/local` and `/usr`. Don't edit the installed file, which a reinstall replaces. polkit loads the rules of both folders, asks them in file-name order (`/etc` first on a tie) and stops at the first one that answers. So to change what this rule allows, put your own rule into `/etc/polkit-1/rules.d/50-useless-vpn.rules`: it answers first. To turn the rule off, have yours return `polkit.Result.AUTH_ADMIN` for the same check; to switch off password-free starts entirely, remove the group. polkit notices changed rules at once; nothing needs a restart.
+
+The rule needs polkit 0.106 or later, which reads JavaScript `.rules` files. Ubuntu 22.04 ships polkit 0.105, which ignores them, so there pkexec always asks for the password.
+
+The rule names `/usr/local/bin/vpn-client`, the path the GUI runs. With another `--prefix` the rule is installed under `<prefix>/share/polkit-1/rules.d`, where polkit doesn't look. To use the rule there, copy it to `/etc/polkit-1/rules.d` and change the path inside. Configure with `-DVPN_POLKIT_RULES_DIR=<dir>` to install it somewhere else (relative to the prefix, or absolute).
+
+Use `--prefix /some/dir` to install somewhere else (the polkit rule above then stays under the prefix). The units' `ExecStart` then points at `/some/dir/bin`. systemd only searches a few unit folders, so for a prefix other than `/usr/local` or `/usr`, either link the unit with `sudo systemctl link /some/dir/lib/systemd/system/vpn-server.service`, or configure with `-DVPN_SYSTEMD_UNIT_DIR=/etc/systemd/system` to install the units there. Package builds use `DESTDIR` as usual; the paths inside the units leave it out.
 
 Then follow the [server guide](server.md) or the [client guide](client.md).
 
@@ -102,5 +144,7 @@ sudo systemctl disable --now vpn-server vpn-client 2>/dev/null
 sudo xargs rm -f < build-release/install_manifest.txt
 sudo systemctl daemon-reload
 ```
+
+The manifest lists the polkit rule too. The group `vpnusers` stays; remove it with `sudo groupdel vpnusers` once nothing else uses it.
 
 `/etc/vpnserver` and `/etc/vpnclient` hold keys. Delete them only when you don't need those keys any more.

@@ -7,6 +7,9 @@
 <div align="center">
 
 # Useless VPN
+
+[![CI](https://github.com/nadav26740/Useless-VPN/actions/workflows/ci.yml/badge.svg)](https://github.com/nadav26740/Useless-VPN/actions/workflows/ci.yml)
+[![Fuzz](https://github.com/nadav26740/Useless-VPN/actions/workflows/fuzz.yml/badge.svg)](https://github.com/nadav26740/Useless-VPN/actions/workflows/fuzz.yml)
 <!--
 [![Contributors][contributors-shield]][contributors-url]
 [![Forks][forks-shield]][forks-url]
@@ -43,6 +46,7 @@
     <li>
       <a href="#getting-started">Getting Started</a>
       <ul>
+        <li><a href="#requirements">Requirements</a></li>
         <li><a href="#prerequisites">Prerequisites</a></li>
         <li><a href="#installation">Installation</a></li>
       </ul>
@@ -67,7 +71,18 @@ bundle=/etc/vpnserver/clients/bundles/alice.bundle fingerprint=SHA256:...
 
 $ sudo vpnctl import alice.bundle && sudo vpn-client
 $ sudo vpnctl status
-state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=none server=203.0.113.10 rx_packets=812 tx_packets=790 dropped=0 reconnects=0
+state=RUNNING
+transport=udp
+tun_ip=10.8.0.2/24
+tun_ip6=none
+server=203.0.113.10
+rx_packets=812
+tx_packets=790
+dropped=0
+reconnects=0
+rx_bytes=1045210
+tx_bytes=98312
+since=2026-12-18T09:30:05Z
 ```
 
 Useless VPN is a client and a server for Linux. The server assigns tunnel addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet. The client routes all traffic through the tunnel and undoes every change when it stops.
@@ -77,17 +92,17 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 * **Modern crypto.** A TLS 1.3 login with forward secrecy, then AES-256-GCM, with keys renewed every 5 minutes on UDP.
 * **No leaks.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
 * **Clean hosts.** Both programs record each network change before making it, and undo it on exit or after a crash.
-* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`).
+* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`). `vpnctl --format=json` prints every answer and event as one JSON object per line.
 
 | Part | Binary | Status |
 |---|---|---|
-| Client | `vpn-client` | Implemented, not yet tested as root |
+| Client | `vpn-client` | Implemented, tested as root |
 | Client control tool | `vpnctl` | Implemented |
-| Server (about 100 clients, max 250) | `vpn-server` | Implemented, not yet tested as root |
+| Server (about 100 clients, max 250) | `vpn-server` | Implemented, tested as root |
 | Server admin tool | `vpnserverctl` | Implemented |
-| GUI | WIP | Deferred |
+| Desktop GUI | [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI) (separate repo) | In progress |
 
-> **Status:** the programs pass their unit tests, but nobody has run them together as root yet. If something fails, run with `-v` and keep the log.
+> **Status:** the programs pass their unit tests, and the end-to-end tests ran them together as root in network namespaces (client and server, 2026-12-16). If something fails, run with `-v` and keep the log.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -113,11 +128,44 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 
 Useless VPN runs on Linux only, and you build it from source. Build it on both the server and the client machine.
 
+### Requirements
+
+**To run it**
+
+| | Client | Server |
+|---|---|---|
+| System | Linux | Linux |
+| Kernel | The TUN driver (`/dev/net/tun`) and nftables, standard on current distributions | The same. The server turns on IP forwarding itself and undoes it when it stops |
+| Faster paths (optional) | Linux 5.0 for UDP GSO/GRO on the UDP socket, Linux 6.2 for UDP offloads on `tun0`. Older kernels work: the client falls back and logs a warning | The same, on `vpns0` |
+| Privileges | Root, or `CAP_NET_ADMIN` (with a writable `/etc/resolv.conf` when it sets DNS) | Starts as root, then drops to `process.user` and keeps only `CAP_NET_ADMIN` and `CAP_NET_BIND_SERVICE` |
+| Network | Reach the server on TCP 443. UDP 52550 is faster; without it the tunnel stays on TCP | A public IPv4 address, with TCP 443 and UDP 52550 open. IPv6 for clients is optional |
+| Start without a password (optional, for the GUI) | polkit 0.106 or later and the group `vpnusers` ([Install](docs/install.md#start-the-client-without-a-password-polkit-for-the-gui)) | |
+
+**To build it**
+
+| What | Minimum |
+|---|---|
+| C++ compiler | g++ 13 or clang 17 (they need `<format>`) |
+| Build tools | CMake 3.20, pkg-config, make |
+| Libraries, with their development packages | libuv 1.44, OpenSSL 3.0, libmnl 1.0.4, libnftables 1.0 |
+
+No other libraries are needed. CI builds on Ubuntu 24.04 (g++ 13 and clang 18), the oldest toolchain the project supports.
+
+**To run the tests (optional)**
+
+| Tests | Need |
+|---|---|
+| Unit, integration, install and load tests (`ctest`) | Nothing more. No root: the few tests that need it skip themselves |
+| End to end (`tests/e2e`) | Root, network namespaces, `iproute2`, `nftables`, `ping`, `python3`, `unshare` |
+| Login models | ProVerif; skipped when it isn't installed |
+| Fuzzing | clang with libFuzzer |
+| clang-tidy target | `clang-tidy` and `run-clang-tidy` |
+
+**Prebuilt files.** The tarball of a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) is built for Ubuntu 24.04 on x86_64 and needs only the runtime libraries: `sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`. The server image on ghcr.io needs Docker on an x86_64 host ([Docker](docs/docker.md)).
+
 ### Prerequisites
 
-* A C++ compiler (g++ 13 or clang 17), CMake 3.20 and pkg-config
-* The development packages of libuv 1.44, OpenSSL 3.0, libmnl 1.0.4 and libnftables 1.0
-* Root on both machines, and a server with a public IPv4 address
+Install the build requirements above.
 
 Debian / Ubuntu:
 ```sh
@@ -128,6 +176,8 @@ Fedora:
 ```sh
 sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-devel nftables-devel
 ```
+
+Amazon Linux 2023, RHEL 9 and similar ship g++ 11, which is too old: see [Install](docs/install.md#1-prerequisites) for a newer compiler, or build the server in Docker ([Docker](docs/docker.md)).
 
 ### Installation
 
@@ -141,7 +191,7 @@ sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-dev
    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
    cmake --build build-release -j
    ```
-3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, and the systemd units to `/usr/local/lib/systemd/system`
+3. Install `vpn-server`, `vpnserverctl`, `vpn-client` and `vpnctl` to `/usr/local/bin`, the systemd units to `/usr/local/lib/systemd/system`, and the polkit rule `50-useless-vpn.rules` to `/usr/share/polkit-1/rules.d`
    ```sh
    sudo cmake --install build-release
    ```
@@ -191,8 +241,28 @@ Control it from a second terminal:
 ```sh
 sudo vpnctl status
 sudo vpnctl watch                          # live events until Ctrl+C
+sudo vpnctl get                            # every setting, one key=value per line
 sudo vpnctl set tunnel.kill_switch true
 sudo vpnctl disconnect                     # or Ctrl+C in the vpn-client terminal
+```
+
+To start the client without a password (as the GUI does), add your user to the group `vpnusers`. The installed polkit rule then lets you run exactly `pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf`, with or without `-v`; anything else still asks for the admin password. Set `control_socket_group = vpnusers` under `[paths]` in `client.conf` to use `vpnctl` without `sudo` as well. See [Install](docs/install.md#start-the-client-without-a-password-polkit-for-the-gui) for why the rule lives in `/usr/share/polkit-1/rules.d`.
+
+```sh
+sudo groupadd --system vpnusers
+sudo usermod -aG vpnusers "$USER"          # then log out and in again
+pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf -v   # no password prompt
+```
+
+For scripts and the GUI, `--format=json` prints one JSON object per line, errors included:
+
+```console
+$ sudo vpnctl --format=json status
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+$ sudo vpnctl --format=json get tunnel.kill_switch
+{"key":"tunnel.kill_switch","value":"true"}
+$ vpnctl --format=json status              # without sudo, on a root-only socket
+{"error":"no_access","text":"can't connect to /run/vpnclient/control.sock: Permission denied"}
 ```
 
 _For more, see the documentation:_
@@ -201,6 +271,7 @@ _For more, see the documentation:_
 |---|---|
 | [Server guide](docs/server.md) | `server.conf`, users, `vpnserverctl`, systemd, firewall |
 | [Client guide](docs/client.md) | bundles, `vpnctl`, settings, kill switch, DNS, setup without a bundle |
+| [Docker (server)](docs/docker.md) | build and run the server in a container |
 | [Try it on one machine](docs/try-locally.md) | server and client on one host, with a network namespace |
 | [Troubleshooting](docs/troubleshooting.md) | when something fails, and cleaning up after a crash |
 | [Security](SECURITY.md) | what is protected, what isn't, how to report a problem |
@@ -221,11 +292,17 @@ _For more, see the documentation:_
     - [x] Loopback test without root
     - [x] End-to-end tests in network namespaces, systemd install rules
     - [x] 100-client load test
+- [ ] CI and releases with GitHub Actions: builds, tests (root and end to end included), clang-tidy and fuzzing on every push; binaries and the server image on every version tag
 - [ ] Post-quantum cryptography
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
     - [ ] Post-quantum host and client keys (ML-DSA)
-- [ ] GUI, using the client's control socket
+- [x] Core changes for the GUI
+    - [x] `vpnctl status` shows bytes in and out and since when it is connected
+    - [x] `vpnctl --format=json`, and `vpnctl get` without a key
+    - [x] A polkit rule so that members of `vpnusers` can start the client without a password
+    - [x] `logging.file` changes only by a restart, so nobody on the control socket can choose a file for root to write
+- [ ] Desktop GUI, in its own repo: [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)
 
 The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.
 
@@ -236,25 +313,24 @@ The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](http
 <!-- CONTRIBUTING -->
 ## Contributing
 
-Contributions are welcome. If you have a suggestion that would make this better, please fork the repo and create a pull request. You can also simply open an issue with the tag "enhancement".
+Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how to report a bug, which changes need an issue first, how to build and test, and the code style. In short:
 
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Build and test (see below)
-4. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-5. Push to the Branch (`git push origin feature/AmazingFeature`)
-6. Open a Pull Request
+1. Open an [issue](https://github.com/nadav26740/Useless-VPN/issues/new/choose) first for a change to the protocol, a public interface or the dependencies
+2. Fork the project and create a branch from `main`
+3. Build in Debug and run the tests and clang-tidy:
+   ```sh
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan and UBSan on
+   cmake --build build -j
+   ctest --test-dir build --output-on-failure
+   cmake --build build --target tidy
+   ```
+4. Open a pull request and fill in its checklist
 
-Before you open a pull request, check that the Debug build has no warnings and that the tests and clang-tidy pass:
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug     # ASan and UBSan on
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-cmake --build build --target tidy
-```
+GitHub Actions runs the same checks on every push and pull request, plus the root and end-to-end tests and the fuzz targets ([`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) §6). A pull request should be green there too.
 
 The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first. Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
+
+Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

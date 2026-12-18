@@ -15,7 +15,7 @@ udp_offload = true                ; UDP GSO/GRO on the UDP socket; one datagram 
 
 [logging]
 level = info                    ; error | warn | info | debug
-file =                          ; empty = stderr
+file =                          ; empty = stderr. Restart to change
 
 [paths]
 client_key = /etc/vpnclient/client_key

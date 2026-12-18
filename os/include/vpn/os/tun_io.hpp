@@ -112,6 +112,9 @@ public:
 	/** @return Packets written, counting each segment of a joined write. */
 	[[nodiscard]] std::uint64_t written() const noexcept;
 
+	/** @return The IP bytes of the packets written: each segment of a joined write as it came. */
+	[[nodiscard]] std::uint64_t written_bytes() const noexcept;
+
 	/** @return Packets dropped: a full queue, or a segment the kernel refused. */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
@@ -126,6 +129,7 @@ private:
 	std::unique_ptr<offload::Coalescer> coalescer_; // only with offloads
 	bool coalesce_ = true;
 	std::uint64_t written_ = 0;
+	std::uint64_t written_bytes_ = 0;
 	std::uint64_t dropped_ = 0;
 };
 

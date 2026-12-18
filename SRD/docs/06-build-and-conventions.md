@@ -64,8 +64,9 @@ cmake --build build --target tidy                # clang-tidy, must be clean
 | The four programs | `bin/` |
 | `config/vpn-server.service`, `config/vpn-client.service` | `lib/systemd/system/`, or `VPN_SYSTEMD_UNIT_DIR` (relative to the prefix, or absolute). Always `lib/`, which systemd searches, never `lib64/` |
 | `config/*.conf.example` | `share/doc/useless-vpn/` |
+| `config/50-useless-vpn.rules` (polkit, decision C17) | `/usr/share/polkit-1/rules.d/` for the prefixes `/usr` and `/usr/local`, since polkit doesn't read `/usr/local` on every version and `/etc` is the admin's; `share/polkit-1/rules.d/` under any other prefix; or `VPN_POLKIT_RULES_DIR` (relative to the prefix, or absolute). Installed unchanged |
 
-The units in `config/` are written for `/usr/local/bin`. The install rewrites their `ExecStart` and `ExecStopPost` paths to `<prefix>/bin` when it runs, so `--prefix` given at install time is honoured. `DESTDIR` isn't part of those paths. Nothing is installed into `/etc`, and no user is created.
+The units in `config/` are written for `/usr/local/bin`. The install rewrites their `ExecStart` and `ExecStopPost` paths to `<prefix>/bin` when it runs, so `--prefix` given at install time is honoured. `DESTDIR` isn't part of those paths. Nothing is installed into `/etc`, and no user or group is created.
 
 Warnings are errors. New source and test files need no CMake change. Tests named `test_<name>_root.cpp` get the label `root` and must skip themselves without root.
 

@@ -7,6 +7,7 @@ These guides are for people who build, run and manage useless-vpn. The design an
 | [Install](install.md) | build from source, run the tests and install the binaries |
 | [Server guide](server.md) | set up `vpn-server`, write `server.conf`, add and remove users, use `vpnserverctl` |
 | [Client guide](client.md) | connect with `vpn-client`, import a bundle, use `vpnctl`, change settings while connected |
+| [Docker (server)](docker.md) | build the server image and run it in a container |
 | [Try it on one machine](try-locally.md) | run a server and a client on one Linux host, using a network namespace |
 | [Troubleshooting](troubleshooting.md) | find out why something fails, and undo what a crashed run left behind |
 

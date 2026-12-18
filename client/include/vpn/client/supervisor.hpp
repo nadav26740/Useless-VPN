@@ -21,6 +21,7 @@
 #include "vpn/loop/uv.hpp"
 #include "vpn/os/state_file.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -179,6 +180,7 @@ private:
 	std::optional<TunConfig> tun_;
 	PacketCounters counters_; // the last STATS
 	std::uint64_t reconnects_ = 0;
+	std::chrono::system_clock::time_point running_since_; // the last entry into RUNNING
 	std::uint64_t next_query_ = 1;
 	std::map<std::uint64_t, StatusDone> status_queries_;
 	std::optional<PendingSet> pending_set_;

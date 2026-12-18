@@ -13,17 +13,29 @@
 
 using namespace vpn;
 
-/** Runs vpnctl, stores its stdout and returns its exit code. */
-static int vpnctl(const test::TempDir& dir, const std::string& args, std::string& out)
+/** Runs vpnctl, stores its stdout and stderr and returns its exit code. */
+static int vpnctl(const test::TempDir& dir, const std::string& args, std::string& out,
+                  std::string& err)
 {
 	const std::string out_path = dir.file("stdout");
+	const std::string err_path = dir.file("stderr");
 	const std::string command =
-	    std::string("'" VPNCTL_PATH "' ") + args + " >'" + out_path + "' 2>/dev/null";
+	    std::string("'" VPNCTL_PATH "' ") + args + " >'" + out_path + "' 2>'" + err_path + "'";
 	const int status = std::system(command.c_str());
 
 	out = test::read_text(out_path);
+	err = test::read_text(err_path);
 	std::filesystem::remove(out_path);
+	std::filesystem::remove(err_path);
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/** Runs vpnctl, stores its stdout and returns its exit code. */
+static int vpnctl(const test::TempDir& dir, const std::string& args, std::string& out)
+{
+	std::string err;
+
+	return vpnctl(dir, args, out, err);
 }
 
 static unsigned mode_of(const std::string& path)
@@ -230,5 +242,62 @@ TEST(usage_errors_exit_2)
 	{
 		ASSERT_EQ(2, vpnctl(dir, args, out));
 		ASSERT_EQ(std::string(), out);
+	}
+}
+
+TEST(json_keygen)
+{
+	const test::TempDir dir;
+	const std::string path = dir.file("client_key");
+	crypto::SecretKey seed;
+	crypto::PublicKey key{};
+	std::string out;
+	std::string err;
+
+	ASSERT_EQ(0, vpnctl(dir, "--format=json keygen '" + path + "'", out, err));
+	ASSERT_EQ(Err::ok, keyfile::load_seed(path, ::getuid(), seed));
+	ASSERT_EQ(Err::ok, crypto::ed25519_public(seed, key));
+	ASSERT_EQ("{\"public_key\":\"" + keyfile::public_text(key) + "\"}\n", out);
+	ASSERT_EQ(std::string(), err);
+
+	ASSERT_EQ(1, vpnctl(dir, "--format=json keygen '" + path + "'", out, err));
+	ASSERT_EQ(R"({"error":"keygen_failed","text":"can't create )" + path +
+	              ": it already exists\"}\n",
+	          out);
+	ASSERT_EQ(std::string(), err);
+}
+
+TEST(json_import)
+{
+	ImportSetup setup;
+	std::string err;
+
+	ASSERT_EQ(0, vpnctl(setup.dir, "--format=json " + setup.args, setup.out, err));
+	ASSERT_EQ(R"({"name":"alice","dir":")" + setup.etc + "\"}\n", setup.out);
+	ASSERT_EQ(std::string(), err);
+
+	ASSERT_EQ(1, vpnctl(setup.dir, "--format=json " + setup.args, setup.out, err)); // no --force
+	ASSERT_EQ(R"({"error":"import_failed","text":")" + setup.etc +
+	              "/client.conf: already exists, use --force to replace it\"}\n",
+	          setup.out);
+	ASSERT_EQ(std::string(), err);
+
+	ASSERT_EQ(0, vpnctl(setup.dir, setup.args + " --force", setup.out, err)); // text: unchanged
+	ASSERT_EQ("imported alice into " + setup.etc + "\n", setup.out);
+}
+
+TEST(json_usage_errors)
+{
+	const test::TempDir dir;
+	std::string out;
+	std::string err;
+
+	for (const char* args : { "--format=json", "--format=json frobnicate", "--format=json keygen",
+	                          "--format=json -s /tmp/x.sock keygen /nonexistent/k",
+	                          "--format=json import a --wat" })
+	{
+		ASSERT_EQ(2, vpnctl(dir, args, out, err));
+		ASSERT_EQ(std::string(R"({"error":"usage","text":""})" "\n"), out);
+		ASSERT_TRUE(err.starts_with("usage:\n"));
 	}
 }

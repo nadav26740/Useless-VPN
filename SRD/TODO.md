@@ -70,3 +70,15 @@ The namespace benchmarks have no delay and no loss. On a real link (client at ho
 
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)
+## Stage 9: core changes for the GUI
+The desktop GUI ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
+- [x] 37 CC5: `status` adds `rx_bytes`, `tx_bytes` (IP bytes inside the tunnel) and `since` (ISO 8601 UTC of the last entry into RUNNING, or `none`), at the end of the reply (`03` §2, `04` §4)
+- [x] 38 CC7: `vpnctl --format=json` (one flat JSON object per answer, event or error on stdout) and `vpnctl get` without a key (decision C16, `04` §5): `vpn/json.hpp` in `vpn_common`, `cli::Connection` for one `get` per key over one connection
+- [x] 39 CC2: polkit rule `config/50-useless-vpn.rules`: `vpnusers` members start `/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf [-v]` through pkexec without a password (decision C17, threat model R13). `cmake --install` puts it in `/usr/share/polkit-1/rules.d` for the prefixes `/usr` and `/usr/local`, under the prefix otherwise; `install.layout` checks both. Not tried against a running polkitd yet (needs root and a desktop session)
+- [x] 40 Security fix found while doing 39: `logging.file` was runtime-mutable, and the root client opens it with `O_CREAT | O_APPEND`, so with `paths.control_socket_group` any group member could make root append to any file (and `set` saved it to `client.conf`, so it came back after a restart). It is now restart-only (`04` §2, threat model R11), with tests in `test_settings` and `test_supervisor`. The GUI's Settings tab must show it read-only
+
+## Stage 10: CI and releases
+- [ ] 41 GitHub Actions (`08` §6): `ci.yml` (g++ and clang Debug builds and tests, root and end-to-end tests, clang-tidy, Release build, Docker image build), `fuzz.yml` (60 s per libFuzzer target) on every push and pull request; `release.yml` on a `v*` tag (GitHub Release with the binaries tarball, server image to ghcr.io). Done once every job has passed on GitHub once. Clang found two `-Werror` problems in test code that g++ misses; fixed. On GitHub, clang-tidy 18 and g++ 13 found two more (a clang 18 analyzer false positive on a captured structured binding in `LineServer::broadcast`, a g++ 13 `-Warray-bounds` false positive in `test_echo_tun.cpp`); fixed. 2026-12-18: every job of `ci.yml` and `fuzz.yml` passed on `3b13da9` (root and end-to-end tests included). Open: `release.yml` has not run yet, it needs the first `v*` tag
+
+## GUI (separate repo)
+- [ ] The desktop GUI is built in its own repo, [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI), with its own plan in its `SRD/TODO.md`. It runs `vpn-client` through `pkexec` (unit 39) and talks to it only through `vpnctl --format=json` (unit 38). Core changes it needs come here as units, approved by the owner first

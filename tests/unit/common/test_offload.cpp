@@ -11,8 +11,7 @@ using namespace vpn;
 using namespace vpn::offload;
 using namespace vpn::test::tcp;
 using vpn::test::udp::datagram;
-using vpn::test::udp::UDP;
-using Bytes = std::vector<std::uint8_t>;
+using vpn::test::udp::UDP; // Bytes comes from vpn::test::tcp
 
 namespace
 {
@@ -201,6 +200,12 @@ TEST(consecutive_segments_coalesce_and_split_back)
 				ASSERT_TRUE(coalescer.add(segment));
 			}
 			ASSERT_EQ(5U, coalescer.segments());
+			std::size_t bytes = 0;
+			for (const Bytes& segment : segments)
+			{
+				bytes += segment.size();
+			}
+			ASSERT_EQ(bytes, coalescer.bytes()); // the segments as they came, for rx_bytes
 			ASSERT_TRUE(!coalescer.add(tcp({ .ipv6 = ipv6, .sequence = 5700 }))); // closed: short
 			const std::span<const std::uint8_t> written = coalescer.finish();
 			ASSERT_TRUE(coalescer.empty());
@@ -229,7 +234,9 @@ TEST(one_segment_is_written_unchanged)
 	const Bytes segment = tcp({ .flags = ACK | PSH });
 
 	ASSERT_TRUE(coalescer.finish().empty());
+	ASSERT_EQ(0U, coalescer.bytes());
 	ASSERT_TRUE(coalescer.add(segment));
+	ASSERT_EQ(segment.size(), coalescer.bytes());
 	ASSERT_TRUE(!coalescer.add(tcp({ .sequence = 2000, .id = 8 }))); // PSH closed it
 	const std::span<const std::uint8_t> written = coalescer.finish();
 	const VnetHeader header = header_of(written);
@@ -393,6 +400,12 @@ TEST(datagrams_coalesce_and_split_back)
 			ASSERT_TRUE(coalescer.add(datagrams.back()));
 		}
 		ASSERT_TRUE(!coalescer.add(datagram({ .ipv6 = ipv6, .id = 12 }))); // closed: short
+		std::size_t bytes = 0;
+		for (const Bytes& one : datagrams)
+		{
+			bytes += one.size();
+		}
+		ASSERT_EQ(bytes, coalescer.bytes());
 		const std::span<const std::uint8_t> written = coalescer.finish();
 		const VnetHeader header = header_of(written);
 		ASSERT_EQ(VnetHeader::NEEDS_CSUM, header.flags);

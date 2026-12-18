@@ -67,7 +67,7 @@ using Ip4 = TunConfig::Ip4;
 
 constexpr int EXIT_FAILED = 1;
 constexpr int EXIT_USAGE = 2;
-constexpr int EXIT_SKIP = 77;
+[[maybe_unused]] constexpr int EXIT_SKIP = 77; // only a build without test mode skips
 constexpr std::uint32_t HANDSHAKES_IN_PROGRESS = 16; // [limits] in the generated config
 constexpr std::uint32_t HANDSHAKES_PER_IP = 5;
 constexpr std::size_t MAX_CLIENTS = 250;

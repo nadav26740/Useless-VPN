@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <exception>
 #include <iostream>
+#include <optional>
 #include <vector>
 
 namespace vpnctl
@@ -16,7 +17,7 @@ namespace
 struct Command
 {
 	std::string_view name;
-	int (*run)(Args args); /**< nullptr for a command over the control socket. */
+	int (*run)(Format format, Args args); /**< nullptr for a command over the control socket. */
 };
 
 constexpr std::array COMMANDS{
@@ -25,42 +26,85 @@ constexpr std::array COMMANDS{
 	Command{ "watch", nullptr },       Command{ "keygen", keygen }, Command{ "import", import_bundle },
 };
 
-/** @brief Finds and runs the command. */
-int run(Args args)
+/** The options before the command. */
+struct Options
 {
-	const bool has_socket = 2 <= args.size() && "-s" == args[0];
-	const std::string socket(has_socket ? args[1] : DEFAULT_SOCKET);
+	std::optional<std::string> socket;
+	std::optional<Format> format;
+};
 
-	if (has_socket)
+/**
+ * @brief Reads the options before the command: `-s <path>` and `--format=text|json`, in any order,
+ *        each at most once.
+ * @param args All arguments. Receives what follows the options.
+ * @param out Receives the options.
+ * @return false when an option is wrong or repeated.
+ */
+bool parse_options(Args& args, Options& out)
+{
+	while (!args.empty() && args[0].starts_with('-'))
 	{
-		args = args.subspan(2);
+		if ("-s" == args[0] && 2 <= args.size() && !out.socket)
+		{
+			out.socket = std::string(args[1]);
+			args = args.subspan(2);
+		}
+		else if (("--format=json" == args[0] || "--format=text" == args[0]) && !out.format)
+		{
+			out.format = ("--format=json" == args[0]) ? Format::json : Format::text;
+			args = args.subspan(1);
+		}
+		else
+		{
+			return false;
+		}
 	}
-	if (args.empty())
+	return true;
+}
+
+/**
+ * @brief Finds and runs the command.
+ * @param args The arguments.
+ * @param format Receives the output format as soon as it is known, for main's last resort.
+ */
+int run(Args args, Format& format)
+{
+	Options options;
+	const bool parsed = parse_options(args, options);
+
+	format = options.format.value_or(Format::text);
+	if (!parsed || args.empty())
 	{
-		return usage();
+		return usage(format);
 	}
 	const auto* const command = std::ranges::find(COMMANDS, args[0], &Command::name);
-	if (COMMANDS.end() == command || (has_socket && nullptr != command->run))
+
+	if (COMMANDS.end() == command || (options.socket && nullptr != command->run))
 	{
-		return usage();
+		return usage(format);
 	}
 	if (nullptr == command->run)
 	{
-		return control(socket, command->name, args.subspan(1));
+		return control(format, options.socket.value_or(std::string(DEFAULT_SOCKET)), command->name,
+		               args.subspan(1));
 	}
-	return command->run(args.subspan(1));
+	return command->run(format, args.subspan(1));
 }
 
 } // namespace
 
-int usage()
+int usage(Format format)
 {
 	std::cerr << "usage:\n"
-	             "  vpnctl [-s <socket_path>] status | get <key> | set <key> <value> | disconnect\n"
-	             "  vpnctl [-s <socket_path>] fingerprint accept|reject\n"
-	             "  vpnctl [-s <socket_path>] watch\n"
-	             "  vpnctl keygen <out_path>\n"
-	             "  vpnctl import <bundle> [--dir /etc/vpnclient] [--force]\n";
+	             "  vpnctl [--format=json] [-s <socket_path>] status | get [<key>] | set <key> <value>\n"
+	             "  vpnctl [--format=json] [-s <socket_path>] disconnect | fingerprint accept|reject\n"
+	             "  vpnctl [--format=json] [-s <socket_path>] watch\n"
+	             "  vpnctl [--format=json] keygen <out_path>\n"
+	             "  vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]\n";
+	if (Format::json == format)
+	{
+		(void)print(vpn::json::Object().string("error", CODE_USAGE).string("text", ""));
+	}
 	return EXIT_USAGE;
 }
 
@@ -68,14 +112,20 @@ int usage()
 
 int main(int argc, char** argv)
 {
+	vpnctl::Format format = vpnctl::Format::text;
+
 	try
 	{
 		const std::vector<std::string_view> args(argv + std::min(argc, 1), argv + argc);
 
-		return vpnctl::run(args);
+		return vpnctl::run(args, format);
 	}
 	catch (const std::exception& error)
 	{
+		if (vpnctl::Format::json == format)
+		{
+			return vpnctl::fail(format, vpnctl::EXIT_ERROR, "internal", error.what());
+		}
 		(void)std::fprintf(stderr, "vpnctl: %s\n", error.what());
 		return vpnctl::EXIT_ERROR;
 	}

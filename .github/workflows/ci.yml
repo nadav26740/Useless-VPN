@@ -1,0 +1,122 @@
+# Continuous integration (SRD/docs/08-testing.md §6). Every push and pull request runs what
+# CLAUDE.md asks before each commit, on the oldest supported toolchain (Ubuntu 24.04: g++ 13,
+# clang 18), plus the root tests that a developer machine often skips.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the older run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEPS: build-essential cmake pkg-config libuv1-dev libssl-dev libmnl-dev libnftables-dev
+  CTEST_OUTPUT_ON_FAILURE: "1"
+
+jobs:
+  test:
+    name: Debug build and tests (${{ matrix.cxx }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS clang
+      - name: Configure (Debug, ASan, UBSan, warnings are errors)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+      - name: Build (all errors at once)
+        run: cmake --build build -j "$(nproc)" -- -k
+      - name: Test (no root)
+        run: ctest --test-dir build -j "$(nproc)" --label-exclude root
+
+  root:
+    name: Root tests and end to end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS nftables iproute2 iputils-ping python3
+      - name: Build (Debug)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j "$(nproc)"
+      - name: Unit tests that need root
+        run: sudo ctest --test-dir build --label-regex root --output-on-failure
+      - name: Client end to end (tests/e2e/run.sh)
+        run: sudo tests/e2e/run.sh build
+      - name: Server end to end (tests/e2e/run_server.sh)
+        if: success() || failure()
+        run: sudo tests/e2e/run_server.sh build
+      - name: Keep the end-to-end logs
+        if: failure()
+        run: sudo tar -czf e2e-logs.tar.gz --ignore-failed-read /tmp/uvpn-e2e-logs.* && sudo chown "$USER" e2e-logs.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-logs
+          path: e2e-logs.tar.gz
+          if-no-files-found: ignore
+
+  tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS clang-tidy
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+      - name: clang-tidy (warnings are errors)
+        run: cmake --build build --target tidy
+
+  release-build:
+    name: Release build and install rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS
+      - name: Build (Release, warnings are errors)
+        run: |
+          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-release -j "$(nproc)" -- -k
+      - name: Test (no root)
+        run: ctest --test-dir build-release -j "$(nproc)" --label-exclude root
+
+  docker:
+    name: Server Docker image builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          build-args: JOBS=4
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

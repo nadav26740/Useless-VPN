@@ -165,7 +165,9 @@ const std::array DESCRIPTORS{
 		    return {};
 	    },
 	    [](const Settings& s) { return std::string(to_string(s.log_level)); } },
-	SettingDescriptor{ "logging", "file", false, true, false,
+	// Not runtime-mutable: the client opens it as root, and the control socket may be open to a
+	// group (paths.control_socket_group), whose members must not choose a file for root to write.
+	SettingDescriptor{ "logging", "file", false, false, false,
 	                   [](Settings& s, std::string_view v) { return path(s.log_file, v, true); },
 	                   [](const Settings& s) { return s.log_file; } },
 	SettingDescriptor{ "paths", "client_key", false, false, false,
