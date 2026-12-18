@@ -7,6 +7,9 @@
 <div align="center">
 
 # Useless VPN
+
+[![CI](https://github.com/nadav26740/Useless-VPN/actions/workflows/ci.yml/badge.svg)](https://github.com/nadav26740/Useless-VPN/actions/workflows/ci.yml)
+[![Fuzz](https://github.com/nadav26740/Useless-VPN/actions/workflows/fuzz.yml/badge.svg)](https://github.com/nadav26740/Useless-VPN/actions/workflows/fuzz.yml)
 <!--
 [![Contributors][contributors-shield]][contributors-url]
 [![Forks][forks-shield]][forks-url]
@@ -255,6 +258,7 @@ _For more, see the documentation:_
     - [x] Loopback test without root
     - [x] End-to-end tests in network namespaces, systemd install rules
     - [x] 100-client load test
+- [ ] CI and releases with GitHub Actions: builds, tests (root and end to end included), clang-tidy and fuzzing on every push; binaries and the server image on every version tag
 - [ ] Post-quantum cryptography
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
@@ -292,6 +296,8 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 cmake --build build --target tidy
 ```
+
+GitHub Actions runs the same checks on every push and pull request, plus the root and end-to-end tests and the fuzz targets ([`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) §6). A pull request should be green there too.
 
 The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first. Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 

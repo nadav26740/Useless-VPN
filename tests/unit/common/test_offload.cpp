@@ -11,8 +11,7 @@ using namespace vpn;
 using namespace vpn::offload;
 using namespace vpn::test::tcp;
 using vpn::test::udp::datagram;
-using vpn::test::udp::UDP;
-using Bytes = std::vector<std::uint8_t>;
+using vpn::test::udp::UDP; // Bytes comes from vpn::test::tcp
 
 namespace
 {

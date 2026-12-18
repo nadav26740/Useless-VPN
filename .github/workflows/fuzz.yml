@@ -1,0 +1,61 @@
+# Fuzzing (tests/fuzz/README.md). The CI workflow replays the corpus (ctest label `fuzz`); this
+# also runs each libFuzzer target for a minute on every push and pull request. A crash keeps its
+# input as an artifact: fix the bug, then add the input to tests/fuzz/corpus/<target>/.
+name: Fuzz
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the older run.
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEPS: build-essential cmake pkg-config libuv1-dev libssl-dev libmnl-dev libnftables-dev clang
+
+jobs:
+  fuzz:
+    name: libFuzzer, every target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS
+      - name: Build the fuzz targets (clang, ASan, UBSan)
+        run: |
+          cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DVPN_FUZZ=ON \
+                -DVPN_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/fuzz -j "$(nproc)"
+      - name: Fuzz
+        env:
+          SECONDS_PER_TARGET: "60"
+        run: |
+          mkdir -p crashes
+          failed=0
+          for corpus in tests/fuzz/corpus/*/; do
+            name=$(basename "$corpus")
+            mkdir -p "build/fuzz/work/$name"
+            echo "::group::$name"
+            if ! "build/fuzz/tests/fuzz/fuzz_$name" -max_total_time="$SECONDS_PER_TARGET" \
+                 -artifact_prefix="crashes/$name-" "build/fuzz/work/$name" "$corpus"; then
+              echo "::error::fuzz_$name failed, its input is in the crashes artifact"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: crashes/
+          if-no-files-found: ignore

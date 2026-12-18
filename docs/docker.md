@@ -4,6 +4,8 @@ The `Dockerfile` builds a server-only image on Ubuntu 24.04 (g++ 13), so the hos
 
 ## 1. Build the image
 
+Every version tag also publishes the image for `linux/amd64` as `ghcr.io/nadav26740/useless-vpn:<version>` (and `:latest`). GitHub makes a new package private, so the repo owner must set it to public once (the package's settings on GitHub) before others can pull it. To use it instead of building, `docker pull ghcr.io/nadav26740/useless-vpn:latest` and run that name wherever this guide says `useless-vpn`.
+
 ### On the server itself
 
 ```sh
