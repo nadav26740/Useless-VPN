@@ -4,6 +4,8 @@ The `Dockerfile` builds a server-only image on Ubuntu 24.04 (g++ 13), so the hos
 
 ## 1. Build the image
 
+Every version tag also publishes the image for `linux/amd64` as `ghcr.io/nadav26740/useless-vpn:<version>` (and `:latest`). GitHub makes a new package private, so the repo owner must set it to public once (the package's settings on GitHub) before others can pull it. To use it instead of building, `docker pull ghcr.io/nadav26740/useless-vpn:latest` and run that name wherever this guide says `useless-vpn`.
+
 ### On the server itself
 
 ```sh
@@ -25,6 +27,17 @@ gunzip -c useless-vpn.tar.gz | docker load
 ```
 
 Building for another CPU (for example `linux/arm64` on an x86 laptop) runs the compiler under QEMU. Install it once with `docker run --privileged --rm tonistiigi/binfmt --install arm64`. It works, but the build is many times slower than building on the server.
+
+### From a GitHub Release
+
+Every version tag also attaches the `linux/amd64` image to its GitHub Release, as `useless-vpn-server-v<version>-docker-amd64.tar.gz`. It is the same image as on ghcr.io. Download it and its `.sha256` file, then:
+
+```sh
+sha256sum -c useless-vpn-server-v<version>-docker-amd64.tar.gz.sha256
+docker load -i useless-vpn-server-v<version>-docker-amd64.tar.gz    # tags useless-vpn:<version> and useless-vpn:latest
+```
+
+To make the same files yourself, for example for `arm64`, run `docker/release-image.sh [amd64|arm64] [JOBS]` from a clean checkout of the release commit. It writes them to `dist/`.
 
 ## 2. Prepare the host
 

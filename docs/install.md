@@ -50,6 +50,8 @@ The kernel needs the TUN driver (`/dev/net/tun`) and nftables. Both are standard
 
 ## 2. Build
 
+Every version tag also gets a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) with the installed files for Ubuntu 24.04 x86_64 (`useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz`, built in Release). It needs the runtime libraries (`sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`); unpack it and copy its `usr/` tree to `/`. On any other system, build from source:
+
 For use, build in Release mode:
 
 ```sh

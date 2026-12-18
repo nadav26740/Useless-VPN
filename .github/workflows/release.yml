@@ -1,0 +1,109 @@
+# Releases (SRD/docs/08-testing.md §6). Pushing a tag such as v0.3.0 builds and tests that commit,
+# then publishes:
+# - a GitHub Release with a tarball of `cmake --install` (prefix /usr/local) for Ubuntu 24.04
+#   x86_64, and its SHA-256 sum;
+# - the server image to ghcr.io/<owner>/useless-vpn, tagged with the version and `latest`;
+# - that same image as a `docker save` file on the GitHub Release, with its SHA-256 sum.
+# Nothing is published from a branch.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DEPS: build-essential cmake pkg-config libuv1-dev libssl-dev libmnl-dev libnftables-dev
+
+jobs:
+  tarball:
+    name: Build, test and publish the binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the GitHub Release
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS
+      - name: The tag matches the project version
+        run: |
+          version=$(sed -n 's/^project(vpn VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but CMakeLists.txt says version $version"
+            exit 1
+          fi
+      - name: Build (Release)
+        run: |
+          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-release -j "$(nproc)"
+      - name: Test (no root)
+        run: ctest --test-dir build-release -j "$(nproc)" --label-exclude root --output-on-failure
+      - name: Package
+        run: |
+          name="useless-vpn-${GITHUB_REF_NAME}-ubuntu24.04-x86_64"
+          DESTDIR="$PWD/stage/$name" cmake --install build-release --prefix /usr/local
+          cp LICENSE README.md "stage/$name/"
+          tar -C stage -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$NAME.tar.gz" "$NAME.tar.gz.sha256" \
+            --title "useless-vpn $GITHUB_REF_NAME" --generate-notes --verify-tag
+
+  image:
+    name: Publish the server image
+    needs: tarball # only a version whose tests passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # attach the image file to the GitHub Release
+      packages: write # push to ghcr.io
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/useless-vpn
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: JOBS=4
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+      - name: Attach the image to the GitHub Release
+        # The pushed image itself (pulled by digest), tagged like docker/release-image.sh does,
+        # so `docker load` gives useless-vpn:<version> and useless-vpn:latest.
+        shell: bash # with pipefail, so a failed `docker save` fails the step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          name="useless-vpn-server-${GITHUB_REF_NAME}-docker-amd64"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/useless-vpn@${DIGEST}"
+          docker pull "$image"
+          docker tag "$image" "useless-vpn:$version"
+          docker tag "$image" useless-vpn:latest
+          docker save "useless-vpn:$version" useless-vpn:latest | gzip -9 > "$name.tar.gz"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"

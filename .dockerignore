@@ -12,3 +12,6 @@ Dockerfile
 SRD
 docs
 tests
+# Image tarballs from docker/release-image.sh: without this they would go into the build context.
+dist
+docker/release-image.sh

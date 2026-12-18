@@ -7,6 +7,9 @@
 <div align="center">
 
 # Useless VPN
+
+[![CI](https://github.com/nadav26740/Useless-VPN/actions/workflows/ci.yml/badge.svg)](https://github.com/nadav26740/Useless-VPN/actions/workflows/ci.yml)
+[![Fuzz](https://github.com/nadav26740/Useless-VPN/actions/workflows/fuzz.yml/badge.svg)](https://github.com/nadav26740/Useless-VPN/actions/workflows/fuzz.yml)
 <!--
 [![Contributors][contributors-shield]][contributors-url]
 [![Forks][forks-shield]][forks-url]
@@ -43,6 +46,7 @@
     <li>
       <a href="#getting-started">Getting Started</a>
       <ul>
+        <li><a href="#requirements">Requirements</a></li>
         <li><a href="#prerequisites">Prerequisites</a></li>
         <li><a href="#installation">Installation</a></li>
       </ul>
@@ -124,11 +128,44 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 
 Useless VPN runs on Linux only, and you build it from source. Build it on both the server and the client machine.
 
+### Requirements
+
+**To run it**
+
+| | Client | Server |
+|---|---|---|
+| System | Linux | Linux |
+| Kernel | The TUN driver (`/dev/net/tun`) and nftables, standard on current distributions | The same. The server turns on IP forwarding itself and undoes it when it stops |
+| Faster paths (optional) | Linux 5.0 for UDP GSO/GRO on the UDP socket, Linux 6.2 for UDP offloads on `tun0`. Older kernels work: the client falls back and logs a warning | The same, on `vpns0` |
+| Privileges | Root, or `CAP_NET_ADMIN` (with a writable `/etc/resolv.conf` when it sets DNS) | Starts as root, then drops to `process.user` and keeps only `CAP_NET_ADMIN` and `CAP_NET_BIND_SERVICE` |
+| Network | Reach the server on TCP 443. UDP 52550 is faster; without it the tunnel stays on TCP | A public IPv4 address, with TCP 443 and UDP 52550 open. IPv6 for clients is optional |
+| Start without a password (optional, for the GUI) | polkit 0.106 or later and the group `vpnusers` ([Install](docs/install.md#start-the-client-without-a-password-polkit-for-the-gui)) | |
+
+**To build it**
+
+| What | Minimum |
+|---|---|
+| C++ compiler | g++ 13 or clang 17 (they need `<format>`) |
+| Build tools | CMake 3.20, pkg-config, make |
+| Libraries, with their development packages | libuv 1.44, OpenSSL 3.0, libmnl 1.0.4, libnftables 1.0 |
+
+No other libraries are needed. CI builds on Ubuntu 24.04 (g++ 13 and clang 18), the oldest toolchain the project supports.
+
+**To run the tests (optional)**
+
+| Tests | Need |
+|---|---|
+| Unit, integration, install and load tests (`ctest`) | Nothing more. No root: the few tests that need it skip themselves |
+| End to end (`tests/e2e`) | Root, network namespaces, `iproute2`, `nftables`, `ping`, `python3`, `unshare` |
+| Login models | ProVerif; skipped when it isn't installed |
+| Fuzzing | clang with libFuzzer |
+| clang-tidy target | `clang-tidy` and `run-clang-tidy` |
+
+**Prebuilt files.** The tarball of a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) is built for Ubuntu 24.04 on x86_64 and needs only the runtime libraries: `sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`. The server image on ghcr.io needs Docker on an x86_64 host ([Docker](docs/docker.md)).
+
 ### Prerequisites
 
-* A C++ compiler (g++ 13 or clang 17), CMake 3.20 and pkg-config
-* The development packages of libuv 1.44, OpenSSL 3.0, libmnl 1.0.4 and libnftables 1.0
-* Root on both machines, and a server with a public IPv4 address
+Install the build requirements above.
 
 Debian / Ubuntu:
 ```sh
@@ -255,6 +292,7 @@ _For more, see the documentation:_
     - [x] Loopback test without root
     - [x] End-to-end tests in network namespaces, systemd install rules
     - [x] 100-client load test
+- [ ] CI and releases with GitHub Actions: builds, tests (root and end to end included), clang-tidy and fuzzing on every push; binaries and the server image on every version tag
 - [ ] Post-quantum cryptography
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
@@ -287,6 +325,10 @@ Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how to 
    cmake --build build --target tidy
    ```
 4. Open a pull request and fill in its checklist
+
+GitHub Actions runs the same checks on every push and pull request, plus the root and end-to-end tests and the fuzz targets ([`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) §6). A pull request should be green there too.
+
+The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first. Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 
 Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 

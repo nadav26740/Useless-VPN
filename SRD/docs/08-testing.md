@@ -126,3 +126,20 @@ Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no
 - `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
 
 A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.
+
+## 6. Continuous integration and releases (GitHub Actions, `.github/workflows/`)
+
+Every push to any branch and every pull request runs two workflows on GitHub's Ubuntu 24.04 runners, the oldest supported toolchain (g++ 13, clang 18). A newer push to the same branch cancels the older run.
+
+| Workflow | Job | What it runs |
+|---|---|---|
+| `ci.yml` | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
+| | `root` | Debug build; `sudo ctest -L root`, then `sudo tests/e2e/run.sh` and `sudo tests/e2e/run_server.sh`. The runner has passwordless `sudo` and network namespaces. On failure the end-to-end logs are kept as an artifact |
+| | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |
+| | `release-build` | Release build, warnings are errors, and `ctest` |
+| | `docker` | Builds the server image from the `Dockerfile` without pushing it |
+| `fuzz.yml` | `fuzz` | Each libFuzzer target for 60 s from its corpus (clang, ASan, UBSan). A crash fails the job and keeps its input as an artifact |
+
+Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image goes to `ghcr.io/nadav26740/useless-vpn` tagged `<version>` and `latest`, and the same image, saved with `docker save` as `useless-vpn-server-v<version>-docker-amd64.tar.gz`, goes on the GitHub Release with its SHA-256 sum.
+
+ProVerif isn't installed on the runners, so its models run only on a developer machine. The quality gates of §4 still hold before each commit; CI checks them again.
