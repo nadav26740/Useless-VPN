@@ -30,15 +30,15 @@ jobs:
       matrix:
         cxx: [g++, clang++]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $DEPS clang
       - name: Configure (Debug, ASan, UBSan, warnings are errors)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-      - name: Build
-        run: cmake --build build -j "$(nproc)"
+      - name: Build (all errors at once)
+        run: cmake --build build -j "$(nproc)" -- -k
       - name: Test (no root)
         run: ctest --test-dir build -j "$(nproc)" --label-exclude root
 
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -101,7 +101,7 @@ jobs:
       - name: Build (Release, warnings are errors)
         run: |
           cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-release -j "$(nproc)"
+          cmake --build build-release -j "$(nproc)" -- -k
       - name: Test (no root)
         run: ctest --test-dir build-release -j "$(nproc)" --label-exclude root
 
@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
       - name: Build the image (not pushed)
         uses: docker/build-push-action@v6

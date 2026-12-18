@@ -2,7 +2,9 @@
 #include "test_main.hpp"
 #include "vpn/server/echo_tun.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <poll.h>
 #include <unistd.h>
 #include <vector>
@@ -50,12 +52,21 @@ std::vector<std::uint8_t> echo4(const TunConfig::Ip4& from, const TunConfig::Ip4
 std::vector<std::uint8_t> echo6(const std::array<std::uint8_t, 16>& from,
                                 const std::array<std::uint8_t, 16>& to)
 {
-	const std::vector<std::uint8_t> icmp{ 128, 0, 0, 0, 0x12, 0x34, 0, 7, 'x', 'y', 'z' };
-	std::vector<std::uint8_t> packet{ 0x60, 0, 0, 0, 0, static_cast<std::uint8_t>(icmp.size()), 58, 64 };
+	constexpr std::size_t FROM = 8;
+	constexpr std::size_t TO = FROM + 16;
+	constexpr std::size_t ICMP = TO + 16;
+	const std::array<std::uint8_t, 11> icmp{ 128, 0, 0, 0, 0x12, 0x34, 0, 7, 'x', 'y', 'z' };
+	// Sized first and filled in place: g++ 13 at -O2 takes vector::insert of these ranges for an
+	// out-of-bounds memcpy (-Warray-bounds, a false positive).
+	std::vector<std::uint8_t> packet(ICMP + icmp.size());
 
-	packet.insert(packet.end(), from.begin(), from.end());
-	packet.insert(packet.end(), to.begin(), to.end());
-	packet.insert(packet.end(), icmp.begin(), icmp.end());
+	packet[0] = 0x60;
+	packet[5] = static_cast<std::uint8_t>(icmp.size());
+	packet[6] = 58; // ICMPv6
+	packet[7] = 64; // hop limit
+	std::ranges::copy(from, packet.begin() + FROM);
+	std::ranges::copy(to, packet.begin() + TO);
+	std::ranges::copy(icmp, packet.begin() + ICMP);
 	return packet;
 }
 

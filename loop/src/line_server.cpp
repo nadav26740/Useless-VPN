@@ -592,11 +592,16 @@ void LineServer::subscribe(ClientId client)
 
 void LineServer::broadcast(std::string_view text)
 {
-	for (const auto& [id, client] : state_->clients)
+	for (const auto& entry : state_->clients)
 	{
-		if (client->subscribed && client->is_open())
+		// A plain reference, not a structured binding: clang-tidy 18's analyzer takes a captured
+		// structured binding for an uninitialized pointer.
+		Client& client = *entry.second;
+
+		if (client.subscribed && client.is_open())
 		{
-			client->guard([&] { client->send(line::format(line::Kind::event, text).value()); });
+			client.guard([&client, text]
+			             { client.send(line::format(line::Kind::event, text).value()); });
 		}
 	}
 }
