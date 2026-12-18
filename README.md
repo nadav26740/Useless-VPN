@@ -88,7 +88,7 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 * **Modern crypto.** A TLS 1.3 login with forward secrecy, then AES-256-GCM, with keys renewed every 5 minutes on UDP.
 * **No leaks.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
 * **Clean hosts.** Both programs record each network change before making it, and undo it on exit or after a crash.
-* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`).
+* **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`). `vpnctl --format=json` prints every answer and event as one JSON object per line.
 
 | Part | Binary | Status |
 |---|---|---|
@@ -204,8 +204,20 @@ Control it from a second terminal:
 ```sh
 sudo vpnctl status
 sudo vpnctl watch                          # live events until Ctrl+C
+sudo vpnctl get                            # every setting, one key=value per line
 sudo vpnctl set tunnel.kill_switch true
 sudo vpnctl disconnect                     # or Ctrl+C in the vpn-client terminal
+```
+
+For scripts and the GUI, `--format=json` prints one JSON object per line, errors included:
+
+```console
+$ sudo vpnctl --format=json status
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+$ sudo vpnctl --format=json get tunnel.kill_switch
+{"key":"tunnel.kill_switch","value":"true"}
+$ vpnctl --format=json status              # without sudo
+{"error":"no_access","text":"can't connect to /run/vpnclient/control.sock: Permission denied"}
 ```
 
 _For more, see the documentation:_
@@ -241,7 +253,7 @@ _For more, see the documentation:_
     - [ ] Post-quantum host and client keys (ML-DSA)
 - [ ] Core changes for the GUI
     - [x] `vpnctl status` shows bytes in and out and since when it is connected
-    - [ ] `vpnctl --format=json`, and `vpnctl get` without a key
+    - [x] `vpnctl --format=json`, and `vpnctl get` without a key
     - [ ] A polkit rule so that members of `vpnusers` can start the client without a password
 - [ ] GUI, using the client's control socket
 

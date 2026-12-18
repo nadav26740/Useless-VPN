@@ -20,6 +20,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_keyfile.cpp` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
 | `test_backoff.cpp` | BackoffPolicy with injected randomness | 1, 2, 4 … 60, 60, each delay 50–100% of that, then reset |
 | `test_ctlproto.cpp` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
+| `test_json.cpp` | `vpn/json.hpp` | Quotes, backslashes and every control character escaped (`\u00XX`), UTF-8 copied, member order, numbers up to 2^64−1, null, booleans, the nested `settings` object |
+| `test_vpnctl_control.cpp`, `test_vpnctl_offline.cpp` | The real vpnctl against a ControlServer with fake actions, and offline | Text output of every command; with `--format=json` every command and every event, the client's `ERR` codes on exit 1, `no_access`, `not_running` (ENOENT and ECONNREFUSED), `usage` and `io` on exit 2, nothing on stderr but the usage text, escaping, `get` without a key in both formats against the client's own key list, `import` and `keygen` |
 | `test_bridge.cpp` | Shared Bridge | Messages cross threads in order in both directions (two threads, two loops), coalesced wakeups drain everything |
 | `test_line_server.cpp` | Shared LineServer | Command table dispatch, several clients, reply order, `ROW` lists, 1024-byte limit |
 | `test_state_file.cpp` | Shared StateFile | Record, reload, undo in reverse order, clear, rewrite through a kept fd |

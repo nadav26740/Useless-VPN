@@ -202,17 +202,18 @@ Each change is written to the state file (`/var/lib/vpnclient/state`) before it'
 ## 9. `vpnctl` reference
 
 ```
-vpnctl [-s <socket_path>] status | get <key> | set <key> <value> | disconnect
-vpnctl [-s <socket_path>] fingerprint accept|reject
-vpnctl [-s <socket_path>] watch
-vpnctl keygen <out_path>
-vpnctl import <bundle> [--dir /etc/vpnclient] [--force]
+vpnctl [--format=json] [-s <socket_path>] status | get [<key>] | set <key> <value> | disconnect
+vpnctl [--format=json] [-s <socket_path>] fingerprint accept|reject
+vpnctl [--format=json] [-s <socket_path>] watch
+vpnctl [--format=json] keygen <out_path>
+vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]
 ```
 
 | Command | Needs a running client | Does |
 |---|---|---|
 | `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since |
 | `get <key>` | yes | prints one setting |
+| `get` | yes | prints every setting, one `key=value` per line |
 | `set <key> <value>` | yes | changes and saves one setting |
 | `disconnect` | yes | the client cleans up and exits |
 | `fingerprint accept` / `reject` | yes | answers the question about an unknown server |
@@ -220,6 +221,29 @@ vpnctl import <bundle> [--dir /etc/vpnclient] [--force]
 | `keygen <out_path>` | no | makes a key file (0600) and prints the public key line. Refuses to overwrite a file |
 | `import <bundle>` | no | installs a bundle from the server admin |
 
-`-s` defaults to `/run/vpnclient/control.sock`. Exit codes: 0 on success, 1 when the client refused the command, 2 when the socket can't be reached or the usage is wrong.
+`-s` defaults to `/run/vpnclient/control.sock`. Options go before the command. Exit codes: 0 on success, 1 when the client refused the command, 2 when the socket can't be reached or the usage is wrong.
+
+### JSON output
+
+With `--format=json` every command prints one JSON object on one line to stdout, errors included, and `watch` prints one object per event. Only the usage text goes to stderr. Values that text mode prints as `none` are `null`, counters are numbers, and setting values are strings:
+
+```console
+$ sudo vpnctl --format=json status
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+$ sudo vpnctl --format=json get
+{"settings":{"server.ip":"203.0.113.10","server.tcp_port":"443",...,"paths.state_file":"/var/lib/vpnclient/state"}}
+$ sudo vpnctl --format=json set tunnel.rekey_interval_s 5
+{"error":"invalid","text":"..."}
+$ sudo vpnctl --format=json watch
+{"event":"state","state":"RECONNECTING"}
+{"event":"reconnect","delay_ms":1730,"reason":"connection lost"}
+```
+
+| Exit | `error` |
+|---|---|
+| 1 | the client's error code (`invalid`, `rejected`, `busy`, `not_connected`, `unknown_key`, `no_pending_fingerprint`, ...), or `import_failed` / `keygen_failed` |
+| 2 | `no_access` (run it with sudo, or see `paths.control_socket_group`), `not_running` (no client on the socket), `usage`, or `io` |
+
+Fields may be added in later versions, so ignore the ones you don't know. Every command, field and event is listed in [`SRD/docs/04-config-and-control.md`](../SRD/docs/04-config-and-control.md) §5.
 
 The control socket speaks a simple line protocol, which a GUI can use too. It is described in [`SRD/docs/04-config-and-control.md`](../SRD/docs/04-config-and-control.md) §4.

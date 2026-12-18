@@ -79,15 +79,14 @@ bool point_at(std::string_view text, const std::filesystem::path& dir, std::stri
 }
 
 /** @brief Prints why the import stopped. @return EXIT_ERROR. */
-int fail(const std::string& path, std::string_view reason)
+int fail(Format format, const std::string& path, std::string_view reason)
 {
-	std::cerr << "vpnctl: " << path << ": " << reason << "\n";
-	return EXIT_ERROR;
+	return vpnctl::fail(format, EXIT_ERROR, "import_failed", path + ": " + std::string(reason));
 }
 
 } // namespace
 
-int import_bundle(Args args)
+int import_bundle(Format format, Args args)
 {
 	Options options;
 	vpn::bundle::Bundle bundle;
@@ -97,13 +96,13 @@ int import_bundle(Args args)
 
 	if (!parse_args(args, options))
 	{
-		return usage();
+		return usage(format);
 	}
 	// client.conf names these files, and the client runs from /, so the folder must be absolute.
 	options.dir = std::filesystem::absolute(options.dir, error).lexically_normal();
 	if (error)
 	{
-		return fail(options.dir, "can't find the folder");
+		return fail(format, options.dir, "can't find the folder");
 	}
 	const std::string key_path = options.dir / "client_key";
 	const std::string hosts_path = options.dir / "known_hosts";
@@ -112,26 +111,26 @@ int import_bundle(Args args)
 	// Everything that can refuse the import is checked before the first write.
 	if (const vpn::Err err = vpn::bundle::load(options.bundle, bundle); vpn::Err::ok != err)
 	{
-		return fail(options.bundle,
+		return fail(format, options.bundle,
 		            vpn::Err::io == err ? "can't read the file" : "not a valid user bundle");
 	}
 	if (!point_at(bundle.client_conf, options.dir, conf_text))
 	{
-		return fail(options.bundle, "its client.conf can't name the folder " + options.dir.string());
+		return fail(format, options.bundle, "its client.conf can't name the folder " + options.dir.string());
 	}
 	if (const vpn::Err err = vpn::keyfile::find_known_host(hosts_path, bundle.server.ip, old_key);
 	    vpn::Err::ok != err)
 	{
-		return fail(hosts_path, vpn::Err::io == err ? "can't read the file" : "has a bad line");
+		return fail(format, hosts_path, vpn::Err::io == err ? "can't read the file" : "has a bad line");
 	}
 	if (!options.force && std::filesystem::exists(std::filesystem::symlink_status(conf_path, error)))
 	{
-		return fail(conf_path, IN_THE_WAY);
+		return fail(format, conf_path, IN_THE_WAY);
 	}
 	if (const vpn::Err err = vpn::keyfile::check_secret_path(key_path, options.force);
 	    vpn::Err::ok != err)
 	{
-		return fail(key_path, vpn::Err::busy == err      ? IN_THE_WAY
+		return fail(format, key_path, vpn::Err::busy == err      ? IN_THE_WAY
 		                      : vpn::Err::invalid == err ? "isn't a regular file of this user"
 		                                                 : "can't access the file");
 	}
@@ -139,20 +138,25 @@ int import_bundle(Args args)
 	std::filesystem::create_directories(options.dir, error);
 	if (error)
 	{
-		return fail(options.dir, "can't create the folder");
+		return fail(format, options.dir, "can't create the folder");
 	}
 	// The key goes last: a replaced key is the only thing here that can't be made again.
 	if (vpn::Err::ok != vpn::file::write(conf_path, conf_text, 0644))
 	{
-		return fail(conf_path, "can't write the file");
+		return fail(format, conf_path, "can't write the file");
 	}
 	if (vpn::Err::ok != vpn::keyfile::put_known_host(hosts_path, bundle.server))
 	{
-		return fail(hosts_path, "can't write the file");
+		return fail(format, hosts_path, "can't write the file");
 	}
 	if (vpn::Err::ok != vpn::keyfile::save_seed(key_path, bundle.seed, options.force))
 	{
-		return fail(key_path, "can't write the file");
+		return fail(format, key_path, "can't write the file");
+	}
+	if (Format::json == format)
+	{
+		(void)print(vpn::json::Object().string("name", bundle.name).string("dir", options.dir.string()));
+		return EXIT_OK;
 	}
 	std::cout << "imported " << bundle.name << " into " << options.dir.string() << "\n";
 	return EXIT_OK;

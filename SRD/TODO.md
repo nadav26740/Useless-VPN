@@ -59,7 +59,7 @@ Today each packet costs one TUN `read` and one TUN `write`, and that kernel work
 ## Stage 9: core changes for the GUI
 The desktop GUI (repo `useless-vpn-GUI`) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
 - [x] 37 CC5: `status` adds `rx_bytes`, `tx_bytes` (IP bytes inside the tunnel) and `since` (ISO 8601 UTC of the last entry into RUNNING, or `none`), at the end of the reply (`03` §2, `04` §4)
-- [ ] 38 CC7: `vpnctl --format=json` (one flat JSON object per answer, event or error on stdout) and `vpnctl get` without a key (`04` §5)
+- [x] 38 CC7: `vpnctl --format=json` (one flat JSON object per answer, event or error on stdout) and `vpnctl get` without a key (decision C16, `04` §5): `vpn/json.hpp` in `vpn_common`, `cli::Connection` for one `get` per key over one connection
 - [ ] 39 CC2: polkit rule `config/50-useless-vpn.rules`: `vpnusers` members start `vpn-client -c /etc/vpnclient/client.conf [-v]` through pkexec without a password; installed by CMake (`13` R-item, install guide)
 
 ## Deferred

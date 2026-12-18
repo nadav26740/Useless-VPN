@@ -120,12 +120,16 @@ The socket is a Unix stream socket at `paths.control_socket`. The client creates
 ## 5. vpnctl
 
 ```
-vpnctl [-s <socket_path>] status | get <key> | set <key> <value> | disconnect
-vpnctl [-s <socket_path>] fingerprint accept|reject
-vpnctl [-s <socket_path>] watch          # sends subscribe, prints events until Ctrl+C
-vpnctl keygen <out_path>                 # offline, needs no running client
-vpnctl import <bundle> [--dir /etc/vpnclient] [--force]   # offline, installs a server-made user bundle
+vpnctl [--format=json] [-s <socket_path>] status | get [<key>] | set <key> <value> | disconnect
+vpnctl [--format=json] [-s <socket_path>] fingerprint accept|reject
+vpnctl [--format=json] [-s <socket_path>] watch     # sends subscribe, prints events until Ctrl+C
+vpnctl [--format=json] keygen <out_path>            # offline, needs no running client
+vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]   # offline, installs a server-made user bundle
 ```
+
+The options go before the command, in any order, each at most once. `--format=text` is the default and may be given too.
+
+`vpnctl get` without a key prints every setting `get` can read, one `key=value` per line in the order of §2. A socket line holds at most 1024 bytes, so vpnctl sends one `get` per key over one connection; there is no socket command for it. A key the client answers with `ERR unknown_key` (a client older than vpnctl) is left out.
 
 `vpnctl import` reads the bundle format in `10-server-config-and-admin.md` §5 and writes three things into `--dir` (default `/etc/vpnclient`):
 - `client_key` (0600). An existing one is replaced only with `--force`, and is written last, so a failed import never loses the old key.
@@ -136,7 +140,51 @@ Everything that can refuse the import (an unreadable bundle, a malformed known_h
 
 Because the server key arrives in the bundle, the first connect needs no fingerprint prompt.
 
-Exit codes: 0 when the reply starts with `OK`, 1 on `ERR`, 2 when it can't connect to the socket or the usage is wrong. vpnctl uses plain blocking sockets, not libuv.
+Exit codes: 0 when the reply starts with `OK`, 1 on `ERR` (or a refused `import` or `keygen`), 2 when it can't connect to the socket or the usage is wrong. vpnctl uses plain blocking sockets, not libuv.
+
+### JSON output (`--format=json`)
+
+Approved by the owner on 2026-12-18 for the GUI (decision C16). Without the option vpnctl prints what it printed before.
+
+- Every command prints exactly one JSON object on one line to stdout, errors included. `watch` prints one object per event (JSON Lines). Nothing goes to stderr except the usage text.
+- Exit codes stay 0, 1 and 2, as above.
+- Objects are flat; the only nesting is `settings` in `get` without a key. A value that is `none` in text is `null`. Counters and `delay_ms` are numbers. Setting values are always strings, as the client sends them.
+- There is no format version. New fields may be added at any time, and readers must ignore those they don't know. A field is never renamed or removed without the owner's approval, here and in the GUI repo.
+- Strings escape `"` and `\` with a backslash and control characters as `\u00XX`. Other bytes are copied as they are.
+
+| Call | stdout |
+|---|---|
+| `status` | `{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"1.2.3.4","rx_packets":1200,"tx_packets":980,"dropped":0,"reconnects":0,"rx_bytes":1500000,"tx_bytes":98000,"since":"2026-12-18T09:30:05Z"}`: the fields of §4 in their order. `transport` and `since` are `null` while not RUNNING |
+| `get <key>` | `{"key":"tunnel.kill_switch","value":"true"}` |
+| `get` | `{"settings":{"server.ip":"203.0.113.10","server.tcp_port":"443",...}}` |
+| `set`, `disconnect`, `fingerprint accept\|reject` | `{"ok":true}` |
+| `import <bundle> ...` | `{"name":"alice","dir":"/etc/vpnclient"}`: the user's name from the bundle and the absolute folder |
+| `keygen <out_path>` | `{"public_key":"ed25519 <base64>"}`: the line text mode prints |
+| any error | `{"error":"<code>","text":"<free text or empty>"}` |
+
+Error codes:
+
+| Exit | `<code>` | `text` |
+|---|---|---|
+| 1 | the client's `ERR` code as it is: `unknown_key`, `invalid`, `rejected`, `busy`, `not_connected`, `no_pending_fingerprint`, `bad_command`, ... | the rest of the `ERR` line |
+| 1 | `import_failed`, `keygen_failed` | the file and the reason |
+| 2 | `no_access`: connect() failed with EACCES or EPERM | vpnctl's message |
+| 2 | `not_running`: ENOENT or ECONNREFUSED | vpnctl's message |
+| 2 | `usage`: wrong arguments, or an argument that can't be sent (empty, holds whitespace, too long) | empty for wrong arguments, which also print the usage text to stderr |
+| 2 | `io`: anything else, e.g. a socket path that is too long, no reply within 10 s, the client closed the connection | vpnctl's message |
+
+An unexpected failure inside vpnctl (out of memory) is exit 1 with `internal`.
+
+Events from `watch`:
+
+| Text | JSON |
+|---|---|
+| `state <STATE>` | `{"event":"state","state":"<STATE>"}` |
+| `fingerprint <ip> SHA256:<b64>` | `{"event":"fingerprint","server":"<ip>","fingerprint":"SHA256:<b64>"}` |
+| `transport <tcp\|udp> <reason>` | `{"event":"transport","transport":"<tcp\|udp>","reason":"<reason>"}` |
+| `setting <key> applied` / `setting <key> rejected <reason>` | `{"event":"setting","key":"<key>","result":"applied\|rejected","reason":"<reason or empty>"}` |
+| `reconnect <delay_ms> <reason>` | `{"event":"reconnect","delay_ms":<n>,"reason":"<reason>"}` |
+| any other event, or one with missing fields | `{"event":"<first word>","text":"<the rest>"}` |
 
 ## 6. vpn-client command line
 
