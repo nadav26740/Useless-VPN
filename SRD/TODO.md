@@ -57,11 +57,11 @@ Today each packet costs one TUN `read` and one TUN `write`, and that kernel work
 - [x] 32b Before/after numbers from `netns_profile.sh` (root), TUN offloads on both sides, UDP offloads off → on: UDP tunnel up 3672 → 9721 Mbit/s, down 3854 → 9989; CPU per Gbit/s 53–64% lower on both sides; 64-byte UDP 217 → 318 Mbit/s delivered (loss 68% → 49%). TCP tunnel unchanged (9.0–10 Gbit/s). TCP retransmits on the UDP tunnel 5996 → 11629, fewer per byte
 
 ## Stage 9: core changes for the GUI
-The desktop GUI (repo `useless-vpn-GUI`) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
+The desktop GUI ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
 - [x] 37 CC5: `status` adds `rx_bytes`, `tx_bytes` (IP bytes inside the tunnel) and `since` (ISO 8601 UTC of the last entry into RUNNING, or `none`), at the end of the reply (`03` §2, `04` §4)
 - [x] 38 CC7: `vpnctl --format=json` (one flat JSON object per answer, event or error on stdout) and `vpnctl get` without a key (decision C16, `04` §5): `vpn/json.hpp` in `vpn_common`, `cli::Connection` for one `get` per key over one connection
 - [x] 39 CC2: polkit rule `config/50-useless-vpn.rules`: `vpnusers` members start `/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf [-v]` through pkexec without a password (decision C17, threat model R13). `cmake --install` puts it in `/usr/share/polkit-1/rules.d` for the prefixes `/usr` and `/usr/local`, under the prefix otherwise; `install.layout` checks both. Not tried against a running polkitd yet (needs root and a desktop session)
 - [x] 40 Security fix found while doing 39: `logging.file` was runtime-mutable, and the root client opens it with `O_CREAT | O_APPEND`, so with `paths.control_socket_group` any group member could make root append to any file (and `set` saved it to `client.conf`, so it came back after a restart). It is now restart-only (`04` §2, threat model R11), with tests in `test_settings` and `test_supervisor`. The GUI's Settings tab must show it read-only
 
-## Deferred
-- [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)
+## GUI (separate repo)
+- [ ] The desktop GUI is built in its own repo, [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI), with its own plan in its `SRD/TODO.md`. It runs `vpn-client` through `pkexec` (unit 39) and talks to it only through `vpnctl --format=json` (unit 38). Core changes it needs come here as units, approved by the owner first

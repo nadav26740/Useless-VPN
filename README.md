@@ -92,13 +92,13 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 
 | Part | Binary | Status |
 |---|---|---|
-| Client | `vpn-client` | Implemented, not yet tested as root |
+| Client | `vpn-client` | Implemented, tested as root |
 | Client control tool | `vpnctl` | Implemented |
-| Server (about 100 clients, max 250) | `vpn-server` | Implemented, not yet tested as root |
+| Server (about 100 clients, max 250) | `vpn-server` | Implemented, tested as root |
 | Server admin tool | `vpnserverctl` | Implemented |
-| GUI | WIP | Deferred |
+| Desktop GUI | [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI) (separate repo) | In progress |
 
-> **Status:** the programs pass their unit tests, but nobody has run them together as root yet. If something fails, run with `-v` and keep the log.
+> **Status:** the programs pass their unit tests, and the end-to-end tests ran them together as root in network namespaces (client and server, 2026-12-16). If something fails, run with `-v` and keep the log.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -259,12 +259,12 @@ _For more, see the documentation:_
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
     - [ ] Post-quantum host and client keys (ML-DSA)
-- [ ] Core changes for the GUI
+- [x] Core changes for the GUI
     - [x] `vpnctl status` shows bytes in and out and since when it is connected
     - [x] `vpnctl --format=json`, and `vpnctl get` without a key
     - [x] A polkit rule so that members of `vpnusers` can start the client without a password
     - [x] `logging.file` changes only by a restart, so nobody on the control socket can choose a file for root to write
-- [ ] GUI, using the client's control socket
+- [ ] Desktop GUI, in its own repo: [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)
 
 The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.
 
