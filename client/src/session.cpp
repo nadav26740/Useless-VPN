@@ -559,11 +559,15 @@ DataTransport Session::transport() const noexcept
 
 PacketCounters Session::counters() const noexcept
 {
-	PacketCounters counters{ outgoing_.written(), 0, outgoing_.dropped() };
+	PacketCounters counters;
 
+	counters.rx_packets = outgoing_.written();
+	counters.rx_bytes = outgoing_.written_bytes();
+	counters.dropped = outgoing_.dropped();
 	if (nullptr != sender_)
 	{
 		counters.tx_packets = sender_->sent();
+		counters.tx_bytes = sender_->sent_bytes();
 		counters.dropped += sender_->dropped();
 	}
 	if (nullptr != incoming_)

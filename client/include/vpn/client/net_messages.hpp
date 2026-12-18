@@ -38,12 +38,16 @@ struct PacketCounters
 	std::uint64_t rx_packets = 0; /**< Written to tun0. */
 	std::uint64_t tx_packets = 0; /**< Sent to the server. */
 	std::uint64_t dropped = 0;
+	std::uint64_t rx_bytes = 0; /**< IP bytes of rx_packets. */
+	std::uint64_t tx_bytes = 0; /**< IP bytes of tx_packets, before framing and sealing. */
 
 	PacketCounters& operator+=(const PacketCounters& more) noexcept
 	{
 		rx_packets += more.rx_packets;
 		tx_packets += more.tx_packets;
 		dropped += more.dropped;
+		rx_bytes += more.rx_bytes;
+		tx_bytes += more.tx_bytes;
 		return *this;
 	}
 };

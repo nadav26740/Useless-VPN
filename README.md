@@ -67,7 +67,18 @@ bundle=/etc/vpnserver/clients/bundles/alice.bundle fingerprint=SHA256:...
 
 $ sudo vpnctl import alice.bundle && sudo vpn-client
 $ sudo vpnctl status
-state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=none server=203.0.113.10 rx_packets=812 tx_packets=790 dropped=0 reconnects=0
+state=RUNNING
+transport=udp
+tun_ip=10.8.0.2/24
+tun_ip6=none
+server=203.0.113.10
+rx_packets=812
+tx_packets=790
+dropped=0
+reconnects=0
+rx_bytes=1045210
+tx_bytes=98312
+since=2026-12-18T09:30:05Z
 ```
 
 Useless VPN is a client and a server for Linux. The server assigns tunnel addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet. The client routes all traffic through the tunnel and undoes every change when it stops.
@@ -228,6 +239,10 @@ _For more, see the documentation:_
     - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
     - [ ] Post-quantum host and client keys (ML-DSA)
+- [ ] Core changes for the GUI
+    - [x] `vpnctl status` shows bytes in and out and since when it is connected
+    - [ ] `vpnctl --format=json`, and `vpnctl get` without a key
+    - [ ] A polkit rule so that members of `vpnusers` can start the client without a password
 - [ ] GUI, using the client's control socket
 
 The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.

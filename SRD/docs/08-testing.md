@@ -80,7 +80,7 @@ It also reports the login times, the ping round trips, and the server's memory a
 2. Generate keys with `vpnctl keygen` and write a temporary client config (server 10.99.0.1, high ports such as 4443/45550, paths in a temp dir).
 3. Start `vpn-server` (Debug build, config from `07` §2) in `vpn-srv`. Create the user with `vpnserverctl create_user alice` and install the bundle in `vpn-cli` with `vpnctl import`. Start `vpn-client` in `vpn-cli` and check that no fingerprint prompt appears, because known_hosts came from the bundle. Repeat once with a client set up by `vpnctl keygen` to test `vpnctl fingerprint accept`.
 4. Check each of these:
-   - `vpnctl status` reaches `state=RUNNING` within 10 s.
+   - `vpnctl status` reaches `state=RUNNING` within 10 s. After the pings it shows `rx_bytes` and `tx_bytes` above 0 and `since` as an ISO 8601 UTC time.
    - `ping -c 3 10.8.0.1` succeeds in `vpn-cli`.
    - With `ipv6_enabled = true` in the server's config: `ping -6 -c 3 fd00:8::1` succeeds. With `false`: `ip -6 route` shows the unreachable `::/1` and `8000::/1` routes.
    - `ip route` in `vpn-cli` shows the def1 routes and the server host route.

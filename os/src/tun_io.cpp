@@ -193,6 +193,7 @@ Err TunWriter::write(int fd, std::span<const std::uint8_t> packet) noexcept
 		const Err err = put(fd, parts, false);
 
 		written_ += (Err::ok == err) ? 1U : 0U;
+		written_bytes_ += (Err::ok == err) ? packet.size() : 0U;
 		dropped_ += (Err::again == err) ? 1U : 0U;
 		return err;
 	}
@@ -221,6 +222,7 @@ Err TunWriter::flush(int fd) noexcept
 		return Err::ok;
 	}
 	const std::size_t segments = coalescer_->segments();
+	const std::size_t bytes = coalescer_->bytes();
 	const std::span<const std::uint8_t> joined = coalescer_->finish();
 	const std::array<iovec, 1> parts{ part(joined) };
 	const Err err = put(fd, parts, 1 < segments);
@@ -228,6 +230,7 @@ Err TunWriter::flush(int fd) noexcept
 	if (Err::invalid != err)
 	{
 		written_ += (Err::ok == err) ? segments : 0;
+		written_bytes_ += (Err::ok == err) ? bytes : 0;
 		dropped_ += (Err::again == err) ? segments : 0;
 		return (Err::io == err) ? Err::io : Err::ok;
 	}
@@ -280,6 +283,11 @@ std::uint64_t TunWriter::written() const noexcept
 	return written_;
 }
 
+std::uint64_t TunWriter::written_bytes() const noexcept
+{
+	return written_bytes_;
+}
+
 std::uint64_t TunWriter::dropped() const noexcept
 {
 	return dropped_;
@@ -296,6 +304,7 @@ Err TunWriter::write_alone(int fd, std::span<const std::uint8_t> packet, bool re
 		err = Err::again; // a refused segment is dropped
 	}
 	written_ += (Err::ok == err) ? 1U : 0U;
+	written_bytes_ += (Err::ok == err) ? packet.size() : 0U;
 	dropped_ += (Err::again == err) ? 1U : 0U;
 	return err;
 }

@@ -158,6 +158,12 @@ public:
 	[[nodiscard]] std::size_t segments() const noexcept;
 
 	/**
+	 * @return The bytes of the open packet's segments as they were added: what the kernel's
+	 *         segmentation gives back. 0 when no packet is open.
+	 */
+	[[nodiscard]] std::size_t bytes() const noexcept;
+
+	/**
 	 * @brief Closes the open packet and makes it ready to write. With one segment it is that segment,
 	 *        unchanged, after a GSO_NONE header.
 	 * @return The virtio-net header and the packet, valid until the next add(). Empty when no packet

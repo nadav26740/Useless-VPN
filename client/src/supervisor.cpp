@@ -538,6 +538,10 @@ void Supervisor::set_state(ClientState state)
 		return;
 	}
 	state_ = state;
+	if (ClientState::running == state)
+	{
+		running_since_ = std::chrono::system_clock::now();
+	}
 	logger_.info("state {}", to_string(state));
 	broadcast(std::format("state {}", to_string(state)));
 }
@@ -751,6 +755,7 @@ ClientStatus Supervisor::status() const
 	if (ClientState::running == state_)
 	{
 		status.transport = transport_;
+		status.since = running_since_;
 	}
 	if (nullptr != network_ && network_->active())
 	{

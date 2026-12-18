@@ -322,6 +322,7 @@ TEST(without_a_server_it_reconnects)
 	ASSERT_TRUE(std::string::npos != status[0].find(" transport=none tun_ip=none tun_ip6=none "
 	                                                "server=127.0.0.1 rx_packets=0 tx_packets=0 "
 	                                                "dropped=0 "));
+	ASSERT_TRUE(status[0].ends_with(" rx_bytes=0 tx_bytes=0 since=none")); // not RUNNING
 }
 
 TEST(settings_work_without_a_session)

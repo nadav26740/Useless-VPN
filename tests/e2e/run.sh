@@ -26,6 +26,11 @@ restored() {
 has_def1() { has_route $CLI -4 '^0\.0\.0\.0/1 dev tun0' && has_route $CLI -4 '^128\.0\.0\.0/1 dev tun0'; }
 uses_vpn_dns() { grep -qx "nameserver $DNS_SERVER" "$D/$1-etc/resolv.conf"; }
 udp_and_tunnel() { field_is "$1" transport "$2" && nping $CLI -c 3 -W 2 10.8.0.1; }
+# counted <name>: status counts bytes both ways and says since when it is RUNNING.
+counted() {
+	[ "$(field "$1" rx_bytes)" -gt 0 ] && [ "$(field "$1" tx_bytes)" -gt 0 ] &&
+		grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' <<<"$(field "$1" since)"
+}
 
 section "connect with a bundle"
 server_files
@@ -39,6 +44,7 @@ need "RUNNING within 10 s" wait_for 10 running alice
 check "no fingerprint question" not logged alice "is not in known_hosts"
 check "IPv4 through the tunnel" nping $CLI -c 3 -W 2 10.8.0.1
 check "IPv6 through the tunnel" nping $CLI -6 -c 3 -W 2 fd00:8::1
+check "status counts bytes and has since" counted alice
 check "the def1 routes" has_def1
 check "the route to the server" has_route $CLI -4 '^10\.99\.0\.1 via 10\.99\.0\.1 dev veth-cli'
 check "resolv.conf has the pushed DNS server" uses_vpn_dns alice

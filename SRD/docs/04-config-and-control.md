@@ -96,7 +96,7 @@ The socket is a Unix stream socket at `paths.control_socket`. The client creates
 
 | Command | Reply | Notes |
 |---|---|---|
-| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n>` | `<STATE>` is one of the `ClientState` names |
+| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n> rx_bytes=<n> tx_bytes=<n> since=<time\|none>` | `<STATE>` is one of the `ClientState` names. The counters cover every session since the client started. `rx_bytes` and `tx_bytes` are the IP bytes of `rx_packets` (written to tun0) and `tx_packets` (sent to the server), before framing and encryption. `since` is when the client last entered RUNNING, in ISO 8601 UTC to the second (`2026-12-18T09:30:05Z`), or `none` when it isn't RUNNING. New fields are added at the end, so readers must ignore keys they don't know |
 | `get <key>` | `OK <key>=<value>` / `ERR unknown_key` | `<key>` as `section.key` |
 | `set <key> <value>` | `OK` / `ERR rejected <reason>` / `ERR busy` / `ERR not_connected` / `ERR invalid <reason>` | `set tunnel.udp_enabled true` replies only after the UDP switch finishes (at most `UDP_SWITCH_TIMEOUT` + `UDP_PROBE_TIMEOUT`). Every other key replies immediately |
 | `fingerprint accept` / `fingerprint reject` | `OK` / `ERR no_pending_fingerprint` | |

@@ -55,8 +55,21 @@ sudo vpnctl status
 ```
 
 ```
-state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=none server=203.0.113.10 rx_packets=812 tx_packets=790 dropped=0 reconnects=0
+state=RUNNING
+transport=udp
+tun_ip=10.8.0.2/24
+tun_ip6=none
+server=203.0.113.10
+rx_packets=812
+tx_packets=790
+dropped=0
+reconnects=0
+rx_bytes=1045210
+tx_bytes=98312
+since=2026-12-18T09:30:05Z
 ```
+
+The counters cover every session since the client started. `rx_bytes` and `tx_bytes` count the IP packets inside the tunnel, without the VPN's own framing and encryption. `since` is when the client last reached `RUNNING`, in UTC; it is `none` in every other state.
 
 | `state` | Means |
 |---|---|
@@ -198,7 +211,7 @@ vpnctl import <bundle> [--dir /etc/vpnclient] [--force]
 
 | Command | Needs a running client | Does |
 |---|---|---|
-| `status` | yes | state, transport, tunnel addresses, counters |
+| `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since |
 | `get <key>` | yes | prints one setting |
 | `set <key> <value>` | yes | changes and saves one setting |
 | `disconnect` | yes | the client cleans up and exits |

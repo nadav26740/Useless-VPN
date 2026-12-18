@@ -56,5 +56,11 @@ Today each packet costs one TUN `read` and one TUN `write`, and that kernel work
 - [x] 32 UDP GSO and GRO on the outer UDP sockets (decisions C12, C15, S19, `03` §3, `04`, `09` §5, `10`): `vpn/os/udp_io.hpp` shared by both, `udp_offload` settings, `bench_data_path --udp-offload`, `UDP_OFFLOAD` in `netns_profile.sh`. Bench, UDP tunnel with TUN offloads on both sides: up 3720 → 6650 Mbit/s, down 3530 → 6490; 64-byte packets 0.29 → 0.48 Mpps
 - [x] 32b Before/after numbers from `netns_profile.sh` (root), TUN offloads on both sides, UDP offloads off → on: UDP tunnel up 3672 → 9721 Mbit/s, down 3854 → 9989; CPU per Gbit/s 53–64% lower on both sides; 64-byte UDP 217 → 318 Mbit/s delivered (loss 68% → 49%). TCP tunnel unchanged (9.0–10 Gbit/s). TCP retransmits on the UDP tunnel 5996 → 11629, fewer per byte
 
+## Stage 9: core changes for the GUI
+The desktop GUI (repo `useless-vpn-GUI`) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
+- [x] 37 CC5: `status` adds `rx_bytes`, `tx_bytes` (IP bytes inside the tunnel) and `since` (ISO 8601 UTC of the last entry into RUNNING, or `none`), at the end of the reply (`03` §2, `04` §4)
+- [ ] 38 CC7: `vpnctl --format=json` (one flat JSON object per answer, event or error on stdout) and `vpnctl get` without a key (`04` §5)
+- [ ] 39 CC2: polkit rule `config/50-useless-vpn.rules`: `vpnusers` members start `vpn-client -c /etc/vpnclient/client.conf [-v]` through pkexec without a password; installed by CMake (`13` R-item, install guide)
+
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)

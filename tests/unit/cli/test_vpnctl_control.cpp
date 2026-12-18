@@ -176,7 +176,8 @@ TEST(status_prints_one_field_per_line)
 
 	ASSERT_EQ(0, f.vpnctl("status", out));
 	ASSERT_EQ(std::string("state=RUNNING\ntransport=tcp\ntun_ip=none\ntun_ip6=none\n"
-	                      "server=203.0.113.10\nrx_packets=0\ntx_packets=0\ndropped=0\nreconnects=0\n"),
+	                      "server=203.0.113.10\nrx_packets=0\ntx_packets=0\ndropped=0\nreconnects=0\n"
+	                      "rx_bytes=0\ntx_bytes=0\nsince=none\n"),
 	          out);
 }
 
