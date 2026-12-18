@@ -34,7 +34,7 @@ jobs:
         run: |
           version=$(sed -n 's/^project(vpn VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME, but CMakeLists.txt says version $version"
+            echo "::error::tag $GITHUB_REF_NAME, but CMakeLists.txt says version $version. Tag the commit v$version (three parts, like v1.2.0), or change project(vpn VERSION ...) first."
             exit 1
           fi
       - name: Build (Release)
