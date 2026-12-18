@@ -26,6 +26,18 @@ Fedora:
 sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-devel nftables-devel
 ```
 
+Amazon Linux 2023, RHEL 9 and similar ship g++ 11 as `gcc-c++`, which has no `<format>`. Install a newer compiler next to it and point CMake at it in a fresh build directory:
+
+```sh
+# Amazon Linux 2023
+sudo dnf install gcc14 gcc14-c++
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=gcc14-g++
+
+# RHEL / Rocky / Alma 9
+sudo dnf install gcc-toolset-13
+scl enable gcc-toolset-13 -- cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+```
+
 Install the `-dev` / `-devel` packages, not just the runtime libraries. Many systems already ship `libssl.so`, `libmnl.so` and `libnftables.so`, but the build also needs the headers and the `.pc` files. Check that pkg-config finds all four:
 
 ```sh

@@ -1,0 +1,14 @@
+.git
+.claude
+.cache
+.vscode
+.idea
+build
+build-*
+Dockerfile
+.dockerignore
+# Not needed to build the server with VPN_BUILD_TESTS=OFF; leaving them out keeps doc
+# edits from invalidating the build cache.
+SRD
+docs
+tests

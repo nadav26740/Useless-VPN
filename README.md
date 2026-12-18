@@ -129,6 +129,8 @@ Fedora:
 sudo dnf install gcc-c++ make cmake pkgconf libuv-devel openssl-devel libmnl-devel nftables-devel
 ```
 
+Amazon Linux 2023, RHEL 9 and similar ship g++ 11, which is too old: see [Install](docs/install.md#1-prerequisites) for a newer compiler, or build the server in Docker ([Docker](docs/docker.md)).
+
 ### Installation
 
 1. Clone the repo
@@ -201,6 +203,7 @@ _For more, see the documentation:_
 |---|---|
 | [Server guide](docs/server.md) | `server.conf`, users, `vpnserverctl`, systemd, firewall |
 | [Client guide](docs/client.md) | bundles, `vpnctl`, settings, kill switch, DNS, setup without a bundle |
+| [Docker (server)](docs/docker.md) | build and run the server in a container |
 | [Try it on one machine](docs/try-locally.md) | server and client on one host, with a network namespace |
 | [Troubleshooting](docs/troubleshooting.md) | when something fails, and cleaning up after a crash |
 | [Security](SECURITY.md) | what is protected, what isn't, how to report a problem |
