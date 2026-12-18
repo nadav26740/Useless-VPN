@@ -28,6 +28,17 @@ gunzip -c useless-vpn.tar.gz | docker load
 
 Building for another CPU (for example `linux/arm64` on an x86 laptop) runs the compiler under QEMU. Install it once with `docker run --privileged --rm tonistiigi/binfmt --install arm64`. It works, but the build is many times slower than building on the server.
 
+### From a GitHub Release
+
+Every version tag also attaches the `linux/amd64` image to its GitHub Release, as `useless-vpn-server-v<version>-docker-amd64.tar.gz`. It is the same image as on ghcr.io. Download it and its `.sha256` file, then:
+
+```sh
+sha256sum -c useless-vpn-server-v<version>-docker-amd64.tar.gz.sha256
+docker load -i useless-vpn-server-v<version>-docker-amd64.tar.gz    # tags useless-vpn:<version> and useless-vpn:latest
+```
+
+To make the same files yourself, for example for `arm64`, run `docker/release-image.sh [amd64|arm64] [JOBS]` from a clean checkout of the release commit. It writes them to `dist/`.
+
 ## 2. Prepare the host
 
 - The host kernel needs `nf_tables` and `tun`. A container can't load kernel modules, so load them on the host and keep them loaded after a reboot:

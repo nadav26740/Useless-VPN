@@ -76,3 +76,6 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Release files from docker/release-image.sh
+dist/

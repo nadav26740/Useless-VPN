@@ -2,7 +2,8 @@
 # then publishes:
 # - a GitHub Release with a tarball of `cmake --install` (prefix /usr/local) for Ubuntu 24.04
 #   x86_64, and its SHA-256 sum;
-# - the server image to ghcr.io/<owner>/useless-vpn, tagged with the version and `latest`.
+# - the server image to ghcr.io/<owner>/useless-vpn, tagged with the version and `latest`;
+# - that same image as a `docker save` file on the GitHub Release, with its SHA-256 sum.
 # Nothing is published from a branch.
 name: Release
 
@@ -63,7 +64,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write # attach the image file to the GitHub Release
       packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v5
@@ -80,7 +81,8 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
-      - uses: docker/build-push-action@v6
+      - id: push
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
@@ -88,3 +90,20 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+      - name: Attach the image to the GitHub Release
+        # The pushed image itself (pulled by digest), tagged like docker/release-image.sh does,
+        # so `docker load` gives useless-vpn:<version> and useless-vpn:latest.
+        shell: bash # with pipefail, so a failed `docker save` fails the step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          name="useless-vpn-server-${GITHUB_REF_NAME}-docker-amd64"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/useless-vpn@${DIGEST}"
+          docker pull "$image"
+          docker tag "$image" "useless-vpn:$version"
+          docker tag "$image" useless-vpn:latest
+          docker save "useless-vpn:$version" useless-vpn:latest | gzip -9 > "$name.tar.gz"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
