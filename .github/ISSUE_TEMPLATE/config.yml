@@ -2,8 +2,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/nadav26740/Useless-VPN/blob/main/SECURITY.md
-    about: Report it privately as SECURITY.md explains. Never in a public issue.
+    url: https://github.com/nadav26740/Useless-VPN/security/advisories/new
+    about: Report it privately with GitHub's vulnerability form, as SECURITY.md explains. Never in a public issue.
   - name: Install, setup and usage guides
     url: https://github.com/nadav26740/Useless-VPN/tree/main/docs
     about: The server, client, install and Docker guides. Read them before asking how to set something up.
