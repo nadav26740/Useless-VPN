@@ -116,7 +116,7 @@ sudo vpnctl set tunnel.kill_switch true
 | `tunnel.tun_offload` | `true` | no: edit the file and restart | let the kernel hand `tun0` TCP and UDP packets of up to 64 KB, and join the server's TCP segments and UDP datagrams before writing them. Fewer system calls per byte; the server sees no difference. The UDP part needs Linux 6.2 or later. If the kernel refuses, the client uses what it has, down to a plain `tun0`, and logs a warning |
 | `tunnel.udp_offload` | `true` | no: edit the file and restart | send datagrams to the kernel in batches of up to 64 KB (UDP GSO) and take them back the same way (UDP GRO). The datagrams on the wire are the same; it only saves system calls and kernel work. Without kernel support (Linux 5.0 or later) the client sends them one by one |
 | `logging.level` | `info` | yes | `error`, `warn`, `info` or `debug` |
-| `logging.file` | empty | yes | log file. Empty means stderr |
+| `logging.file` | empty | no: edit the file and restart | log file. Empty means stderr. The client opens it as root, so it can't be changed through the control socket |
 | `paths.client_key` | `/etc/vpnclient/client_key` | no | |
 | `paths.known_hosts` | `/etc/vpnclient/known_hosts` | no | |
 | `paths.control_socket` | `/run/vpnclient/control.sock` | no | |

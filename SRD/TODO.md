@@ -61,6 +61,7 @@ The desktop GUI (repo `useless-vpn-GUI`) needs these. The owner approved them on
 - [x] 37 CC5: `status` adds `rx_bytes`, `tx_bytes` (IP bytes inside the tunnel) and `since` (ISO 8601 UTC of the last entry into RUNNING, or `none`), at the end of the reply (`03` §2, `04` §4)
 - [x] 38 CC7: `vpnctl --format=json` (one flat JSON object per answer, event or error on stdout) and `vpnctl get` without a key (decision C16, `04` §5): `vpn/json.hpp` in `vpn_common`, `cli::Connection` for one `get` per key over one connection
 - [x] 39 CC2: polkit rule `config/50-useless-vpn.rules`: `vpnusers` members start `/usr/local/bin/vpn-client -c /etc/vpnclient/client.conf [-v]` through pkexec without a password (decision C17, threat model R13). `cmake --install` puts it in `/usr/share/polkit-1/rules.d` for the prefixes `/usr` and `/usr/local`, under the prefix otherwise; `install.layout` checks both. Not tried against a running polkitd yet (needs root and a desktop session)
+- [x] 40 Security fix found while doing 39: `logging.file` was runtime-mutable, and the root client opens it with `O_CREAT | O_APPEND`, so with `paths.control_socket_group` any group member could make root append to any file (and `set` saved it to `client.conf`, so it came back after a restart). It is now restart-only (`04` §2, threat model R11), with tests in `test_settings` and `test_supervisor`. The GUI's Settings tab must show it read-only
 
 ## Deferred
 - [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <netinet/in.h>
@@ -268,6 +269,12 @@ public:
 	const std::string socket = dir_.file("run/control.sock");
 
 	/** @return The config file's text. */
+	/** @return A path in the client's folder. */
+	[[nodiscard]] std::string file(std::string_view name) const
+	{
+		return dir_.file(name);
+	}
+
 	[[nodiscard]] std::string config_text() const
 	{
 		std::stringstream text;
@@ -342,6 +349,16 @@ TEST(settings_work_without_a_session)
 
 	ASSERT_EQ(1U, refused.size());
 	EXPECT_TRUE(refused[0].starts_with("ERR invalid "));
+
+	// Root opens the log file: nobody on the socket may choose it (threat model R11).
+	const std::string log = client.file("chosen.log");
+	const std::vector<std::string> log_refused = client.ask("set logging.file " + log);
+
+	ASSERT_EQ(1U, log_refused.size());
+	EXPECT_EQ(std::string("ERR invalid logging.file can't change while the client runs"),
+	          log_refused[0]);
+	EXPECT_TRUE(!std::filesystem::exists(log));
+	EXPECT_TRUE(std::string::npos == client.config_text().find(log));
 	EXPECT_EQ(std::vector<std::string>{ "ERR no_pending_fingerprint" }, client.ask("fingerprint accept"));
 }
 

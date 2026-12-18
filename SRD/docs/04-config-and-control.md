@@ -22,7 +22,7 @@ udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the ke
 
 [logging]
 level = info                    ; error | warn | info | debug
-file =                          ; empty = stderr
+file =                          ; empty = stderr. Restart to change
 
 [paths]
 client_key = /etc/vpnclient/client_key
@@ -56,10 +56,10 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `ne
 | tunnel.tun_offload | bool | true | no: tun0 is reopened, so edit the file and restart | |
 | tunnel.udp_offload | bool | true | no: the UDP socket stays open for the session, so edit the file and restart | |
 | logging.level | enum | info | yes | no |
-| logging.file | path or empty | empty | yes | no |
+| logging.file | path or empty | empty | no: the client opens it as root, so whoever may use the control socket (`paths.control_socket_group`) could otherwise pick a file for root to write. Edit the file and restart (owner, 2026-12-18) | |
 | paths.* | path | as above | no | |
 
-**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload` and `tunnel.udp_offload`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
+**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload`, `tunnel.udp_offload` and `logging.file`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
 
 ## 3. Key and trust files
 

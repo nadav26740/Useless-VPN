@@ -263,6 +263,7 @@ _For more, see the documentation:_
     - [x] `vpnctl status` shows bytes in and out and since when it is connected
     - [x] `vpnctl --format=json`, and `vpnctl get` without a key
     - [x] A polkit rule so that members of `vpnusers` can start the client without a password
+    - [x] `logging.file` changes only by a restart, so nobody on the control socket can choose a file for root to write
 - [ ] GUI, using the client's control socket
 
 The detailed plan is in [`SRD/TODO.md`](SRD/TODO.md). See the [open issues](https://github.com/nadav26740/Useless-VPN/issues) for proposed features and known issues.

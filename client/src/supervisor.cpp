@@ -730,15 +730,6 @@ Err Supervisor::apply_locally(const SettingDescriptor& setting, std::string& err
 		logger_.set_level(options_.verbose ? LogLevel::debug : settings.log_level);
 		return Err::ok;
 	}
-	if ("logging.file" == name)
-	{
-		if (Err::ok != logger_.set_file(settings.log_file))
-		{
-			error = "can't open the log file " + settings.log_file;
-			return Err::io;
-		}
-		return Err::ok;
-	}
 	// tunnel.udp_silent_drop and tunnel.rekey_interval_s live on the network thread.
 	if (net_running_ && ClientState::terminating != state_)
 	{

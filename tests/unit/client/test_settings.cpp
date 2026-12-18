@@ -183,6 +183,7 @@ TEST(every_descriptor_is_unique_and_round_trips)
 	ASSERT_TRUE(client::find_setting("tunnel.udp_enabled")->needs_server);
 	ASSERT_TRUE(!client::find_setting("tunnel.kill_switch")->needs_server);
 	ASSERT_TRUE(!client::find_setting("paths.state_file")->runtime_mutable);
+	ASSERT_TRUE(!client::find_setting("logging.file")->runtime_mutable); // root opens it
 	ASSERT_TRUE(!client::find_setting("tunnel.tun_offload")->runtime_mutable); // tun0 is reopened
 	ASSERT_TRUE(!client::find_setting("tunnel.udp_offload")->runtime_mutable); // the socket stays open
 }
@@ -237,8 +238,8 @@ TEST(changes_are_checked_before_anything_changes)
 	ASSERT_TRUE(nullptr == manager.check("paths.state_file", "/x", reason));
 	ASSERT_TRUE(nullptr == manager.check("tunnel.rekey_interval_s", "10", reason));
 	ASSERT_TRUE(std::string::npos != reason.find("60 to 3600"));
-	ASSERT_TRUE(nullptr == manager.check("logging.file", "/var/log/a ;b", reason));
-	ASSERT_TRUE(std::string::npos != reason.find("can't be saved"));
+	ASSERT_TRUE(nullptr == manager.check("logging.file", "/var/log/vpn.log", reason));
+	ASSERT_TRUE(std::string::npos != reason.find("can't change while the client runs"));
 	ASSERT_EQ(Err::invalid, manager.apply("tunnel.kill_switch", "maybe", reason));
 
 	const auto* descriptor = manager.check("tunnel.udp_enabled", "off", reason);
