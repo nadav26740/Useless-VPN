@@ -2,8 +2,9 @@
 # then publishes:
 # - a GitHub Release with a tarball of `cmake --install` (prefix /usr/local) for Ubuntu 24.04
 #   x86_64, and its SHA-256 sum;
-# - the server image to ghcr.io/<owner>/useless-vpn, tagged with the version and `latest`;
-# - that same image as a `docker save` file on the GitHub Release, with its SHA-256 sum.
+# - the server image for amd64 and arm64 to ghcr.io/<owner>/useless-vpn, under one tag for the
+#   version and `latest`;
+# - those same images as `docker save` files on the GitHub Release, with their SHA-256 sums.
 # Nothing is published from a branch.
 name: Release
 
@@ -58,13 +59,23 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$NAME.tar.gz" "$NAME.tar.gz.sha256" \
             --title "useless-vpn $GITHUB_REF_NAME" --generate-notes --verify-tag
 
+  # One job per CPU, each on a runner with that CPU: nothing is built or tested under emulation.
+  # The images are pushed without a tag, so nobody gets them before `publish-image`.
   image:
-    name: Publish the server image
+    name: Build and test the server image (${{ matrix.arch }})
     needs: tarball # only a version whose tests passed
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     permissions:
-      contents: write # attach the image file to the GitHub Release
+      contents: read
       packages: write # push to ghcr.io
     steps:
       - uses: actions/checkout@v5
@@ -74,19 +85,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - id: meta
+      - id: meta # `tags` only sets the version label here: `publish-image` makes the tags
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/useless-vpn
-          tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest
+          tags: type=semver,pattern={{version}}
+      - name: The image's name (ghcr.io wants lower case)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/useless-vpn" >> "$GITHUB_ENV"
       # The image has no package manager: its libraries are only as new as this build. So nothing
       # comes from an older build's cache.
       - name: Build the image with today's Ubuntu packages
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/${{ matrix.arch }}
           pull: true
           no-cache: true
           load: true
@@ -101,27 +113,75 @@ jobs:
           cmake --build build -j "$(nproc)" --target vpnctl compat_client
           tests/docker/run.sh useless-vpn:candidate build
       - id: push # the layers of the build above, from this job's builder
+        name: Push the image without a tag
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          platforms: linux/${{ matrix.arch }}
           build-args: JOBS=4
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          tags: ${{ env.IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
-      - name: Attach the image to the GitHub Release
+      - name: Save the image as a file
         # The pushed image itself (pulled by digest), tagged like docker/release-image.sh does,
         # so `docker load` gives useless-vpn:<version> and useless-vpn:latest.
         shell: bash # with pipefail, so a failed `docker save` fails the step
         env:
-          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          name="useless-vpn-server-${GITHUB_REF_NAME}-docker-amd64"
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/useless-vpn@${DIGEST}"
-          docker pull "$image"
-          docker tag "$image" "useless-vpn:$version"
-          docker tag "$image" useless-vpn:latest
-          docker save "useless-vpn:$version" useless-vpn:latest | gzip -9 > "$name.tar.gz"
-          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-          gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
+          name="useless-vpn-server-${GITHUB_REF_NAME}-docker-${ARCH}"
+          docker pull "$IMAGE@$DIGEST"
+          test "$ARCH" = "$(docker image inspect -f '{{.Architecture}}' "$IMAGE@$DIGEST")"
+          docker tag "$IMAGE@$DIGEST" "useless-vpn:$version"
+          docker tag "$IMAGE@$DIGEST" useless-vpn:latest
+          mkdir out
+          docker save "useless-vpn:$version" useless-vpn:latest | gzip -9 > "out/$name.tar.gz"
+          (cd out && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          echo "$DIGEST" > "out/digest-$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          compression-level: 0 # already compressed
+          retention-days: 7
+
+  publish-image:
+    name: Publish the server image
+    needs: image # every CPU's image passed its test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # attach the image files to the GitHub Release
+      packages: write # tag the image on ghcr.io
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          path: out
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag both images as one (docker pull takes the one for its CPU)
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/useless-vpn"
+          version="${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+            "$image@$(cat out/digest-amd64)" "$image@$(cat out/digest-arm64)"
+          docker buildx imagetools inspect "$image:$version" | tee inspect.txt
+          grep -q 'linux/amd64' inspect.txt
+          grep -q 'linux/arm64' inspect.txt
+      - name: Attach the images to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }} # there is no checkout in this job
+        run: |
+          (cd out && sha256sum -c ./*.sha256)
+          gh release upload "$GITHUB_REF_NAME" out/*.tar.gz out/*.tar.gz.sha256
