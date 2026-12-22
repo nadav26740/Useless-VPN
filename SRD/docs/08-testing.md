@@ -136,6 +136,17 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - The server goes back to the old one: the new client reconnects by itself, with protocol 2.
 - After each client's SIGTERM the routes, firewall and `resolv.conf` are as before, and every program exits with 0.
 
+## 3b. Server image (`tests/docker/run.sh`, Docker)
+
+`sudo tests/docker/run.sh <image> <build> [<old image>]` starts the image with the `docker run` options of `docs/docker.md` on a Docker network of its own, and connects `compat_client` (§2d) to the container's address. The server has its real TUN device and nftables rules here. The checks:
+- The unpacked image takes at most 30 MB.
+- Without `VPN_PUBLIC_ADDRESS`, or with a wrong one, the container ends with a message that says so.
+- With an old image: that one starts on new volumes and makes a user, then it is killed. The new image starts on the same volumes, `vpnserver` has the same uid and gid, and the old bundle still logs in.
+- `create_user`, `docker cp` and `rm` as in `docs/docker.md` §4; pings over TCP and UDP.
+- The server runs as `vpnserver`, users survive `docker restart`, and `docker stop` gives exit code 0.
+
+`docker/collect-root.sh`, which picks the image's files, also fails the build when a library is missing or a program doesn't start with only these files.
+
 ## 4. Quality gates (every phase)
 
 - The build has zero warnings with the flags in `CMakeLists.txt`, and `clang-tidy` is clean.
@@ -163,9 +174,9 @@ Every push to any branch and every pull request runs two workflows on GitHub's U
 | | `compat` | Builds v0.5.0 from its tag, then runs `tests/compat/run.sh` with every pair and `sudo tests/e2e/run_compat.sh` |
 | | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |
 | | `release-build` | Release build, warnings are errors, and `ctest` |
-| | `docker` | Builds the server image from the `Dockerfile` without pushing it |
+| | `docker` | Builds the server image and the one of v0.5.0 without pushing them, then runs `tests/docker/run.sh` (§3b) |
 | `fuzz.yml` | `fuzz` | Each libFuzzer target for 60 s from its corpus (clang, ASan, UBSan). A crash fails the job and keeps its input as an artifact |
 
-Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image goes to `ghcr.io/nadav26740/useless-vpn` tagged `<version>` and `latest`, and the same image, saved with `docker save` as `useless-vpn-server-v<version>-docker-amd64.tar.gz`, goes on the GitHub Release with its SHA-256 sum.
+Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image is built without any cache, so that it has the latest Ubuntu packages, and tested with `tests/docker/run.sh`. It goes to `ghcr.io/nadav26740/useless-vpn` tagged `<version>` and `latest`, and the same image, saved with `docker save` as `useless-vpn-server-v<version>-docker-amd64.tar.gz`, goes on the GitHub Release with its SHA-256 sum.
 
 ProVerif isn't installed on the runners, so its models run only on a developer machine. The quality gates of §4 still hold before each commit; CI checks them again.

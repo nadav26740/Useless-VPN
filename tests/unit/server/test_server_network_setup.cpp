@@ -336,6 +336,23 @@ TEST(a_left_over_record_keeps_the_original_value)
 	ASSERT_EQ(Err::invalid, m.forwarding.restore("tun_created", "0", m.error));
 }
 
+TEST(a_value_that_is_already_right_is_not_written)
+{
+	if (0 == ::geteuid())
+	{
+		SKIP("root can write a read-only file");
+	}
+	Machine m;
+
+	// As in a container: Docker turned forwarding on, and /proc/sys is read-only.
+	test::write_text(m.proc + "/net/ipv4/ip_forward", "1\n");
+	ASSERT_EQ(0, ::chmod((m.proc + "/net/ipv4/ip_forward").c_str(), 0444));
+	ASSERT_EQ(Err::ok, m.forwarding.enable(false, m.state, m.error));
+	ASSERT_TRUE("1" == m.state.get("network", "ipv4_forward_old").value_or(""));
+	ASSERT_EQ(Err::ok, m.forwarding.restore("ipv4_forward_old", "1", m.error));
+	ASSERT_EQ(Err::io, m.forwarding.restore("ipv4_forward_old", "0", m.error)); // a real change
+}
+
 TEST(other_forward_drops_are_reported)
 {
 	Machine m;

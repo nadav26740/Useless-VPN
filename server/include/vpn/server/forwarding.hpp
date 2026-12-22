@@ -3,7 +3,8 @@
  * @brief IP forwarding on and back (SRD/docs/11-server-os-integration.md §1, §3, §5).
  *
  * The old value is recorded in the state file before the setting changes: `ipv4_forward_old`, and
- * `ipv6_forward_old` only when IPv6 forwarding was changed.
+ * `ipv6_forward_old` only with IPv6. A setting that already has the wanted value is not written: in
+ * a container /proc/sys may be read-only, and the container's own setup turned forwarding on.
  */
 #ifndef VPN_SERVER_FORWARDING_HPP
 #define VPN_SERVER_FORWARDING_HPP
@@ -49,6 +50,9 @@ public:
 private:
 	Err enable_one(std::string_view name, std::string_view key, os::StateFile& state,
 	               std::string& error);
+
+	/** @brief Writes a value, unless the setting has it already. @return Err::ok or Err::io. */
+	Err set(std::string_view name, const std::string& value, std::string& error) const;
 
 	os::Sysctl sysctl_;
 };

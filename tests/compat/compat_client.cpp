@@ -94,7 +94,27 @@ client::NetTimings short_timings()
 	return timings;
 }
 
-/** @return An ICMP echo request to the server's tunnel address. */
+/** @brief Writes the Internet checksum (RFC 1071) of [from, to) at offset `at`, which holds 0. */
+void add_checksum(Bytes& packet, std::size_t from, std::size_t to, std::size_t at)
+{
+	std::uint32_t sum = 0;
+
+	for (std::size_t i = from; to > i; i += 2) // both parts have an even size
+	{
+		sum += (std::uint32_t{ packet[i] } << 8) | packet[i + 1];
+	}
+	while (0xFFFF < sum)
+	{
+		sum = (sum & 0xFFFF) + (sum >> 16);
+	}
+	packet[at] = static_cast<std::uint8_t>(~sum >> 8);
+	packet[at + 1] = static_cast<std::uint8_t>(~sum);
+}
+
+/**
+ * @return An ICMP echo request to the server's tunnel address. The checksums matter only to a real
+ *         kernel (tests/docker): the server's --no-tun mode answers without looking at them.
+ */
 Bytes echo_request(const TunConfig::Ip4& source, std::uint8_t sequence)
 {
 	Bytes packet(IP4_HEADER + 16, 0);
@@ -107,6 +127,8 @@ Bytes echo_request(const TunConfig::Ip4& source, std::uint8_t sequence)
 	std::ranges::copy(SERVER_TUN_IP, packet.begin() + 16);
 	packet[IP4_HEADER] = ICMP_ECHO_REQUEST;
 	packet[IP4_HEADER + 7] = sequence;
+	add_checksum(packet, 0, IP4_HEADER, 10);
+	add_checksum(packet, IP4_HEADER, packet.size(), IP4_HEADER + 2);
 	return packet;
 }
 
