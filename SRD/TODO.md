@@ -84,7 +84,7 @@ The desktop GUI ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI
 
 ## Stage 10: CI and releases
 - [ ] 41 GitHub Actions (`08` §6): `ci.yml` (g++ and clang Debug builds and tests, root and end-to-end tests, clang-tidy, Release build, Docker image build), `fuzz.yml` (60 s per libFuzzer target) on every push and pull request; `release.yml` on a `v*` tag (GitHub Release with the binaries tarball, server image to ghcr.io). Done once every job has passed on GitHub once. Clang found two `-Werror` problems in test code that g++ misses; fixed. On GitHub, clang-tidy 18 and g++ 13 found two more (a clang 18 analyzer false positive on a captured structured binding in `LineServer::broadcast`, a g++ 13 `-Warray-bounds` false positive in `test_echo_tun.cpp`); fixed. 2026-12-18: every job of `ci.yml` and `fuzz.yml` passed on `3b13da9` (root and end-to-end tests included). Open: `release.yml` has not run yet, it needs the first `v*` tag
-- [ ] 47 Server image for ARM64 too (`08` §6): `release.yml` builds and tests amd64 and arm64 on their own runners and publishes both under one tag, `ci.yml` tests both. Done once the arm64 job of `ci.yml` has passed on GitHub; `publish-image` runs first at the next `v*` tag
+- [x] 47 Server image for ARM64 too (`08` §6): `release.yml` builds and tests amd64 and arm64 on their own runners and publishes both under one tag, `ci.yml` tests both. Done once the arm64 job of `ci.yml` has passed on GitHub; `publish-image` runs first at the next `v*` tag
 - [ ] 48 A push runs only the CI jobs that its changes can affect, a pull request all of them (`08` §6): `.github/scripts/select-jobs.sh` and its test. Done once a push on GitHub has skipped jobs as expected
 
 ## GUI (separate repo)
