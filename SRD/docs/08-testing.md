@@ -182,7 +182,7 @@ A pull request always runs every job. A push runs only the jobs that its changes
 | | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |
 | | `release-build` | Release build, warnings are errors, and `ctest` |
 | | `docker` (amd64 and arm64) | Builds the server image and the one of v0.5.0 without pushing them, then runs `tests/docker/run.sh` (§3b). Each CPU has its own runner (`ubuntu-24.04`, `ubuntu-24.04-arm`), so nothing is emulated |
-| `fuzz.yml` | `fuzz` | Each libFuzzer target for 60 s from its corpus (clang, ASan, UBSan). A crash fails the job and keeps its input as an artifact |
+| `fuzz.yml` | `fuzz` | Each libFuzzer target for 60 s from its corpus (clang, ASan, UBSan), one target per CPU core at a time. A crash fails the job and keeps its input as an artifact |
 
 Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image is built for amd64 and arm64, each on a runner with that CPU, without any cache, so that it has the latest Ubuntu packages, and tested with `tests/docker/run.sh`. Each one is pushed without a tag. Only when both have passed does the job `publish-image` put them under one tag, `ghcr.io/nadav26740/useless-vpn` `<version>` and `latest`, so that `docker pull` takes the one for its CPU. The same images, saved with `docker save` as `useless-vpn-server-v<version>-docker-<arch>.tar.gz`, go on the GitHub Release with their SHA-256 sums.
 

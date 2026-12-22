@@ -58,22 +58,31 @@ jobs:
           cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DVPN_FUZZ=ON \
                 -DVPN_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/fuzz -j "$(nproc)"
-      - name: Fuzz
+      - name: Fuzz (one target per CPU core at a time)
+        shell: bash
         env:
           SECONDS_PER_TARGET: "60"
         run: |
-          mkdir -p crashes
+          mkdir -p crashes logs
+          fuzz_one() {
+            mkdir -p "build/fuzz/work/$1"
+            "build/fuzz/tests/fuzz/fuzz_$1" -max_total_time="$SECONDS_PER_TARGET" \
+              -artifact_prefix="crashes/$1-" "build/fuzz/work/$1" "tests/fuzz/corpus/$1" \
+              > "logs/$1" 2>&1 && touch "logs/$1.passed"
+            echo "$1 finished"
+          }
+          export -f fuzz_one
+          ls tests/fuzz/corpus | xargs -P "$(nproc)" -I{} bash -c 'fuzz_one "$1"' _ {}
           failed=0
           for corpus in tests/fuzz/corpus/*/; do
             name=$(basename "$corpus")
-            mkdir -p "build/fuzz/work/$name"
             echo "::group::$name"
-            if ! "build/fuzz/tests/fuzz/fuzz_$name" -max_total_time="$SECONDS_PER_TARGET" \
-                 -artifact_prefix="crashes/$name-" "build/fuzz/work/$name" "$corpus"; then
+            cat "logs/$name"
+            echo "::endgroup::"
+            if [ ! -e "logs/$name.passed" ]; then
               echo "::error::fuzz_$name failed, its input is in the crashes artifact"
               failed=1
             fi
-            echo "::endgroup::"
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
