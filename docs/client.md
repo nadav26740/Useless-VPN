@@ -198,10 +198,10 @@ You can also set up a client yourself and let the admin add your key.
 If `known_hosts` has a different key for the server's IP, the client refuses to connect and exits with code 1:
 
 ```
-fatal: HOST KEY CHANGED: the server's key differs from known_hosts
+fatal: HOST KEY CHANGED for 203.0.113.10: known SHA256:..., presented SHA256:...
 ```
 
-This is what an attacker in the middle looks like. Ask the admin if the server's key really changed. If it did, delete that IP's line from `known_hosts` by hand, or import a new bundle with `--force`. There is no flag to skip the check.
+This is what an attacker in the middle looks like. Ask the admin if the server's key really changed, and compare the `presented` fingerprint with the one they give you. If it did, delete that IP's line from `known_hosts` by hand, or import a new bundle with `--force`. There is no flag to skip the check.
 
 ## 8. What the client changes on the host
 
