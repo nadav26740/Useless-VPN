@@ -76,7 +76,7 @@ All of these are text files, one entry per line. Lines starting with `#` are ign
 
 **Fingerprint** shown to users: `SHA256:` + base64 (no padding) of `SHA256(server_pub)`, the same style as OpenSSH.
 
-**Host-key check (main thread):**
+**Host-key check** (on the network thread during the TLS handshake, `03` §1; main asks the user and saves the key):
 
 | Situation | Action |
 |---|---|
@@ -194,4 +194,4 @@ Events from `watch`:
 vpn-client [-c <config_path>] [-v]      # -v forces logging.level=debug
 ```
 
-It runs in the foreground. Daemonizing is left to systemd (the TODO includes a unit file).
+It runs in the foreground. Daemonizing is left to systemd (`config/vpn-client.service`, `05` §8).

@@ -10,7 +10,7 @@ One main thread plus N **workers** (`server.workers`, default min(4, CPU cores),
 
 | Object | Thread |
 |---|---|
-| `ServerSupervisor`, signals, `AdminServer`, `UserManager`, `AuthorizedClients` (the file), `ServerSettings`, `ServerNetworkSetup`, `PrivilegeDropper` | main |
+| `ServerSupervisor`, signals, `AdminServer`, `UserManager`, `AuthorizedClients` (the file), `ServerSettings`, `ServerNetworkSetup`, the privilege drop | main |
 | One `ServerEngine` per worker: `Acceptor`, its `ServerSession`s, `TunRouter`, `ClientReceiver`, `ServerSender`, `Sweeper`, `BufferPool`, and a snapshot of the authorized keys | that worker |
 | `SessionRegistry` (with `AddressPool`, leases and `RateLimiter`) | shared, one mutex |
 | `HandoverQueue`, one per worker | shared, one mutex each |
@@ -21,6 +21,7 @@ One main thread plus N **workers** (`server.workers`, default min(4, CPU cores),
 
 **Sockets and TUN queues.** Each worker has a TCP listener, a UDP socket and a `vpns0` queue (`IFF_MULTI_QUEUE`). The TCP and UDP sockets of all workers share their ports with `SO_REUSEPORT`.
 - **Main creates all of them as root, in worker order,** before the privilege drop, and hands each worker its file descriptors. The order matters because the UDP filter picks a socket by its bind order, and the sockets must have the same owner.
+- The UDP sockets have 4 MiB send and receive buffers (`os::set_udp_buffers`, as on the client, `03` §3). If the kernel gives less, the server logs a warning.
 - The UDP sockets get a classic BPF filter (`SO_ATTACH_REUSEPORT_CBPF`) that returns the worker byte of `session_id` (offset 2 of the UDP payload).
 
 **Single instance.** The server takes an exclusive `flock` on the state file's lock file before crash recovery, and creates the first `vpns0` queue with `IFF_TUN_EXCL`. Otherwise `SO_REUSEPORT` would let a second server share the ports silently.
@@ -32,13 +33,14 @@ One `Bridge` per worker connects it to main.
 | Command (main → worker) | Effect |
 |---|---|
 | SET_AUTHORIZED | Sent to every worker. Replace the key snapshot. Live sessions whose key is gone get `ERROR REVOKED` (request_id 0) + `CLOSE` |
-| KICK | Sent to the worker that `SessionRegistry` names as owner. `ERROR REVOKED` + `CLOSE`. The key stays authorized |
+| END_SESSION | Sent to the worker that owns the session. For `kick`: `ERROR REVOKED` + `CLOSE`, and the key stays authorized. For a session that was replaced on another worker: `CLOSE NORMAL` |
 | QUERY_STATUS, QUERY_SESSIONS | Sent to every worker. Main combines all replies before it answers the admin client |
 | STOP | `CLOSE SHUTDOWN` to every session, then release all handles and stop the loop |
 
 | Event (worker → main) | Main thread action |
 |---|---|
 | SESSION_UP, SESSION_DOWN | Log `info` |
+| REPLACED | A key logged in on this worker while its old session lives on another one (§3 step 4): send that worker END_SESSION |
 | STATUS_RESULT, SESSIONS_RESULT | Combine, then reply to the admin client |
 | FATAL | Terminate (e.g. a `vpns0` read error) |
 | STOPPED | Continue termination |
@@ -110,7 +112,7 @@ When a session ends, it calls `SessionRegistry::release(slot, generation)`. An o
 2. Load `server.conf`, the host key (0600) and authorized_clients. Any error means exit 1.
 3. Take the instance lock, then run crash recovery (`11` §5).
 4. `ServerNetworkSetup::setup` (`11` §1), then create every socket and TUN queue (§1), and bind the admin socket.
-5. `PrivilegeDropper::drop_to(process.user)`. This comes **before any other thread exists**.
+5. `os::drop_privileges(process.user)`. This comes **before any other thread exists**.
 6. Start the workers, then the admin socket.
 
 **Termination** (SIGINT, SIGTERM, `shutdown`; runs once)

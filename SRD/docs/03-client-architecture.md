@@ -16,8 +16,8 @@ There are two threads, and each has its own `uv_loop_t`. **A libuv handle is use
 | `NetworkSetup` (tun0, routes, DNS, IPv6, kill switch, state file) | main | Owns the tun0 fd and lends it to the network thread. The state file is the shared `StateFile` from `vpn_os` |
 | `BackoffPolicy` + `uv_timer_t` | main | |
 | `KnownHostsStore` | main | Main reads it for CONNECT and writes it after an accepted prompt. The network thread only gets a copy of one entry |
-| `NetEngine`, `SessionEstablisher`, `Session` | network | |
-| `TransportManager`, `TcpTransport`, `UdpTransport` | network | |
+| `NetEngine`, `Session` | network | |
+| `TcpTransport`, `UdpTransport` | network | Owned by the `Session`. `Sender` and `ControlModule` know which one carries the data |
 | `OutgoingModule` (`uv_poll_t` on the tun0 fd) | network | Reads and writes tun0 |
 | `IncomingModule`, `ControlModule`, `Sender` | network | |
 | `BufferPool`, `PacketCodec`, `SessionKeys` | network | Single-threaded: no locks, and a plain (non-atomic) packet counter |
@@ -59,9 +59,9 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 
 ## 3. Network-thread modules
 
-- **SessionEstablisher:** an async state machine: `TCP_CONNECT → TLS → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG or WELCOME.
-  - TUNCFG_WAIT waits for TUN_CONFIG in version 2 and for WELCOME in version 3 (`02` §4.6). In version 3 HELLO goes out in the same write as the end of the TLS handshake, and WELCOME is checked against it. A wrong or missing answer means CONNECTION_LOST.
-- **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes to `Sender.send_data_batch`. A read error other than EAGAIN or EINTR means FATAL. It also writes the server's packets to tun0 (dropped on EAGAIN).
+- **Session, connecting:** an async state machine, the `Session`'s phases: `tcp_connect → tls → tun_config_wait → transport_select → running`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG or WELCOME.
+  - `tun_config_wait` waits for TUN_CONFIG in version 2 and for WELCOME in version 3 (`02` §4.6). In version 3 HELLO goes out in the same write as the end of the TLS handshake, and WELCOME is checked against it. A wrong or missing answer means CONNECTION_LOST.
+- **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes out with one `Sender::flush`. A read error other than EAGAIN or EINTR means FATAL. It also writes the server's packets to tun0 (dropped on EAGAIN).
   - The reads and writes are the shared `TunReader` and `TunWriter` (`vpn/os/tun_io.hpp`), which the server's workers use too.
   - **With TUN offloads** (decision C14, START_DATA says whether tun0 has them): every read and write starts with a virtio-net header. A read of up to 64 KB is cut into segments, and the burst ends after about `IO_BATCH` segments. TCP segments or UDP datagrams from the server that continue one another are joined into one write. The joined packet is written before any packet that doesn't continue it, after each UDP read burst and after each TCP read (`Session::flush_tun`), so packets keep their order. The rules are the server's (`09` §5): checksums are checked before joining, and if the kernel refuses a joined write, its segments go one by one and joining stops.
 - **Sender:** the only writer to the sockets.
@@ -69,6 +69,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
   - Data in UDP mode: the batch is sent with one `sendmmsg`. Datagrams that aren't sent (EAGAIN) are dropped. With UDP offloads (decision C15) datagrams of the same size in a row go as one `UDP_SEGMENT` message (`os::UdpSender`, `vpn/os/udp_io.hpp`).
   - Control frames: always `uv_write` on TCP, never dropped. UDP_PROBE is the exception: it goes over UDP.
   - A write error means CONNECTION_LOST.
+- **UdpTransport:** one connected UDP socket per session. Its send and receive buffers are 4 MiB (`os::set_udp_buffers`, `UDP_SOCKET_BUFFER`): `SO_SNDBUFFORCE` and `SO_RCVBUFFORCE`, or without `CAP_NET_ADMIN` `SO_SNDBUF` and `SO_RCVBUF`, which the kernel caps at `net.core.wmem_max` and `rmem_max`. The kernel's default of about 208 KB holds fewer than 100 full datagrams, and a link with real delay needs more: the burst is dropped, and the tunnelled TCP slows down.
 - **IncomingModule:** TCP bytes go through TLS to `TcpFramer`, which yields frames. UDP is read with `uv_poll` and `recvmmsg` into pool buffers (`os::UdpReceiver`). With `UDP_GRO` (C15) a read is up to 64 KB of datagrams of the same size, cut into pool buffers, and the burst-done handler also runs after every 64 of them. Each datagram is checked for the session_id and opened in place (`02` §5). Tunnel data then goes to `OutgoingModule.write` and control to `ControlModule.handle`.
   - Bad UDP is dropped silently when `udp_silent_drop` is on.
   - A TLS error triggers CONNECTION_LOST.
@@ -94,7 +95,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 ### 4.2 Connect → Running
 1. For an unknown server, the network thread posts FINGERPRINT_REQUEST, and main prompts and connects again.
 2. The network thread posts SESSION_ESTABLISHED. The state becomes NETWORK_SETUP.
-3. Main runs `NetworkSetup.setup(settings, tun_config)`. If tun0 is already up (the kill switch kept it), it calls `update_address` when the IP changed.
+3. Main runs `NetworkSetup.setup(settings, tun_config)`. If tun0 is already up (the kill switch kept it), `setup` only updates the addresses and routes that changed.
 4. Main sends START_DATA. The state becomes RUNNING, the backoff resets and `EVENT state RUNNING` is broadcast.
 
 ### 4.3 Settings change (main + network)
@@ -110,7 +111,7 @@ On CONNECTION_LOST, if the client isn't already reconnecting or terminating:
 1. The state becomes RECONNECTING.
 2. Main sends STOP(send_close = false) and waits for STOPPED.
 3. Kill switch off: tear down tun0, routes, DNS and IPv6, and remove the state file. Kill switch on: keep everything.
-4. Arm the backoff timer with `BackoffPolicy.next_delay()`. When it fires, send CONNECT.
+4. Arm the backoff timer with `BackoffPolicy::next_delay_ms()`. When it fires, send CONNECT.
 
 ### 4.5 Termination (main, runs once)
 1. The state becomes TERMINATING.

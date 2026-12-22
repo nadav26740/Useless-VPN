@@ -25,7 +25,7 @@ classDiagram
 
     class ISessionEvents {
         <<interface>>
-        +established(TunConfig config, DataTransport transport)* void
+        +established(TunConfig config, DataTransport transport, PeerInfo server)* void
         +setting_result(applied, reason)* void
         +transport_changed(DataTransport transport, reason)* void
         +fingerprint(server_ip, key)* void
@@ -61,7 +61,7 @@ classDiagram
         -PeerInfo server
         -Hello hello
         +start(settings, seed, host_key) Err
-        +start_data(tun_fd) Err
+        +start_data(tun_fd, tun_offload) Err
         +set_udp(on) Err
         +set_rekey_interval(seconds) void
         +set_silent_drop(on) void
@@ -70,7 +70,7 @@ classDiagram
         +transport() DataTransport
         +counters() PacketCounters
     }
-    note for Session "One TCP connection and its TLS session. The first phases are the SessionEstablisher of 03 §3, each with a 10 s timeout. Unknown host key: fingerprint(). Changed key or AUTH_FAILED: fatal(). Anything else: lost(). Version 3 sends HELLO when TLS is up. On TUN_CONFIG or WELCOME it derives the UDP keys once"
+    note for Session "One TCP connection and its TLS session. The connecting phases (03 §3) have a 10 s timeout each. Unknown host key: fingerprint(). Changed key or AUTH_FAILED: fatal(). Anything else: lost(). Version 3 sends HELLO when TLS is up. On TUN_CONFIG or WELCOME it derives the UDP keys once"
     Session --> Phase
     Session --> ISessionEvents
     Session ..|> IControlOutput
@@ -84,25 +84,50 @@ classDiagram
     }
     note for TcpTransport "uv_tcp. close() shuts down after the queued writes, with a linger timeout"
     class UdpTransport {
-        +open(server, on_received) Err
+        +open(server, on_received, on_burst_done, offload) Err
         +queue(BufferPtr datagram) void
         +flush() void
         +close() void
         +is_open() bool
     }
-    note for UdpTransport "Connected UDP socket, uv_poll + recvmmsg, sendmmsg per flush. Opened once per session: keys and counters survive UDP off and on"
+    note for UdpTransport "Connected UDP socket, 4 MiB buffers, uv_poll. UdpReceiver reads and UdpSender sends once per flush. Opened once per session: keys and counters survive UDP off and on"
 
     class OutgoingModule {
         -HandlePtr~uv_poll_t~ poll
         -int tun_fd
-        +start(tun_fd, on_packet, on_burst_done, on_fatal) Err
+        +start(tun_fd, on_packet, on_burst_done, on_fatal, tun_offload) Err
         +write(packet) Err
+        +flush() Err
         +stop() void
         +started() bool
         +written() uint64
         +dropped() uint64
     }
-    note for OutgoingModule "Reads tun0 up to 64 packets per burst into pool buffers. write(): EAGAIN drops, other errors are fatal"
+    note for OutgoingModule "Reads tun0 up to 64 packets per burst into pool buffers. write(): EAGAIN drops, other errors are fatal. flush() writes what TunWriter still joins"
+
+    class TunReader {
+        <<shared vpn_os>>
+        +read_burst(fd) Err
+    }
+    class TunWriter {
+        <<shared vpn_os>>
+        +write(fd, packet) Err
+        +flush(fd) Err
+        +coalescing() bool
+    }
+    note for TunReader "tun_io.hpp. With offloads: virtio-net header, reads of up to 64 KB cut by GsoSplitter"
+    note for TunWriter "tun_io.hpp. With offloads: Coalescer joins packets until flush()"
+    class UdpSender {
+        <<shared vpn_os>>
+        +send(fd, datagrams) size_t
+        +gso() bool
+    }
+    class UdpReceiver {
+        <<shared vpn_os>>
+        +read_burst(fd) size_t
+    }
+    note for UdpSender "udp_io.hpp: sendmmsg, runs of one size as one UDP_SEGMENT message"
+    note for UdpReceiver "udp_io.hpp: recvmmsg, UDP_GRO reads cut into pool buffers"
 
     class IIncomingSink {
         <<interface>>
@@ -115,6 +140,7 @@ classDiagram
     class IncomingModule {
         -TcpFramer framer
         -uint32 session_id
+        +set_version(Version version) void
         +set_session_id(session_id) void
         +read_frames() void
         +on_datagram(PacketBuffer datagram, now_ms) bool
@@ -201,6 +227,10 @@ classDiagram
     }
 
     NetEngine *-- Session
+    OutgoingModule *-- TunReader
+    OutgoingModule *-- TunWriter
+    UdpTransport *-- UdpSender
+    UdpTransport *-- UdpReceiver
     NetEngine --> NetTimings
     Session *-- TcpTransport
     Session *-- UdpTransport

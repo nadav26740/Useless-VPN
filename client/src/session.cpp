@@ -1,5 +1,6 @@
 #include "vpn/client/session.hpp"
 
+#include "vpn/client/known_hosts.hpp"
 #include "vpn/version.hpp"
 
 #include <cstring>
@@ -69,6 +70,7 @@ Err Session::start(const Settings& settings, const crypto::SecretKey& seed,
                    const std::optional<crypto::PublicKey>& host_key)
 {
 	settings_ = settings;
+	known_key_ = host_key;
 	tls_context_ =
 	    TlsContext::create(TlsRole::client, seed, { .post_quantum = settings.post_quantum });
 	if (nullptr != tls_context_)
@@ -193,7 +195,7 @@ void Session::continue_handshake() noexcept
 		return;
 	}
 	case TlsState::host_key_changed:
-		fail("HOST KEY CHANGED: the server's key differs from known_hosts");
+		fail_changed_key();
 		return;
 	default:
 		try
@@ -635,6 +637,25 @@ void Session::fail(std::string_view reason) noexcept
 	{
 		logger_.error("a fatal error could not be reported");
 	}
+}
+
+void Session::fail_changed_key() noexcept
+{
+	const std::optional<crypto::PublicKey> offered = tls_->offered_host_key();
+
+	try
+	{
+		if (known_key_ && offered)
+		{
+			fail(host_key_changed_text(settings_.server_ip, *known_key_, *offered));
+			return;
+		}
+	}
+	catch (...)
+	{
+		logger_.error("the changed host key could not be described");
+	}
+	fail("HOST KEY CHANGED");
 }
 
 Session::Phase Session::phase() const noexcept

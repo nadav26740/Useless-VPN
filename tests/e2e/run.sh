@@ -116,7 +116,8 @@ server_conf IPV6=false DNS=$DNS_SERVER
 start_server
 need "the client stops by itself" client_exit alice 60
 check "exit code 1" same "$RC" 1
-check "it says HOST KEY CHANGED" logged alice "HOST KEY CHANGED"
+check "it says HOST KEY CHANGED, with the known key" logged alice "HOST KEY CHANGED for 10.99.0.1: known SHA256:"
+check "and the key that the server presented" logged alice ", presented SHA256:"
 check "routes, firewall and resolv.conf are as before" restored alice
 
 section "a client without a bundle, resolv.conf is a link, no IPv6 in the tunnel"

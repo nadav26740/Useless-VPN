@@ -11,7 +11,7 @@ Start every investigation with debug logging. Run the program in the foreground 
 It couldn't reach the socket, or the command line is wrong.
 
 - Is the program running? `systemctl status vpn-client` or `vpn-server`.
-- Did you use `sudo`? The sockets are root-only (the server's belongs to `process.user`).
+- Did you use `sudo`? The sockets are root-only by default (the server's belongs to `process.user`). `paths.control_socket_group` in `client.conf` opens the client's to a group.
 - Does the program use another socket path? Pass it with `-s`, as in `paths.control_socket` or `paths.admin_socket`.
 
 Exit code 1 means the program answered and refused the command. The message after `ERR` says why.
@@ -30,6 +30,8 @@ It exits with code 1 and logs the reason. Common causes:
 | the host key | the file is missing, not 0600, or not owned by root |
 | binding a port | another program uses the port (a web server on 443?). Pick another `tcp_port` |
 | `vpns0` | another `vpn-server` is already running |
+| `post_quantum = required needs OpenSSL 3.5 or later` | this machine's OpenSSL has no ML-KEM: use `optional`, or a system with OpenSSL 3.5 |
+| `can't write /proc/sys/net/ipv4/ip_forward` | in a container: add `--sysctl net.ipv4.ip_forward=1` to `docker run` ([Docker](docker.md#3-run-it)) |
 
 ## The client doesn't connect
 
@@ -44,12 +46,15 @@ It exits with code 1 and logs the reason. Common causes:
    If not, look at the server's firewall and at `server.ip` and `server.tcp_port` in `client.conf`.
 2. Check the server's log for the client's IP. If it shows nothing, the packets don't arrive.
 3. Too many logins from one IP in 10 seconds are refused (`limits.handshakes_per_ip`). Wait a moment.
+4. `the TLS handshake failed` with `post_quantum = required` on one side: the other side has no OpenSSL 3.5, or has `post_quantum = off`. Use `optional`, or upgrade it.
+5. The login hangs until it times out, although the TCP port answers. The first message is larger with post-quantum key exchange, and some old routers can't handle that. Set `tunnel.post_quantum = off` in `client.conf` and restart the client.
 
 The client exits with code 1 instead of retrying when:
 
 - **Login refused.** The user's key isn't in `authorized_clients` (deleted, or never added), or `client_key` doesn't match it. Ask the admin to check `vpnserverctl list_users`.
 - **`HOST KEY CHANGED`.** See [If the server's key changes](client.md#if-the-servers-key-changes).
 - **`client_key` permissions.** It must be mode 0600 and owned by root.
+- **`post_quantum = required` without OpenSSL 3.5** on the client itself.
 - **No default route.** The client needs one to route to the server. Connect to a network first.
 
 ## Connected, but no internet
@@ -68,6 +73,18 @@ The client tries UDP when `tunnel.udp_enabled` is true, and stays on TCP if UDP 
 - Open `udp_port` in the server's firewall.
 - If the server has several IPv4 addresses and `listen = 0.0.0.0`, UDP replies may leave from the wrong address. Set `listen` to the address clients use.
 - Some networks block UDP. TCP is the fallback for that.
+
+## The UDP tunnel is slow
+
+On a fast local link UDP and TCP are about equally fast. On one real internet link (home to AWS EC2) downloads over UDP reached about 120 Mbit/s and over TCP about 700. The cause isn't known yet (stage 8 in [`SRD/TODO.md`](../SRD/TODO.md)).
+
+- Compare both: `sudo vpnctl set tunnel.udp_enabled false`, run the same download again, then set it back to `true`. If TCP is much faster for you, leave UDP off.
+- Use version 0.9.6 or later on both sides. Version 0.5.0 has small UDP socket buffers, drops bursts, and can be far slower still.
+- Look in the server's log for `the UDP sockets have buffers under ... bytes`. The kernel then gave it less than it asked for, and bursts may be dropped. Raise `net.core.rmem_max` and `net.core.wmem_max` on that host.
+
+## An older version doesn't start after going back to it
+
+Version 0.5.0 refuses a config key it doesn't know. Remove the `post_quantum` line from `client.conf` or `server.conf` before you go back.
 
 ## The client crashed and my network is broken
 
@@ -105,4 +122,4 @@ It restores the forwarding sysctls and removes the NAT table, using `/var/lib/vp
 
 ## Reporting a bug
 
-Include the commit, your distribution, the command you ran and the `-v` log of both sides. Report security problems privately, as [`SECURITY.md`](../SECURITY.md) explains.
+Include the version or commit, your distribution, the command you ran and the `-v` log of both sides. Report security problems privately, as [`SECURITY.md`](../SECURITY.md) explains.

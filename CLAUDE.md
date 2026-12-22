@@ -9,7 +9,7 @@ A Linux VPN in C++20, called useless-vpn. It has:
 - a server (`vpn-server`) and its admin tool (`vpnserverctl`)
 - shared static libraries: `vpn_common` (protocol, crypto, TLS, codecs), `vpn_loop` (libuv wrappers, thread Bridge, LineServer) and `vpn_os` (TUN, netlink, nftables, sysctl, StateFile)
 
-The GUI is deferred. The old C11 code is on `main` up to commit `3e1ec55`.
+The GUI is in its own repo, [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI), and uses `vpnctl --format=json`. The old C11 code is on `main` up to commit `3e1ec55`.
 
 ## Where things are
 
@@ -23,7 +23,7 @@ The GUI is deferred. The old C11 code is on `main` up to commit `3e1ec55`.
 2. `SRD/docs/01-decisions.md`: decisions already made with the owner. Don't change them silently.
 3. `SRD/docs/03`, `04`, `05`: how the client works. `SRD/docs/09`, `10`, `11`: how the server works.
 4. `SRD/docs/06-build-and-conventions.md`: layout, CMake, C++ rules.
-5. `SRD/docs/07-test-server.md` (server test mode), `SRD/docs/08-testing.md` (test plan).
+5. `SRD/docs/07-test-server.md` (server test mode), `SRD/docs/08-testing.md` (test plan, CI and releases), `SRD/docs/12-performance.md` (measurements), `SRD/docs/13-threat-model.md` (security goals and limits).
 
 The diagrams (`*.mermaid`) describe the C++ version. Classes marked `<<planned, unit N>>` come with that unit. `client/client-flow.mermaid` is an older draft kept by the owner. Ignore it.
 

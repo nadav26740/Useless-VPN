@@ -1,6 +1,6 @@
 # Install
 
-useless-vpn runs on Linux only. You build it from source with CMake.
+useless-vpn runs on Linux only. You build it from source with CMake, or use the prebuilt files of a release (section 2). For the server there is also a [Docker image](docker.md).
 
 ## 1. Prerequisites
 
@@ -46,13 +46,15 @@ for p in libuv openssl libmnl libnftables; do echo -n "$p: "; pkg-config --modve
 
 If one is missing, `cmake` stops at configure time with `Package '<name>' not found`.
 
+Post-quantum key exchange needs OpenSSL 3.5 or later on both the client and the server, when they run and not when they are built. Ubuntu 24.04 has 3.0 and Ubuntu 26.04 has 3.5; check yours with `openssl version`. With an older one everything else works, and logins use X25519.
+
 The kernel needs the TUN driver (`/dev/net/tun`) and nftables. Both are standard on current distributions.
 
 ## 2. Build
 
-Every version tag also gets a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) with the installed files for Ubuntu 24.04 x86_64 (`useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz`, built in Release). It needs the runtime libraries (`sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`); unpack it and copy its `usr/` tree to `/`. On any other system, build from source:
+Every version tag also gets a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) with the installed files for Ubuntu 24.04 x86_64 (`useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz`, built in Release). It needs the runtime libraries (`sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`); unpack it and copy its `usr/` tree to `/`.
 
-For use, build in Release mode:
+On any other system, build from source, in Release mode:
 
 ```sh
 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
@@ -78,9 +80,10 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-The unit tests need no root (a few skip themselves without it). The end-to-end tests need root, `python3` and a build in `build`. They run in temporary network namespaces and don't change the host's network:
+The unit tests need no root (a few skip themselves without it). The root tests and the end-to-end tests need root, `python3` and a build in `build`. They run in temporary network namespaces and don't change the host's network:
 
 ```sh
+sudo ctest --test-dir build -L root --output-on-failure    # the unit tests that need root
 sudo tests/e2e/run.sh
 sudo tests/e2e/run_server.sh
 ```

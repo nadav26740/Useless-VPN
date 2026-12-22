@@ -60,11 +60,15 @@ What the optimizations changed (TODO units 29–32b):
 - UDP offloads on the TUN devices (31b): 64-byte UDP upload 332 → 608 Mbit/s, loss 47% → 2%.
 - UDP GSO and GRO on the tunnel's sockets (32b): UDP tunnel up 3 672 → 9 721 Mbit/s, CPU per Gbit/s 53–64% lower.
 
+**Version 0.9.6 against 0.5.0** (2026-12-22, `bench_data_path` and `load_clients`, builds of the same kind, alternating runs on one performance core): data over UDP and TCP within 0.5%, server CPU per packet the same. A login takes 3.85 ms at the median with X25519MLKEM768 and 3.10 ms with `post_quantum = off`. 0.5.0 took X25519MLKEM768 too when OpenSSL 3.5 was there, so its logins were as long. `netns_profile.sh` wasn't repeated.
+
+**A real link** (2026-12-17, client at home, server in Docker on EC2, download): TCP tunnel 700–750 Mbit/s, UDP tunnel about 120 Mbit/s with 4 MiB socket buffers on the client only, and about 4.5 Mbit/s with the kernel's default. `TODO.md` stage 8 has what is ruled out and what to check next.
+
 ## 4. Limits
 
 - **One session uses one core.** A session lives on one worker, and a single large transfer keeps that worker near 100% (§3). More workers help with more clients, not with one fast client.
 - **Small packets cost the most.** Each packet that isn't batched costs a system call on each side. Downloads of small datagrams are the weakest case (§3).
-- **Not measured:** many clients each moving a lot of data at once, clients on a real network with loss and delay, and machines other than this laptop.
+- **Not measured:** many clients each moving a lot of data at once, more than one client on a real network with loss and delay (§3 has one short test), and full tunnel throughput on ARM64.
 
 ## 5. Reproducing
 

@@ -173,7 +173,7 @@ On that machine, alice runs `sudo vpnctl import alice.bundle` ([Client guide](cl
 
 ```sh
 sudo vpnserverctl list_users    # every user, pinned address, online or not
-sudo vpnserverctl sessions      # connected users: tunnel IP, peer address, tcp or udp, traffic
+sudo vpnserverctl sessions      # connected users: tunnel IP, peer address, tcp or udp, traffic, version, key exchange
 sudo vpnserverctl status        # session count, uptime, packet counters
 ```
 
@@ -246,7 +246,7 @@ vpnserverctl [-s <socket_path>] create_user <name> | delete_user <name>
 | Command | Does |
 |---|---|
 | `status` | state, sessions, limit, logins in progress, uptime, packet counters |
-| `sessions` | one row per connected client |
+| `sessions` | one row per connected client: name, key fingerprint, tunnel addresses, peer address, transport, connected since, traffic, protocol version, the client's version (`none` for 0.5.0 and older) and `key_exchange` |
 | `list_users` | one row per user in `authorized_clients` |
 | `create_user <name>` | makes a key and a bundle, adds the user |
 | `delete_user <name>` | removes the user and ends their session |
@@ -261,7 +261,7 @@ vpnserverctl [-s <socket_path>] create_user <name> | delete_user <name>
 | Change | Undone on |
 |---|---|
 | creates the TUN device `vpns0` with the `.1` address of `subnet` | stop (the kernel removes it with the process) |
-| sets `net.ipv4.ip_forward=1`, and `net.ipv6.conf.all.forwarding=1` when `ipv6_enabled` is true | stop: the old values come back |
+| sets `net.ipv4.ip_forward=1`, and `net.ipv6.conf.all.forwarding=1` when `ipv6_enabled` is true. A value that is already right is left alone | stop: the old values come back |
 | adds the nftables table `inet useless_vpn_nat`: masquerade from `subnet` out of the egress interface, and forward rules between `vpns0` and the egress interface | stop |
 
 Each change is written to the state file before it's made. After a crash (`kill -9`, power loss), run:

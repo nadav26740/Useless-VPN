@@ -1,16 +1,19 @@
-// The client's main thread (SRD/docs/03-client-architecture.md §4) with a fake system and no server:
-// startup, the reconnect loop, the control socket and both ways to exit. The session itself is
-// tested over loopback in unit 18.
+// The client's main thread (SRD/docs/03-client-architecture.md §4) with a fake system and no VPN
+// server: startup, the reconnect loop, the question about a server's key, the control socket and
+// both ways to exit. The session itself is tested over loopback in test_net_engine.cpp.
 #include "test_main.hpp"
 #include "test_util.hpp"
 #include "vpn/client/supervisor.hpp"
 #include "vpn/keyfile.hpp"
 #include "vpn/line_proto.hpp"
+#include "vpn/tls_session.hpp"
 #include "vpn/unique_fd.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -39,14 +42,14 @@ public:
 
 		EXPECT_EQ(Err::ok, crypto::random_bytes(seed.span()));
 		EXPECT_EQ(Err::ok, keyfile::save_seed(dir_.file("client_key"), seed, false));
-		// A bound socket that never listens: every connect is refused at once.
+		// A bound socket that doesn't listen until a test wants it: every connect is refused at once.
 		sockaddr_in address{};
 		socklen_t size = sizeof(address);
 
 		address.sin_family = AF_INET;
 		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-		EXPECT_EQ(0, ::bind(closed_.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)));
-		EXPECT_EQ(0, ::getsockname(closed_.get(), reinterpret_cast<sockaddr*>(&address), &size));
+		EXPECT_EQ(0, ::bind(server_.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)));
+		EXPECT_EQ(0, ::getsockname(server_.get(), reinterpret_cast<sockaddr*>(&address), &size));
 		std::ofstream(config) << "[server]\nip = 127.0.0.1\ntcp_port = " << ntohs(address.sin_port)
 		                      << "\nudp_port = 52550\n"
 		                      << "[tunnel]\nudp_enabled = true\nkill_switch = false\n"
@@ -122,6 +125,19 @@ public:
 			lines.push_back(line);
 		}
 		return lines;
+	}
+
+	/** @brief Accepts one connection on the server's address. @return It, or an empty one after WAIT_MS. */
+	[[nodiscard]] UniqueFd accept() const
+	{
+		pollfd ready{ server_.get(), POLLIN, 0 };
+
+		(void)::listen(server_.get(), 1);
+		if (1 != ::poll(&ready, 1, WAIT_MS))
+		{
+			return UniqueFd();
+		}
+		return UniqueFd(::accept4(server_.get(), nullptr, nullptr, SOCK_CLOEXEC));
 	}
 
 	/** @brief Polls a condition for at most WAIT_MS. */
@@ -260,7 +276,7 @@ private:
 	};
 
 	const test::TempDir dir_;
-	UniqueFd closed_{ ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0) };
+	UniqueFd server_{ ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0) };
 	ClientPlatform platform_;
 	std::future<int> exit_;
 
@@ -268,13 +284,24 @@ public:
 	const std::string config = dir_.file("client.conf");
 	const std::string socket = dir_.file("run/control.sock");
 
-	/** @return The config file's text. */
 	/** @return A path in the client's folder. */
 	[[nodiscard]] std::string file(std::string_view name) const
 	{
 		return dir_.file(name);
 	}
 
+	/** @brief Adds a line to a section of the config, which may be there only once. */
+	void configure(std::string_view section, const std::string& line) const
+	{
+		std::string text = config_text();
+		const std::size_t at = text.find(section);
+
+		ASSERT_TRUE(std::string::npos != at);
+		text.insert(at + section.size(), "\n" + line);
+		std::ofstream(config) << text;
+	}
+
+	/** @return The config file's text. */
 	[[nodiscard]] std::string config_text() const
 	{
 		std::stringstream text;
@@ -283,6 +310,30 @@ public:
 		return text.str();
 	}
 };
+
+/** @brief Answers TLS on a connection until the client closes it, or for WAIT_MS. */
+void answer_tls(const UniqueFd& connection, const TlsContext& context)
+{
+	const std::unique_ptr<TlsSession> tls = TlsSession::create(context);
+	const timeval timeout{ WAIT_MS / 1000, 0 };
+	std::array<std::uint8_t, 16384> bytes{};
+
+	(void)::setsockopt(connection.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+	for (;;)
+	{
+		const ssize_t size = ::recv(connection.get(), bytes.data(), bytes.size(), 0);
+		std::vector<std::uint8_t> output;
+
+		if (nullptr == tls || 0 >= size)
+		{
+			return;
+		}
+		(void)tls->feed({ bytes.data(), static_cast<std::size_t>(size) });
+		(void)tls->handshake();
+		tls->take_output(output);
+		(void)::send(connection.get(), output.data(), output.size(), MSG_NOSIGNAL);
+	}
+}
 
 } // namespace
 
@@ -308,11 +359,49 @@ TEST(required_post_quantum_needs_ml_kem)
 	FileLogger logger;
 	ClientPlatform platform;
 
-	std::ofstream(client.config, std::ios::app) << "[tunnel]\npost_quantum = required\n";
+	client.configure("[tunnel]", "post_quantum = required");
 	platform.check_privileges = false;
 	Supervisor supervisor({ client.config, false }, platform, logger);
 
 	ASSERT_EQ(EXIT_FAILED, supervisor.run());
+}
+
+TEST(another_key_saved_during_the_question_is_not_replaced)
+{
+	const TunConfig::Ip4 address{ 127, 0, 0, 1 };
+	Client client;
+	KnownHostsStore store(client.file("known_hosts"));
+	crypto::SecretKey seed;
+	crypto::PublicKey offered{};
+	const std::string log = client.file("client.log");
+
+	// The question goes to the control socket when stdin is no terminal.
+	const UniqueFd null(::open("/dev/null", O_RDONLY | O_CLOEXEC));
+	ASSERT_EQ(STDIN_FILENO, ::dup2(null.get(), STDIN_FILENO));
+	client.configure("[logging]", "file = " + log);
+	ASSERT_EQ(Err::ok, crypto::random_bytes(seed.span()));
+	ASSERT_EQ(Err::ok, crypto::ed25519_public(seed, offered));
+	crypto::PublicKey other = offered;
+	other[0] ^= 1U;
+	const std::unique_ptr<TlsContext> context = TlsContext::create(TlsRole::server, seed);
+	ASSERT_TRUE(nullptr != context);
+
+	ASSERT_TRUE(client.start());
+	const UniqueFd connection = client.accept();
+	ASSERT_TRUE(static_cast<bool>(connection));
+	// The client has already looked: it knows no key for this server.
+	ASSERT_EQ(Err::ok, store.accept(address, other));
+	answer_tls(connection, *context);
+	ASSERT_TRUE(Client::wait_until(
+	    [&client] { return std::vector<std::string>{ "OK" } == client.ask("fingerprint accept"); }));
+	ASSERT_EQ(EXIT_FAILED, client.exit_code());
+
+	std::stringstream text;
+	text << std::ifstream(log).rdbuf();
+	EXPECT_TRUE(std::string::npos != text.str().find(host_key_changed_text(address, other, offered)));
+	std::optional<crypto::PublicKey> saved;
+	EXPECT_EQ(Err::ok, store.lookup(address, saved));
+	EXPECT_TRUE(saved && other == *saved);
 }
 
 TEST(without_a_server_it_reconnects)

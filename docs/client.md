@@ -40,7 +40,7 @@ sudo vpn-client -c /etc/vpnclient/client.conf -v
 pkexec /usr/local/bin/vpn-client -c /etc/vpnclient/client.conf -v
 ```
 
- Wait for a line like `session established over tcp`. All your IPv4 traffic now goes through the server.
+Wait for a line like `session established over tcp, protocol 3, ...`. All your IPv4 traffic now goes through the server.
 
 Stop with Ctrl+C or `sudo vpnctl disconnect`. The client then removes everything it changed and exits with code 0.
 
@@ -73,9 +73,20 @@ reconnects=0
 rx_bytes=1045210
 tx_bytes=98312
 since=2026-12-18T09:30:05Z
+protocol=3
+server_version=0.9.6
+key_exchange=x25519mlkem768
 ```
 
 The counters cover every session since the client started. `rx_bytes` and `tx_bytes` count the IP packets inside the tunnel, without the VPN's own framing and encryption. `since` is when the client last reached `RUNNING`, in UTC; it is `none` in every other state.
+
+The last three describe the current connection, and are `none` when there is none:
+
+| Field | Means |
+|---|---|
+| `protocol` | the protocol version both sides agreed on. `2` with a server of version 0.5.0 or older |
+| `server_version` | the server's version, as it says itself. `none` with protocol 2, which doesn't send it |
+| `key_exchange` | `x25519mlkem768`: recorded traffic stays secret from a later quantum computer. `x25519`: it doesn't (see `tunnel.post_quantum` in section 4) |
 
 | `state` | Means |
 |---|---|
@@ -187,11 +198,10 @@ You can also set up a client yourself and let the admin add your key.
 If `known_hosts` has a different key for the server's IP, the client refuses to connect and exits with code 1:
 
 ```
-known_hosts has another key for 203.0.113.10
-HOST KEY CHANGED: terminating
+fatal: HOST KEY CHANGED for 203.0.113.10: known SHA256:..., presented SHA256:...
 ```
 
-This is what an attacker in the middle looks like. Ask the admin if the server's key really changed. If it did, delete that IP's line from `known_hosts` by hand, or import a new bundle with `--force`. There is no flag to skip the check.
+This is what an attacker in the middle looks like. Ask the admin if the server's key really changed, and compare the `presented` fingerprint with the one they give you. If it did, delete that IP's line from `known_hosts` by hand, or import a new bundle with `--force`. There is no flag to skip the check.
 
 ## 8. What the client changes on the host
 

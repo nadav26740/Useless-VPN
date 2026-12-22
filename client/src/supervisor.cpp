@@ -378,10 +378,21 @@ void Supervisor::on_answer(const TunConfig::Ip4& server, const crypto::PublicKey
 		logger_.info("{} is now trusted", values::to_text(server));
 		connect();
 		return;
-	case Err::busy:
-		logger_.error("known_hosts has another key for {}", values::to_text(server));
+	case Err::busy: // known_hosts got another key while the question was open
+	{
+		std::optional<crypto::PublicKey> known;
+
+		if (Err::ok == known_hosts_->lookup(server, known) && known)
+		{
+			logger_.error("{}", host_key_changed_text(server, *known, key));
+		}
+		else
+		{
+			logger_.error("known_hosts has another key for {}", values::to_text(server));
+		}
 		terminate(EXIT_FAILED, "HOST KEY CHANGED", ctrl::Code::normal);
 		return;
+	}
 	default:
 		logger_.error("can't save {}", settings_.settings().known_hosts);
 		terminate(EXIT_FAILED, "known_hosts is unwritable", ctrl::Code::normal);

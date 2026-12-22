@@ -13,7 +13,7 @@ flowchart TD
 
     subgraph Connect["2. Connect (network thread, Session phases)"]
         C1["Main sends CONNECT: settings, key owner, known_hosts entry. Load client_key (0600, root).<br/>Phase tcp_connect: TCP to server_ip:tcp_port, 10 s"] --> C2{"Connected?"}
-        C2 -- Yes --> C3["Phase tls: TLS 1.3 handshake, ALPN offers useless-vpn/3 and /2, 10 s"]
+        C2 -- Yes --> C3["Phase tls: TLS 1.3 handshake, ALPN offers useless-vpn/3 and /2, key shares by post_quantum, 10 s"]
         C3 --> C5{"Verify callback: known_hosts entry passed with CONNECT?"}
         C5 -- Yes --> C17{"Server key matches it?"}
         C17 -- No --> C18("Post FATAL: HOST KEY CHANGED")
@@ -43,7 +43,7 @@ flowchart TD
         N0{"tun0 still up from the previous session (kill switch)?"}
         N0 -- No --> N1["Record each step in the state file before doing it"]
         N1 --> N2["Add route: server_ip via the original gateway"]
-        N2 --> N3["Create tun0 via /dev/net/tun, set the assigned IPv4 (+ IPv6) and MTU"]
+        N2 --> N3["Create tun0 via /dev/net/tun, with offloads if the kernel has them, set the assigned IPv4 (+ IPv6) and MTU"]
         N3 --> N4["Routes 0.0.0.0/1 and 128.0.0.0/1 via tun0, netlink"]
         N4 --> N5["DNS: own dns_servers, else the pushed list, else unchanged"]
         N5 --> N6["IPv6: ::/1 and 8000::/1 via tun0 if IPv6 assigned, else unreachable routes"]
@@ -58,7 +58,7 @@ flowchart TD
 
     subgraph Runtime["4. Runtime: modules on the network thread loop"]
         subgraph Out["OutgoingModule"]
-            O1["uv_poll: tun0 readable, read up to 64 packets until EAGAIN"] --> O2{"Read error?"}
+            O1["uv_poll: tun0 readable, read up to 64 packets until EAGAIN. With offloads: cut 64 KB reads into segments"] --> O2{"Read error?"}
             O2 -- Yes --> O9("Post FATAL: TUN error")
             O2 -- No --> O5["Hand each packet to Sender, flush after the burst"] --> O1
         end
@@ -74,7 +74,7 @@ flowchart TD
             S11 -- UDP --> S12{"Counter at the hard limit 2^28?"}
             S12 -- Yes --> S8
             S12 -- No --> S5["Seal in place: header flags, key_id, counter as AAD; session_id in front"]
-            S5 --> S6["Queue, one sendmmsg per flush, drop on EAGAIN"]
+            S5 --> S6["Queue, one sendmmsg per flush (GSO: runs of one size as one message), drop on EAGAIN"]
             S3 --> S7{"Write error?"}
             S6 --> S7
             S7 -- Yes --> S8("Post CONNECTION_LOST")
@@ -84,13 +84,13 @@ flowchart TD
             I1["TCP: uv_read, SSL_read, TcpFramer"] --> I2{"Frame valid?"}
             I1 -- "TLS error or EOF" --> I8("Post CONNECTION_LOST")
             I2 -- No --> I14["Send ERROR PROTOCOL_ERROR + CLOSE"] --> I8
-            I2 -- "Data frame" --> I11["Write packet to tun0, drop on EAGAIN"]
+            I2 -- "Data frame" --> I11["Write packet to tun0, drop on EAGAIN. With offloads: join segments that continue each other"]
             I2 -- "Control frame" --> I12{"Control message"}
             I12 -- "CLOSE, or ERROR with request_id 0" --> I8
             I12 -- "PONG, REKEY_ACK, UDP_REGISTER_ACK, ERROR with request_id" --> I13["ControlModule"]
             I12 -- "Unexpected" --> I14
 
-            U1["UDP: uv_poll, recvmmsg into pool buffers"] --> U2["session_id check, key by key_id, replay window check"]
+            U1["UDP: uv_poll, recvmmsg (with GRO) into pool buffers"] --> U2["session_id check, key by key_id, replay window check"]
             U2 --> U4["AES-256-GCM open in place"] --> U5{"Valid?"}
             U5 -- "No: drop (logged unless udp_silent_drop)" --> U1
             U5 -- Yes --> U9["Update replay window"] --> U10{"flags bit0?"}

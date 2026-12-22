@@ -168,6 +168,9 @@ private:
 	void end(bool send_close, ctrl::Code reason) noexcept;
 	void lose(std::string_view reason) noexcept;
 	void fail(std::string_view reason) noexcept;
+
+	/** @brief Ends with a fatal error that names the known and the offered host key. */
+	void fail_changed_key() noexcept;
 	[[nodiscard]] std::uint64_t now() const noexcept;
 
 	loop::EventLoop& loop_;
@@ -176,6 +179,7 @@ private:
 	NetTimings timings_;
 	ISessionEvents& events_;
 	Settings settings_;
+	std::optional<crypto::PublicKey> known_key_; /**< The known_hosts entry of the server. */
 	Phase phase_ = Phase::tcp_connect;
 	TcpTransport tcp_;
 	UdpTransport udp_;

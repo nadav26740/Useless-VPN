@@ -4,6 +4,8 @@ For a single connection that moves a lot of data, useless-vpn is now in WireGuar
 
 For many clients at once, see [`SRD/docs/12-performance.md`](../SRD/docs/12-performance.md): 100 clients on one server use about 110 KiB of server memory each and log in within a few milliseconds.
 
+These are numbers from one machine with no real network in between. On a real internet link the UDP tunnel is much slower so far: see [A real internet link](#a-real-internet-link).
+
 Only useless-vpn's numbers are measured. The WireGuard and OpenVPN numbers are estimated ranges from published benchmarks on similar modern x86 machines; they were **not** measured on the same machine.
 
 ## Large transfers: one TCP connection through the tunnel
@@ -84,6 +86,21 @@ UDP offloads on the TUN devices (part of `tun_offload`), measured on 2026-12-16 
 | TCP tunnel, 64-byte UDP download | 447 Mbit/s (2% lost) | 462 Mbit/s (0.4% lost) |
 
 TCP inside the tunnel didn't change beyond noise.
+
+## A real internet link
+
+Measured on 2026-12-17 with a client at home and the server in Docker on AWS EC2, download through the tunnel:
+
+| Tunnel | Throughput |
+|---|---|
+| TCP | about 700–750 Mbit/s |
+| UDP | about 120 Mbit/s. It was about 4.5 Mbit/s before the client got 4 MiB socket buffers (in 0.9.6, not in 0.5.0) |
+
+Why UDP stays behind isn't known yet; the open work is unit 34 in [`SRD/TODO.md`](../SRD/TODO.md).
+
+## Newer versions
+
+The tables above were measured before version 0.5.0. On 2026-12-22 the data path of 0.9.6 was compared with 0.5.0 using `bench_data_path` and the 100-client test: every result was within 0.5%, and the server used the same CPU per packet. The namespace tests above weren't repeated.
 
 ## How to read this
 

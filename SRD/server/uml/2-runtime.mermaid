@@ -140,16 +140,17 @@ classDiagram
     SessionControl ..> ControlResult
 
     class ClientReceiver {
-        +start(loop, udp_fd, tun_fd, on_control, ...) Err
+        +start(loop, udp_fd, tun_fd, on_control, on_fatal, tun_offload, udp_gro) Err
+        +flush_tun() void
         +stop() void
         +on_tcp_data(DataSession session, packet) void
         +on_datagram(BufferPtr datagram, source, now_ms) void
         +forward(DataSession session, BufferPtr packet) void
     }
-    note for ClientReceiver "UDP: recvmmsg, slot → full session_id compare → open. Anti-spoof: source_is_own. destination_slot: another client is forwarded only with allow_client_to_client. Everything else to vpns0"
+    note for ClientReceiver "UDP: recvmmsg, slot → full session_id compare → open. Anti-spoof: source_is_own. destination_slot: another client is forwarded only with allow_client_to_client. Everything else to vpns0. flush_tun() writes what TunWriter still joins"
 
     class TunRouter {
-        +start(loop, tun_fd, on_fatal) Err
+        +start(loop, tun_fd, on_fatal, tun_offload) Err
         +stop() void
         +route(BufferPtr packet) bool
         +deliver_handover(packet) bool
@@ -164,8 +165,33 @@ classDiagram
         +write_now(DataSession session) void
         +flush() void
         +set_logger(Logger logger) void
+        +set_udp_gso(on) void
     }
-    note for ServerSender "Sends on the channel the client last used. TCP: TCP_HIGH_WATER check before SSL_write, one uv_write per session per burst. UDP: one sendmmsg per burst"
+    note for ServerSender "Sends on the channel the client last used. TCP: TCP_HIGH_WATER check before SSL_write, one uv_write per session per burst. UDP: one UdpSender call per burst"
+
+    class TunReader {
+        <<shared vpn_os>>
+        +read_burst(fd) Err
+    }
+    class TunWriter {
+        <<shared vpn_os>>
+        +write(fd, packet) Err
+        +flush(fd) Err
+        +coalescing() bool
+    }
+    note for TunReader "tun_io.hpp. With offloads: virtio-net header, reads of up to 64 KB cut by GsoSplitter"
+    note for TunWriter "tun_io.hpp. With offloads: Coalescer joins packets until flush()"
+    class UdpSender {
+        <<shared vpn_os>>
+        +send(fd, datagrams) size_t
+        +gso() bool
+    }
+    class UdpReceiver {
+        <<shared vpn_os>>
+        +read_burst(fd) size_t
+    }
+    note for UdpSender "udp_io.hpp: sendmmsg, runs of one size as one UDP_SEGMENT message"
+    note for UdpReceiver "udp_io.hpp: recvmmsg, UDP_GRO reads cut into pool buffers"
 
     class HandoverQueue {
         +attach(loop, handler) Err
@@ -206,6 +232,10 @@ classDiagram
     SessionRegistry *-- SlotOwners
 
     ServerEngine *-- WorkerContext
+    TunRouter *-- TunReader
+    ClientReceiver *-- TunWriter
+    ClientReceiver *-- UdpReceiver
+    ServerSender *-- UdpSender
     ServerEngine *-- Acceptor
     ServerEngine *-- SessionSet
     ServerEngine *-- TunRouter

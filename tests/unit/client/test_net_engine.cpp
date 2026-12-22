@@ -6,6 +6,7 @@
 #include "tcp_util.hpp"
 #include "test_main.hpp"
 #include "test_util.hpp"
+#include "vpn/client/known_hosts.hpp"
 #include "vpn/client/net_engine.hpp"
 #include "vpn/framing.hpp"
 #include "vpn/keyfile.hpp"
@@ -754,7 +755,8 @@ TEST(a_changed_host_key_is_fatal)
 	const auto* const fatal = client.wait_for<net::Fatal>(&server);
 
 	ASSERT_TRUE(nullptr != fatal);
-	ASSERT_TRUE(fatal->reason.starts_with("HOST KEY CHANGED"));
+	ASSERT_EQ(client::host_key_changed_text(TunConfig::Ip4{ 127, 0, 0, 1 }, other, server.key),
+	          fatal->reason);
 	ASSERT_TRUE(!server.logged_in);
 }
 
