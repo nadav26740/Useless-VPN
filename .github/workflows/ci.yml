@@ -73,6 +73,41 @@ jobs:
           path: e2e-logs.tar.gz
           if-no-files-found: ignore
 
+  compat:
+    name: Old and new programs together
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OLD_VERSION: v0.5.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get the old release's sources
+        run: git fetch --depth=1 origin tag "$OLD_VERSION"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS nftables iproute2 iputils-ping python3
+      - name: Build the old release (Debug)
+        run: tests/compat/build_old.sh "$OLD_VERSION" build-old
+      - name: Build (Debug)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j "$(nproc)" --target vpn-server vpn-client vpnctl vpnserverctl compat_client
+      - name: Every pair of client and server (tests/compat/run.sh)
+        run: tests/compat/run.sh build build-old/build
+      - name: Upgrade end to end (tests/e2e/run_compat.sh)
+        if: success() || failure()
+        run: sudo tests/e2e/run_compat.sh build build-old/build
+      - name: Keep the end-to-end logs
+        if: failure()
+        run: sudo tar -czf compat-logs.tar.gz --ignore-failed-read /tmp/uvpn-e2e-logs.* && sudo chown "$USER" compat-logs.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: compat-logs
+          path: compat-logs.tar.gz
+          if-no-files-found: ignore
+
   tidy:
     name: clang-tidy
     runs-on: ubuntu-24.04

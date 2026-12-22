@@ -79,6 +79,19 @@ It changes nothing outside its scratch folder: every path in the install manifes
 
 It also reports the login times, the ping round trips, and the server's memory and CPU from `/proc`. `12-performance.md` §2 has the results. The server dies with the tool (`PR_SET_PDEATHSIG`). SIGINT and SIGTERM stop it and delete its folder, and each run deletes the folders of earlier runs that were killed with SIGKILL.
 
+## 2d. Old and new programs together (`tests/compat`, no root)
+
+`tests/compat/run.sh <build> [<old build>]` checks that a program of this version works with one of an old release. `tests/compat/build_old.sh v0.5.0 <folder>` builds that release from its git tag. There are four pairs: new client with new server, new with old, old with new, and old with old, which shows whether a failure is about the pair at all. `ctest` runs only new with new (test `compat.versions`), or every pair with `-DVPN_OLD_BUILD=<folder>/build`.
+
+Each pair gets its own real `vpn-server` (test mode `--no-root --no-tun`). Its user and bundle are made by that version's `vpnserverctl`, and imported by the client version's `vpnctl`. `compat_client` then runs the client's real network code (`NetEngine`), with a socket pair as tun0. The same source file is compiled into the old release's build, so the old client is that release's own code. The checks:
+- Login with a bundle from the other version. Two new programs use protocol 3, every other pair protocol 2.
+- Pings over TCP, over UDP after `udp_enabled = true`, and over TCP again after `false`.
+- An idle session stays up for longer than `DEAD`, so HEARTBEAT and UDP_PROBE are answered, and at least two UDP rekeys happen, after which data still flows.
+- The client's CLOSE ends the server's session. A deleted user gets AUTH_FAILED, which the client treats as fatal.
+- The server exits with 0, and no sanitizer reported anything.
+
+`vpn-client` itself needs root, so its upgrade is tested in §3.
+
 ## 3. End to end (`tests/e2e/run.sh`, root, network namespaces)
 
 1. Create netns `vpn-srv` and `vpn-cli`, joined by a veth pair: `10.99.0.1/24` (srv) and `10.99.0.2/24` (cli). Give `vpn-cli` a default route via 10.99.0.1.
@@ -114,6 +127,15 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - `ip_forward` and `nft list ruleset` in `vpn-srv` are identical before start and after `vpnserverctl shutdown`.
 - `kill -9` the server, then `vpn-server --cleanup` → the forwarding values, the nft table and vpns0 are restored or removed.
 
+### Upgrade end to end (`tests/e2e/run_compat.sh`, root)
+
+`sudo tests/e2e/run_compat.sh <build> <old build>` uses the namespaces of `run.sh` and the old build of §2d. Keys, bundle and configs are made once, by the old programs:
+- Old client and old server: RUNNING, data over UDP.
+- The server is replaced by the new one: the old client reconnects by itself, with protocol 2.
+- The client is replaced by the new one, with the same files: protocol 3, no fingerprint question.
+- The server goes back to the old one: the new client reconnects by itself, with protocol 2.
+- After each client's SIGTERM the routes, firewall and `resolv.conf` are as before, and every program exits with 0.
+
 ## 4. Quality gates (every phase)
 
 - The build has zero warnings with the flags in `CMakeLists.txt`, and `clang-tidy` is clean.
@@ -138,6 +160,7 @@ Every push to any branch and every pull request runs two workflows on GitHub's U
 |---|---|---|
 | `ci.yml` | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
 | | `root` | Debug build; `sudo ctest -L root`, then `sudo tests/e2e/run.sh` and `sudo tests/e2e/run_server.sh`. The runner has passwordless `sudo` and network namespaces. On failure the end-to-end logs are kept as an artifact |
+| | `compat` | Builds v0.5.0 from its tag, then runs `tests/compat/run.sh` with every pair and `sudo tests/e2e/run_compat.sh` |
 | | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |
 | | `release-build` | Release build, warnings are errors, and `ctest` |
 | | `docker` | Builds the server image from the `Dockerfile` without pushing it |
