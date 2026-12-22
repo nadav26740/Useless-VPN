@@ -13,6 +13,7 @@ udp_port = 52550
 public_address = 203.0.113.10     ; IPv4 that clients connect to; written into user bundles
 max_clients = 250
 workers =                         ; network threads, 1-16. Empty = min(4, CPU cores)
+post_quantum = optional           ; optional | required | off: post-quantum key exchange (unit 21)
 
 [network]
 subnet = 10.8.0.0/24              ; always a /24, server takes .1
@@ -51,6 +52,7 @@ Validation:
 - `mtu` must be 576–1500.
 - `max_clients` must be 1–253.
 - `workers` must be 1–16.
+- `post_quantum` must be `optional`, `required` or `off` (`02` §4.1). `required` locks out clients whose OpenSSL has no ML-KEM (before 3.5), and the server refuses to start with it when its own OpenSSL has none.
 - `public_address` is required, because `create_user` needs it.
 - `process.user` must exist.
 - If `listen = 0.0.0.0` and the host has more than one IPv4 address, the server logs `warn`. UDP replies could leave from an address the client doesn't expect, and the client would then fall back to TCP.
@@ -139,6 +141,8 @@ Parsing rules:
 - Section bodies are taken verbatim, line by line.
 - An unknown header field is an error.
 
+The client.conf in a bundle holds only the keys shown above, the ones v0.5.0 knows. An older client refuses a config with an unknown key, so newer settings such as `tunnel.post_quantum` are left out and get their defaults.
+
 ## 6. Admin socket protocol
 
 This uses the same framing as the client control socket (`04` §4): UTF-8 lines, at most 1024 bytes, one reply per command, in order. Commands that return lists reply `OK count=<n>` followed by exactly `n` lines that each start with `ROW `.
@@ -146,7 +150,7 @@ This uses the same framing as the client control socket (`04` §4): UTF-8 lines,
 | Command | Reply |
 |---|---|
 | `status` | `OK state=RUNNING sessions=<n> max=<max_clients> pending=<n> uptime_s=<n> rx_packets=<n> tx_packets=<n> dropped=<n>` |
-| `sessions` | `OK count=<n>` + `ROW name=<n> fp=SHA256:<b64> tun_ip=<ip> tun_ip6=<ip6\|none> peer=<ip:port> transport=<tcp\|udp> since=<iso> rx=<n> tx=<n>` |
+| `sessions` | `OK count=<n>` + `ROW name=<n> fp=SHA256:<b64> tun_ip=<ip> tun_ip6=<ip6\|none> peer=<ip:port> transport=<tcp\|udp> since=<iso> rx=<n> tx=<n> protocol=<2\|3> version=<text\|none> key_exchange=<x25519mlkem768\|x25519>`. `protocol` and `version` come with unit 44, `key_exchange` with unit 21. `version` is what the client says about itself, `none` for version 2 |
 | `kick <b64 pub>` | `OK` / `ERR not_found` |
 | `reload` | `OK users=<n>` / `ERR invalid <line_no> <reason>` |
 | `create_user <name>` | `OK bundle=<path> fingerprint=SHA256:<b64>` / `ERR invalid_name` / `ERR exists` / `ERR io <reason>` |

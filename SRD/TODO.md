@@ -36,10 +36,15 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 - [x] 20 100-client test and `SRD/docs/12-performance.md`. `tests/load/load_clients` (no root): the handshake limits, 100 logins over UDP, `max_clients`, a 60 s soak with pings and a rekey on every session, shutdown. Measured on 2026-12-17 (`-O2`, no sanitizers, 2 workers): 100 sessions in 0.09 s, login p50 4.7 ms, about 110 KiB of server memory per session, 4.6% of a core for 2 000 packets/s; 249 clients pass too. `ctest` runs it with 20 clients
 
 ## Stage 6: Upgrading to post quantum cryptography
-Changes decision I5, protocol §1 and §7, and threat-model item A8. The owner approves each unit before it starts.
-- [ ] 21 Hybrid TLS: require `X25519MLKEM768` (no fallback), OpenSSL ≥ 3.5, check the negotiated group, ALPN `useless-vpn/3`, updated docs and ProVerif `login_fs.pv`
-- [ ] 22 Hybrid UDP rekey (optional): X25519 + ML-KEM-768 in REKEY and REKEY_ACK, new KDF input, codec, fuzz corpus and `login_rekey.pv`
-- [ ] 23 Post-quantum authentication (separate decision): ML-DSA host and client keys, key file, known_hosts, authorized_clients and fingerprint formats
+Version negotiation first (units 42–45), so that this and later changes don't lock out old programs. Then the lean server image (46), which brings OpenSSL 3.5, then post-quantum TLS (21). Released as 0.9.6. Decisions P17–P20 and S20. The owner approves each unit before it starts.
+- [x] 42 Design: `01`, `02` (§4.1, §4.6, §4.7, §6), `04`, `10`, `13`
+- [ ] 43 HELLO and WELCOME codec with the field format, reserved values and `UNSUPPORTED`: unit tests, fuzz target and corpus
+- [ ] 44 Protocol version 3 in the client and the server next to version 2: ALPN `/3` and `/2`, session start, unknown messages, `protocol` and version in `status` and `sessions`, the login flow in `03`, `08`, `09` and the diagrams, ProVerif `login.pv`
+- [ ] 45 Compatibility tests: the new client with a real v0.5.0 server, a v0.5.0 client with the new server, new with new; in CI
+- [ ] 46 Lean server image: Ubuntu 26.04 build, `scratch` + busybox runtime, the same uid, volumes and commands as today. `docs/docker.md`, `docker/release-image.sh`, `ci.yml` starts the image, connects a client, restarts it on a v0.5.0 volume and checks the size (at most 30 MB), `release.yml`
+- [ ] 21 Post-quantum TLS: `post_quantum = optional | required | off` on both sides, `X25519MLKEM768` with X25519 as fallback, ML-KEM found at startup (OpenSSL 3.0 stays the minimum), `key_exchange` in `status` and `sessions`, tests of every pair of modes with and without ML-KEM, ProVerif `login_fs.pv`, example configs, `README.md` and `SECURITY.md`
+- [ ] 22 (later, owner 2026-12-22) Hybrid UDP rekey: rekey method 2 of `02` §4.6, X25519 + ML-KEM-768 in REKEY and REKEY_ACK, new KDF input, codec, fuzz corpus and `login_rekey.pv`
+- [ ] 23 (later, owner 2026-12-22, needs its own design) Post-quantum authentication: ML-DSA host and client keys, key file, known_hosts, authorized_clients and fingerprint formats
 
 ## Stage 7: TUN offloads (IFF_VNET_HDR with GSO/GRO)
 Today each packet costs one TUN `read` and one TUN `write`, and that kernel work is most of the time per packet (`tests/bench`). With offloads one call carries up to 64 KB. Nothing changes on the wire, so the server and the client can each have them alone. Server TCP first. The owner approves each unit before it starts.

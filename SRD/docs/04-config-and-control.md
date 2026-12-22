@@ -19,6 +19,7 @@ udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
 tun_offload = true                ; TCP and UDP offloads on tun0, if the kernel has them
 udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the kernel has them
+post_quantum = optional           ; optional | required | off: post-quantum key exchange (unit 21)
 
 [logging]
 level = info                    ; error | warn | info | debug
@@ -55,11 +56,12 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `ne
 | tunnel.rekey_interval_s | 60–3600 | 300 | yes | no (client-only, forwarded to the network thread) |
 | tunnel.tun_offload | bool | true | no: tun0 is reopened, so edit the file and restart | |
 | tunnel.udp_offload | bool | true | no: the UDP socket stays open for the session, so edit the file and restart | |
+| tunnel.post_quantum | `optional`, `required`, `off` | optional | no: edit the file and restart | no: each side has its own setting, and TLS finds what both allow (`02` §4.1). Comes with unit 21 |
 | logging.level | enum | info | yes | no |
 | logging.file | path or empty | empty | no: the client opens it as root, so whoever may use the control socket (`paths.control_socket_group`) could otherwise pick a file for root to write. Edit the file and restart (owner, 2026-12-18) | |
 | paths.* | path | as above | no | |
 
-**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload`, `tunnel.udp_offload` and `logging.file`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
+**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload`, `tunnel.udp_offload`, `tunnel.post_quantum` and `logging.file`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
 
 ## 3. Key and trust files
 
@@ -96,7 +98,7 @@ The socket is a Unix stream socket at `paths.control_socket`. The client creates
 
 | Command | Reply | Notes |
 |---|---|---|
-| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n> rx_bytes=<n> tx_bytes=<n> since=<time\|none>` | `<STATE>` is one of the `ClientState` names. The counters cover every session since the client started. `rx_bytes` and `tx_bytes` are the IP bytes of `rx_packets` (written to tun0) and `tx_packets` (sent to the server), before framing and encryption. `since` is when the client last entered RUNNING, in ISO 8601 UTC to the second (`2026-12-18T09:30:05Z`), or `none` when it isn't RUNNING. New fields are added at the end, so readers must ignore keys they don't know |
+| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n> rx_bytes=<n> tx_bytes=<n> since=<time\|none> protocol=<2\|3\|none> server_version=<text\|none> key_exchange=<x25519mlkem768\|x25519\|none>` | `<STATE>` is one of the `ClientState` names. The counters cover every session since the client started. `rx_bytes` and `tx_bytes` are the IP bytes of `rx_packets` (written to tun0) and `tx_packets` (sent to the server), before framing and encryption. `since` is when the client last entered RUNNING, in ISO 8601 UTC to the second (`2026-12-18T09:30:05Z`), or `none` when it isn't RUNNING. `protocol`, `server_version` (unit 44) and `key_exchange` (unit 21) describe the current session and are `none` when the client isn't RUNNING. `server_version` is also `none` with a version 2 server, which doesn't send it. New fields are added at the end, so readers must ignore keys they don't know |
 | `get <key>` | `OK <key>=<value>` / `ERR unknown_key` | `<key>` as `section.key` |
 | `set <key> <value>` | `OK` / `ERR rejected <reason>` / `ERR busy` / `ERR not_connected` / `ERR invalid <reason>` | `set tunnel.udp_enabled true` replies only after the UDP switch finishes (at most `UDP_SWITCH_TIMEOUT` + `UDP_PROBE_TIMEOUT`). Every other key replies immediately |
 | `fingerprint accept` / `fingerprint reject` | `OK` / `ERR no_pending_fingerprint` | |
@@ -154,7 +156,7 @@ Approved by the owner on 2026-12-18 for the GUI (decision C16). Without the opti
 
 | Call | stdout |
 |---|---|
-| `status` | `{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"1.2.3.4","rx_packets":1200,"tx_packets":980,"dropped":0,"reconnects":0,"rx_bytes":1500000,"tx_bytes":98000,"since":"2026-12-18T09:30:05Z"}`: the fields of §4 in their order. `transport` and `since` are `null` while not RUNNING |
+| `status` | `{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"1.2.3.4","rx_packets":1200,"tx_packets":980,"dropped":0,"reconnects":0,"rx_bytes":1500000,"tx_bytes":98000,"since":"2026-12-18T09:30:05Z","protocol":3,"server_version":"0.9.6","key_exchange":"x25519mlkem768"}`: the fields of §4 in their order. `transport`, `since`, `protocol`, `server_version` and `key_exchange` are `null` while not RUNNING |
 | `get <key>` | `{"key":"tunnel.kill_switch","value":"true"}` |
 | `get` | `{"settings":{"server.ip":"203.0.113.10","server.tcp_port":"443",...}}` |
 | `set`, `disconnect`, `fingerprint accept\|reject` | `{"ok":true}` |
