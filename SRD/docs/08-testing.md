@@ -168,11 +168,14 @@ A change to the data path reports user-space instructions per packet before and 
 
 ## 6. Continuous integration and releases (GitHub Actions, `.github/workflows/`)
 
-Every push to any branch and every pull request runs two workflows on GitHub's Ubuntu 24.04 runners, the oldest supported toolchain (g++ 13, clang 18). A newer push to the same branch cancels the older run.
+Every push to any branch and every pull request starts two workflows on GitHub's Ubuntu 24.04 runners, the oldest supported toolchain (g++ 13, clang 18). A newer push to the same branch cancels the older run.
+
+A pull request always runs every job. A push runs only the jobs that its changes can affect: `.github/scripts/select-jobs.sh` has the rule for each path, and a path without a rule runs everything. The changes are counted from the newest commit in the branch's history whose push run was green, so a failed or cancelled run is never forgotten. Without such a commit every job runs. `test-select-jobs.sh` checks the rules, and CI runs it first. When a job starts to use other files, change its rule in the same commit.
 
 | Workflow | Job | What it runs |
 |---|---|---|
-| `ci.yml` | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
+| `ci.yml` | `changes` | Tests the job selection and chooses the jobs (`fuzz.yml` has this job too) |
+| | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
 | | `post-quantum` | The same with g++ in an Ubuntu 26.04 container, whose OpenSSL 3.5 has ML-KEM. The other jobs test the programs without it |
 | | `root` | Debug build; `sudo ctest -L root`, then `sudo tests/e2e/run.sh` and `sudo tests/e2e/run_server.sh`. The runner has passwordless `sudo` and network namespaces. On failure the end-to-end logs are kept as an artifact |
 | | `compat` | Builds v0.5.0 from its tag, then runs `tests/compat/run.sh` with every pair and `sudo tests/e2e/run_compat.sh` |

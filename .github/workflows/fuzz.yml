@@ -1,6 +1,7 @@
 # Fuzzing (tests/fuzz/README.md). The CI workflow replays the corpus (ctest label `fuzz`); this
-# also runs each libFuzzer target for a minute on every push and pull request. A crash keeps its
-# input as an artifact: fix the bug, then add the input to tests/fuzz/corpus/<target>/.
+# also runs each libFuzzer target for a minute on every pull request, and on a push that can affect
+# them. A crash keeps its input as an artifact: fix the bug, then add the input to
+# tests/fuzz/corpus/<target>/.
 name: Fuzz
 
 on:
@@ -20,8 +21,30 @@ env:
   DEPS: build-essential cmake pkg-config libuv1-dev libssl-dev libmnl-dev libnftables-dev clang
 
 jobs:
+  # A push runs only the jobs that its changes can affect; a pull request runs all of them.
+  changes:
+    name: Choose the jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # find the last green run
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the last green commit can be far back
+      - id: select
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/select-jobs.sh fuzz.yml | tee -a "$GITHUB_OUTPUT"
+
   fuzz:
     name: libFuzzer, every target
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'fuzz')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

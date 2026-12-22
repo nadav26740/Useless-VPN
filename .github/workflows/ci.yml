@@ -1,5 +1,5 @@
-# Continuous integration (SRD/docs/08-testing.md §6). Every push and pull request runs what
-# CLAUDE.md asks before each commit, on the oldest supported toolchain (Ubuntu 24.04: g++ 13,
+# Continuous integration (SRD/docs/08-testing.md §6). Every pull request runs what
+# CLAUDE.md asks before each commit, and a push the part that its changes can affect, on the oldest supported toolchain (Ubuntu 24.04: g++ 13,
 # clang 18), plus the root tests that a developer machine often skips.
 name: CI
 
@@ -21,8 +21,32 @@ env:
   CTEST_OUTPUT_ON_FAILURE: "1"
 
 jobs:
+  # A push runs only the jobs that its changes can affect; a pull request runs all of them.
+  changes:
+    name: Choose the jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # find the last green run
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the last green commit can be far back
+      - name: Test the selection
+        run: .github/scripts/test-select-jobs.sh
+      - id: select
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/select-jobs.sh ci.yml | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: Debug build and tests (${{ matrix.cxx }})
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'test')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -45,6 +69,8 @@ jobs:
   # Ubuntu 24.04 has OpenSSL 3.0. This job runs the same tests with one that has ML-KEM.
   post-quantum:
     name: Debug build and tests (OpenSSL 3.5)
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'post-quantum')
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 30
@@ -67,6 +93,8 @@ jobs:
 
   root:
     name: Root tests and end to end
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'root')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -98,6 +126,8 @@ jobs:
 
   compat:
     name: Old and new programs together
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'compat')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -133,6 +163,8 @@ jobs:
 
   tidy:
     name: clang-tidy
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'tidy')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -148,6 +180,8 @@ jobs:
 
   release-build:
     name: Release build and install rules
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'release-build')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -165,6 +199,8 @@ jobs:
 
   docker:
     name: Server Docker image (${{ matrix.arch }})
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'docker')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
