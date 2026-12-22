@@ -2,20 +2,24 @@
 
 A symbolic model of the login, the first UDP keys and the UDP rekey (`SRD/docs/02-protocol.md`
 §4 and §7), checked with [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.05.
-The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`. Each model takes about 10 seconds.
+The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`. Run alone, a model takes
+between a few seconds and about a minute.
 
 The server knows protocol versions 3 and 2. New clients, which offer both, and old ones, which offer
 only 2, run side by side with the same key. `login.pv` shows that a new client always gets version 3,
-and that both sides agree on the version and on the contents of HELLO (G16).
+and that both sides agree on the version and on the contents of HELLO (G16). It also shows that a
+client that offers X25519MLKEM768 gets it.
 
 | File | Attacker | Every query must be |
 |---|---|---|
 | `login.pvl` | Shared part: crypto, client and server | (no queries) |
 | `login.pv` | Active network attacker who knows every public key and owns an authorized key | true |
 | `login_fs.pv` | The same, and both long-term keys are stolen after the sessions end | true |
-| `login_rekey.pv` | The same, and the client's key-0 UDP keys leak after the rekey | true |
-| `login_hiding.pv` | The same, except the honest client's public key is not given out | true |
+| `login_pq.pv` | The same as `login_fs.pv`, and it gets a quantum computer that breaks X25519 after the sessions end (G15) | true |
+| `login_rekey.pv` | As `login.pv`, and the client's key-0 UDP keys leak after the rekey | true |
+| `login_hiding.pv` | As `login.pv`, except the honest client's public key is not given out | true |
 | `login_reach.pv` | Sanity: every event can happen | **false** |
+| `login_pq_reach.pv` | Sanity: that quantum computer does break a client that offers only X25519 | **false** |
 
 `login_reach.pv` is there because a security query also holds when its event can never happen.
 ProVerif shows that an event is reachable by refuting "it never happens", so those results must
@@ -47,6 +51,8 @@ Without CMake: `cat login.pvl login.pv > /some/dir/login_all.pv && proverif /som
   cipher negotiation, HelloRetryRequest and the TLS key update are left out.
   ALPN is modelled as part of the transcript.
   TLS 1.3 itself has been analysed in depth elsewhere; the model checks how useless-vpn uses it.
+- **ML-KEM-768** is an ideal key encapsulation, and X25519MLKEM768 one function of both shared
+  secrets. The server allows both groups.
 - **X25519** is an ideal Diffie-Hellman group. The code's check that refuses an all-zero shared
   secret is not modelled.
 - **One honest client key and one server key.** Each runs an unbounded number of sessions in

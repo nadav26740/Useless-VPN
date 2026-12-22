@@ -108,7 +108,7 @@ struct Peer
 		{
 			return;
 		}
-		context = TlsContext::create(TlsRole::client, seed, newest);
+		context = TlsContext::create(TlsRole::client, seed, { .newest = newest });
 		ASSERT_TRUE(nullptr != context);
 		tls = TlsSession::create(*context, host_key);
 		ASSERT_TRUE(nullptr != tls);

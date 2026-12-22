@@ -42,6 +42,29 @@ jobs:
       - name: Test (no root)
         run: ctest --test-dir build -j "$(nproc)" --label-exclude root
 
+  # Ubuntu 24.04 has OpenSSL 3.0. This job runs the same tests with one that has ML-KEM.
+  post-quantum:
+    name: Debug build and tests (OpenSSL 3.5)
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $DEPS git ca-certificates
+      - uses: actions/checkout@v5
+      - name: Build and test (as a normal user, like the other jobs)
+        run: |
+          openssl version
+          useradd --create-home tester
+          chown -R tester .
+          runuser -u tester -- sh -ec '
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+            cmake --build build -j "$(nproc)" -- -k
+            test x25519mlkem768 = "$(build/tests/compat_client --key-exchange)"
+            ctest --test-dir build -j "$(nproc)" --label-exclude root'
+
   root:
     name: Root tests and end to end
     runs-on: ubuntu-24.04

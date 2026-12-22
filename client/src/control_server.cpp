@@ -164,7 +164,7 @@ std::string ControlServer::status_text(const ClientStatus& status)
 
 	return std::format("state={} transport={} tun_ip={} tun_ip6={} server={} rx_packets={} "
 	                   "tx_packets={} dropped={} reconnects={} rx_bytes={} tx_bytes={} since={} "
-	                   "protocol={} server_version={}",
+	                   "protocol={} server_version={} key_exchange={}",
 	                   to_string(status.state),
 	                   status.transport ? to_string(*status.transport) : "none",
 	                   ip4_text(status.tun), ip6_text(status.tun), values::to_text(status.server),
@@ -173,7 +173,8 @@ std::string ControlServer::status_text(const ClientStatus& status)
 	                   status.counters.tx_bytes, time_text(status.since),
 	                   status.peer ? std::to_string(static_cast<unsigned>(status.peer->protocol))
 	                               : "none",
-	                   has_version ? status.peer->software_version : "none");
+	                   has_version ? status.peer->software_version : "none",
+	                   status.peer ? to_string(status.peer->key_exchange) : "none");
 }
 
 LineServer::Handler ControlServer::command(std::size_t fields, Run run)

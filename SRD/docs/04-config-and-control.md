@@ -19,7 +19,7 @@ udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
 tun_offload = true                ; TCP and UDP offloads on tun0, if the kernel has them
 udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the kernel has them
-post_quantum = optional           ; optional | required | off: post-quantum key exchange (unit 21)
+post_quantum = optional           ; optional | required | off: post-quantum key exchange. Restart to change
 
 [logging]
 level = info                    ; error | warn | info | debug
@@ -56,7 +56,7 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `ne
 | tunnel.rekey_interval_s | 60–3600 | 300 | yes | no (client-only, forwarded to the network thread) |
 | tunnel.tun_offload | bool | true | no: tun0 is reopened, so edit the file and restart | |
 | tunnel.udp_offload | bool | true | no: the UDP socket stays open for the session, so edit the file and restart | |
-| tunnel.post_quantum | `optional`, `required`, `off` | optional | no: edit the file and restart | no: each side has its own setting, and TLS finds what both allow (`02` §4.1). Comes with unit 21 |
+| tunnel.post_quantum | `optional`, `required`, `off` | optional | no: edit the file and restart | no: each side has its own setting, and TLS finds what both allow (`02` §4.1) |
 | logging.level | enum | info | yes | no |
 | logging.file | path or empty | empty | no: the client opens it as root, so whoever may use the control socket (`paths.control_socket_group`) could otherwise pick a file for root to write. Edit the file and restart (owner, 2026-12-18) | |
 | paths.* | path | as above | no | |
@@ -98,7 +98,7 @@ The socket is a Unix stream socket at `paths.control_socket`. The client creates
 
 | Command | Reply | Notes |
 |---|---|---|
-| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n> rx_bytes=<n> tx_bytes=<n> since=<time\|none> protocol=<2\|3\|none> server_version=<text\|none> key_exchange=<x25519mlkem768\|x25519\|none>` | `<STATE>` is one of the `ClientState` names. The counters cover every session since the client started. `rx_bytes` and `tx_bytes` are the IP bytes of `rx_packets` (written to tun0) and `tx_packets` (sent to the server), before framing and encryption. `since` is when the client last entered RUNNING, in ISO 8601 UTC to the second (`2026-12-18T09:30:05Z`), or `none` when it isn't RUNNING. `protocol`, `server_version` (unit 44) and `key_exchange` (unit 21) describe the current session and are `none` when the client isn't RUNNING. `server_version` is also `none` with a version 2 server, which doesn't send it. New fields are added at the end, so readers must ignore keys they don't know |
+| `status` | `OK state=<STATE> transport=<tcp\|udp\|none> tun_ip=<ip/prefix\|none> tun_ip6=<ip6/prefix\|none> server=<ip> rx_packets=<n> tx_packets=<n> dropped=<n> reconnects=<n> rx_bytes=<n> tx_bytes=<n> since=<time\|none> protocol=<2\|3\|none> server_version=<text\|none> key_exchange=<x25519mlkem768\|x25519\|none>` | `<STATE>` is one of the `ClientState` names. The counters cover every session since the client started. `rx_bytes` and `tx_bytes` are the IP bytes of `rx_packets` (written to tun0) and `tx_packets` (sent to the server), before framing and encryption. `since` is when the client last entered RUNNING, in ISO 8601 UTC to the second (`2026-12-18T09:30:05Z`), or `none` when it isn't RUNNING. `protocol`, `server_version` and `key_exchange` describe the current session and are `none` when the client isn't RUNNING. `server_version` is also `none` with a version 2 server, which doesn't send it. New fields are added at the end, so readers must ignore keys they don't know |
 | `get <key>` | `OK <key>=<value>` / `ERR unknown_key` | `<key>` as `section.key` |
 | `set <key> <value>` | `OK` / `ERR rejected <reason>` / `ERR busy` / `ERR not_connected` / `ERR invalid <reason>` | `set tunnel.udp_enabled true` replies only after the UDP switch finishes (at most `UDP_SWITCH_TIMEOUT` + `UDP_PROBE_TIMEOUT`). Every other key replies immediately |
 | `fingerprint accept` / `fingerprint reject` | `OK` / `ERR no_pending_fingerprint` | |

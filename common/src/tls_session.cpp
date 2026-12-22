@@ -80,10 +80,53 @@ std::optional<proto::Version> agreed_version(const SSL* ssl, proto::Version newe
 	return std::nullopt;
 }
 
-/** @brief Applies SRD/docs/02-protocol.md §4.1, except for the certificate check. */
-bool configure(SSL_CTX* ctx, const TlsCert& own, proto::Version newest) noexcept
+/**
+ * @brief The groups of SRD/docs/02-protocol.md §4.1, always by name: OpenSSL's DEFAULT keyword loses
+ *        the order of preference (CVE-2026-2673).
+ * @return An OpenSSL group list, or nullptr when the mode is impossible.
+ */
+const char* group_list(TlsRole role, const TlsOptions& options) noexcept
 {
-	const std::span<const std::uint8_t> protocols = alpn_list(newest);
+	if (PostQuantum::off == options.post_quantum ||
+	    (PostQuantum::optional == options.post_quantum && !options.ml_kem))
+	{
+		return "X25519";
+	}
+	if (!options.ml_kem)
+	{
+		return nullptr;
+	}
+	if (PostQuantum::required == options.post_quantum)
+	{
+		return "X25519MLKEM768";
+	}
+	// Client: '*' sends a key share for both, so either choice of the server costs no round trip.
+	// Server: '/' puts X25519MLKEM768 first whatever the client's order is. With ':' a client that
+	// lists X25519 first would get that one.
+	return (TlsRole::client == role) ? "*X25519MLKEM768:*X25519" : "X25519MLKEM768/X25519";
+}
+
+/** @return The key exchange of a handshake that has got that far, or nullopt for any other group. */
+std::optional<KeyExchange> agreed_key_exchange(SSL* ssl) noexcept
+{
+	constexpr long X25519MLKEM768 = 0x11EC; // RFC 10024. OpenSSL has no NID for it
+
+	switch (SSL_get_negotiated_group(ssl))
+	{
+	case NID_X25519:
+		return KeyExchange::x25519;
+	case TLSEXT_nid_unknown | X25519MLKEM768:
+		return KeyExchange::x25519mlkem768;
+	default:
+		return std::nullopt;
+	}
+}
+
+/** @brief Applies SRD/docs/02-protocol.md §4.1, except for the certificate check. */
+bool configure(SSL_CTX* ctx, TlsRole role, const TlsCert& own, const TlsOptions& tls) noexcept
+{
+	const std::span<const std::uint8_t> protocols = alpn_list(tls.newest);
+	const char* const groups = group_list(role, tls);
 	std::uint64_t options = SSL_OP_NO_TICKET;
 
 #ifdef SSL_OP_NO_RX_CERTIFICATE_COMPRESSION // OpenSSL 3.2: don't let strangers make us decompress
@@ -96,7 +139,8 @@ bool configure(SSL_CTX* ctx, const TlsCert& own, proto::Version newest) noexcept
 	SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
 
 	// SSL_CTX_set_alpn_protos is the one that returns 0 on success.
-	return 1 == SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) &&
+	return nullptr != groups && 1 == SSL_CTX_set1_groups_list(ctx, groups) &&
+	       1 == SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) &&
 	       1 == SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
 	       1 == SSL_CTX_set_num_tickets(ctx, 0) && 1 == SSL_CTX_set_max_early_data(ctx, 0) &&
 	       0 == SSL_CTX_set_alpn_protos(ctx, protocols.data(),
@@ -114,19 +158,19 @@ TlsContext::TlsContext(Token /*token*/, TlsRole role, proto::Version newest,
 }
 
 std::unique_ptr<TlsContext> TlsContext::create(TlsRole role, const crypto::SecretKey& seed,
-                                               proto::Version newest)
+                                               const TlsOptions& options)
 {
 	const auto own = make_tls_cert(seed);
 	ossl::SslCtxPtr ctx(
 	    SSL_CTX_new((TlsRole::client == role) ? TLS_client_method() : TLS_server_method()));
 
-	if (!own || nullptr == ctx || !configure(ctx.get(), *own, newest))
+	if (!own || nullptr == ctx || !configure(ctx.get(), role, *own, options))
 	{
 		return nullptr;
 	}
 	SSL_CTX_set_cert_verify_callback(ctx.get(), TlsSession::verify_callback, nullptr);
 	SSL_CTX_set_alpn_select_cb(ctx.get(), TlsSession::select_alpn, nullptr);
-	return std::make_unique<TlsContext>(Token{}, role, newest, std::move(ctx));
+	return std::make_unique<TlsContext>(Token{}, role, options.newest, std::move(ctx));
 }
 
 TlsSession::TlsSession(Token /*token*/, ossl::SslPtr ssl, proto::Version newest,
@@ -203,7 +247,9 @@ bool TlsSession::accept_peer(const X509_STORE_CTX* store) noexcept
 
 	// A peer that ignores the ALPN extension gets this far, so it is checked here.
 	version_ = agreed_version(ssl_.get(), newest_);
-	if (!key || 1 != sk_X509_num(X509_STORE_CTX_get0_untrusted(store)) || !version_)
+	key_exchange_ = agreed_key_exchange(ssl_.get());
+	if (!key || 1 != sk_X509_num(X509_STORE_CTX_get0_untrusted(store)) || !version_ ||
+	    !key_exchange_)
 	{
 		return false;
 	}
@@ -416,6 +462,11 @@ const std::optional<crypto::PublicKey>& TlsSession::peer_key() const noexcept
 std::optional<proto::Version> TlsSession::version() const noexcept
 {
 	return peer_key_ ? version_ : std::nullopt;
+}
+
+std::optional<KeyExchange> TlsSession::key_exchange() const noexcept
+{
+	return peer_key_ ? key_exchange_ : std::nullopt;
 }
 
 std::optional<crypto::PublicKey> TlsSession::offered_host_key() const noexcept

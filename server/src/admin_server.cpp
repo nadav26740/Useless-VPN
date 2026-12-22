@@ -118,13 +118,14 @@ std::string AdminServer::status_text(const AdminStatus& status)
 std::string AdminServer::session_text(const worker::SessionRow& row)
 {
 	return std::format("name={} fp={} tun_ip={} tun_ip6={} peer={} transport={} since={} rx={} "
-	                   "tx={} protocol={} version={}",
+	                   "tx={} protocol={} version={} key_exchange={}",
 	                   row.name, keyfile::fingerprint(row.key), values::to_text(row.tun_ip),
 	                   ip6_text(row.tun_ip6), row.peer,
 	                   (Transport::udp == row.transport) ? "udp" : "tcp",
 	                   bundle::format_time(row.since), row.rx_packets, row.tx_packets,
 	                   static_cast<unsigned>(row.client.protocol),
-	                   row.client.software_version.empty() ? "none" : row.client.software_version);
+	                   row.client.software_version.empty() ? "none" : row.client.software_version,
+	                   to_string(row.client.key_exchange));
 }
 
 void AdminServer::status(LineServer::ClientId client, LineServer::Args /*args*/)

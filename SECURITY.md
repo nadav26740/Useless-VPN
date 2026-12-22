@@ -35,7 +35,11 @@ checked, is in [`SRD/docs/13-threat-model.md`](SRD/docs/13-threat-model.md).
 - Availability against an attacker on the network path, who can always drop packets.
 - The very first connect without a bundle, if you accept the fingerprint without comparing it.
 - Anyone with root on the client or the server.
-- Quantum attackers: there is no post-quantum key exchange.
+- A quantum computer used during the login: host and client keys are Ed25519, which it could forge.
+- Recorded traffic of sessions without post-quantum key exchange. With OpenSSL 3.5 or later on both
+  sides, traffic recorded today stays secret from a later quantum computer (`X25519MLKEM768`).
+  Otherwise the default, `post_quantum = optional`, uses X25519 only. `vpnctl status` shows which one
+  a session has, and `post_quantum = required` refuses anything weaker.
 
 ## How it is checked
 

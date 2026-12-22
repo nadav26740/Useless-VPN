@@ -21,9 +21,9 @@ foreach (model_file IN LISTS models)
     file(WRITE "${joined}" "${lib_text}\n${model_text}")
     add_test(NAME proverif.${model} COMMAND "${PROVERIF}" "${joined}")
 
-    # ProVerif prints "RESULT <query> is true." for each query. In login_reach every query is
-    # expected to be false: that is how ProVerif shows an event can happen.
-    if (model STREQUAL "login_reach")
+    # ProVerif prints "RESULT <query> is true." for each query. In the *_reach models every query
+    # is expected to be false: that is how ProVerif shows an event can happen.
+    if (model MATCHES "_reach$")
         set(pass "is false\\.")
         set(fail "is true\\.|cannot be proved|Error")
     else ()

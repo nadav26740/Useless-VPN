@@ -13,7 +13,7 @@ udp_port = 52550
 public_address = 203.0.113.10     ; IPv4 that clients connect to; written into user bundles
 max_clients = 250
 workers =                         ; network threads, 1-16. Empty = min(4, CPU cores)
-post_quantum = optional           ; optional | required | off: post-quantum key exchange (unit 21)
+post_quantum = optional           ; optional | required | off: post-quantum key exchange
 
 [network]
 subnet = 10.8.0.0/24              ; always a /24, server takes .1
@@ -150,7 +150,7 @@ This uses the same framing as the client control socket (`04` §4): UTF-8 lines,
 | Command | Reply |
 |---|---|
 | `status` | `OK state=RUNNING sessions=<n> max=<max_clients> pending=<n> uptime_s=<n> rx_packets=<n> tx_packets=<n> dropped=<n>` |
-| `sessions` | `OK count=<n>` + `ROW name=<n> fp=SHA256:<b64> tun_ip=<ip> tun_ip6=<ip6\|none> peer=<ip:port> transport=<tcp\|udp> since=<iso> rx=<n> tx=<n> protocol=<2\|3> version=<text\|none> key_exchange=<x25519mlkem768\|x25519>`. `protocol` and `version` come with unit 44, `key_exchange` with unit 21. `version` is what the client says about itself, `none` for version 2 |
+| `sessions` | `OK count=<n>` + `ROW name=<n> fp=SHA256:<b64> tun_ip=<ip> tun_ip6=<ip6\|none> peer=<ip:port> transport=<tcp\|udp> since=<iso> rx=<n> tx=<n> protocol=<2\|3> version=<text\|none> key_exchange=<x25519mlkem768\|x25519>`. `version` is what the client says about itself, `none` for version 2 |
 | `kick <b64 pub>` | `OK` / `ERR not_found` |
 | `reload` | `OK users=<n>` / `ERR invalid <line_no> <reason>` |
 | `create_user <name>` | `OK bundle=<path> fingerprint=SHA256:<b64>` / `ERR invalid_name` / `ERR exists` / `ERR io <reason>` |

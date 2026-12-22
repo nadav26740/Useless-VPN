@@ -150,7 +150,7 @@ struct FakeServer
 	{
 		EXPECT_EQ(Err::ok, crypto::random_bytes(seed.span()));
 		EXPECT_EQ(Err::ok, crypto::ed25519_public(seed, key));
-		context = TlsContext::create(TlsRole::server, seed, newest);
+		context = TlsContext::create(TlsRole::server, seed, { .newest = newest });
 		EXPECT_TRUE(nullptr != context);
 		EXPECT_EQ(0, ::listen(listener.get(), 4));
 	}

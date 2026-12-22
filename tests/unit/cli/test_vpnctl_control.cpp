@@ -70,7 +70,7 @@ struct FakeActions final : public client::ControlActions
 			status.since = std::chrono::sys_days{ std::chrono::year{ 2026 } / 12 / 18 } +
 			               std::chrono::hours{ 9 } + std::chrono::minutes{ 30 } +
 			               std::chrono::seconds{ 5 };
-			status.peer = PeerInfo{ proto::Version::v3, "0.9.6" };
+			status.peer = PeerInfo{ proto::Version::v3, "0.9.6", KeyExchange::x25519mlkem768 };
 		}
 		done(status);
 	}
@@ -267,7 +267,7 @@ TEST(status_prints_one_field_per_line)
 	ASSERT_EQ(std::string("state=RUNNING\ntransport=tcp\ntun_ip=none\ntun_ip6=none\n"
 	                      "server=203.0.113.10\nrx_packets=0\ntx_packets=0\ndropped=0\nreconnects=0\n"
 	                      "rx_bytes=0\ntx_bytes=0\nsince=none\nprotocol=none\n"
-	                      "server_version=none\n"),
+	                      "server_version=none\nkey_exchange=none\n"),
 	          out);
 }
 
@@ -448,7 +448,7 @@ TEST(json_status)
 	ASSERT_EQ(std::string(R"({"state":"RUNNING","transport":"tcp","tun_ip":null,"tun_ip6":null,)"
 	                      R"("server":"203.0.113.10","rx_packets":0,"tx_packets":0,"dropped":0,)"
 	                      R"("reconnects":0,"rx_bytes":0,"tx_bytes":0,"since":null,)"
-	                      R"("protocol":null,"server_version":null})" "\n"),
+	                      R"("protocol":null,"server_version":null,"key_exchange":null})" "\n"),
 	          out);
 	ASSERT_EQ(std::string(), err);
 	f.actions.full_status = true;
@@ -457,11 +457,12 @@ TEST(json_status)
 	                      R"("tun_ip6":null,"server":"203.0.113.10","rx_packets":1200,)"
 	                      R"("tx_packets":980,"dropped":0,"reconnects":2,"rx_bytes":1500000,)"
 	                      R"("tx_bytes":98000,"since":"2026-12-18T09:30:05Z","protocol":3,)"
-	                      R"("server_version":"0.9.6"})" "\n"),
+	                      R"("server_version":"0.9.6","key_exchange":"x25519mlkem768"})" "\n"),
 	          out);
 	ASSERT_EQ(0, f.vpnctl("--format=text status", out)); // the default, said out loud
 	ASSERT_TRUE(out.starts_with("state=RUNNING\ntransport=udp\ntun_ip=10.8.0.2/24\n"));
-	ASSERT_TRUE(out.ends_with("\nsince=2026-12-18T09:30:05Z\nprotocol=3\nserver_version=0.9.6\n"));
+	ASSERT_TRUE(out.ends_with("\nsince=2026-12-18T09:30:05Z\nprotocol=3\nserver_version=0.9.6\n"
+	                          "key_exchange=x25519mlkem768\n"));
 }
 
 TEST(json_get_set_fingerprint_disconnect)

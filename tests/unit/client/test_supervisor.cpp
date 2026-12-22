@@ -298,6 +298,23 @@ TEST(a_missing_config_exits_1)
 	ASSERT_EQ(EXIT_FAILED, supervisor.run());
 }
 
+TEST(required_post_quantum_needs_ml_kem)
+{
+	if (ml_kem_available())
+	{
+		SKIP("this OpenSSL has ML-KEM");
+	}
+	Client client;
+	FileLogger logger;
+	ClientPlatform platform;
+
+	std::ofstream(client.config, std::ios::app) << "[tunnel]\npost_quantum = required\n";
+	platform.check_privileges = false;
+	Supervisor supervisor({ client.config, false }, platform, logger);
+
+	ASSERT_EQ(EXIT_FAILED, supervisor.run());
+}
+
 TEST(without_a_server_it_reconnects)
 {
 	Client client;
@@ -330,7 +347,7 @@ TEST(without_a_server_it_reconnects)
 	                                                "server=127.0.0.1 rx_packets=0 tx_packets=0 "
 	                                                "dropped=0 "));
 	ASSERT_TRUE(status[0].ends_with(" rx_bytes=0 tx_bytes=0 since=none protocol=none "
-	                                "server_version=none")); // not RUNNING
+	                                "server_version=none key_exchange=none")); // not RUNNING
 }
 
 TEST(settings_work_without_a_session)

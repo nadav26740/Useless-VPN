@@ -26,7 +26,7 @@ What useless-vpn protects, against whom, and what it doesn't. The protocol is in
 | **A5 Local user without root** | Runs programs on the client or server host | Yes |
 | **A6 Later key theft** | Steals the long-term keys after the sessions ended | Yes, for recorded traffic |
 | **A7 Root, or the kernel, on either host** | Everything | No: they own the endpoint |
-| **A8 Quantum computer** | Breaks X25519 and Ed25519 | From unit 21 on: yes for traffic recorded today and decrypted later, when the session used X25519MLKEM768 (G15). No for an attack during the login (§5) |
+| **A8 Quantum computer** | Breaks X25519 and Ed25519 | Yes for traffic recorded today and decrypted later, when the session used X25519MLKEM768 (G15). No for an attack during the login (§5) |
 
 ## 3. Security goals and how they are met
 
@@ -46,8 +46,8 @@ What useless-vpn protects, against whom, and what it doesn't. The protocol is in
 | G12 | Malformed input can't crash or take over a program | Fixed-size parsers with length checks. Sanitizers in Debug builds. No exception leaves a libuv callback | 10 fuzz targets, ASan and UBSan |
 | G13 | One client or source can't exhaust the server | `max_clients`, 16 handshakes in progress, 5 handshakes per source IP per 10 s, 10 s handshake timeout, refusal before TLS (S10). `TCP_HIGH_WATER` per session | Unit tests, the 100-client test (`tests/load`, `08` §2c) |
 | G14 | Secrets don't leak through logs or freed memory | Secrets only in `SecretBytes`, wiped on destruction. Never logged. Key files 0600 | Code review |
-| G15 | Traffic recorded today stays secret from a later quantum computer, when both sides have ML-KEM (unit 21) | TLS key exchange X25519MLKEM768: an attacker must break both X25519 and ML-KEM-768. The first UDP keys come from the TLS secret. Each UDP rekey runs inside TLS and mixes in the old keys, so it stays covered although it is X25519 only | Tests of every `post_quantum` pair, `key_exchange` in both `status` outputs, ProVerif `login_fs.pv` |
-| G16 | An attacker can't push two new programs to version 2 or to X25519 (units 21 and 44) | ALPN and the key exchange groups are part of the signed TLS transcript, HELLO and WELCOME are inside TLS, and the client never retries with weaker settings (`02` §4.1) | Tests with changed ALPN lists and groups |
+| G15 | Traffic recorded today stays secret from a later quantum computer, when both sides have ML-KEM | TLS key exchange X25519MLKEM768: an attacker must break both X25519 and ML-KEM-768. The first UDP keys come from the TLS secret. Each UDP rekey runs inside TLS and mixes in the old keys, so it stays covered although it is X25519 only | Tests of every `post_quantum` pair, `key_exchange` in both `status` outputs, ProVerif `login_pq.pv` |
+| G16 | An attacker can't push two new programs to version 2 or to X25519 | ALPN and the key exchange groups are part of the signed TLS transcript, HELLO and WELCOME are inside TLS, and the client never retries with weaker settings (`02` §4.1) | Tests with other ALPN lists and groups, ProVerif `login.pv` |
 
 ## 4. Known limits and accepted risks
 
@@ -61,7 +61,7 @@ What useless-vpn protects, against whom, and what it doesn't. The protocol is in
 | R6 | **The bundle carries the client seed.** Whoever copies it can be that user | The server logs a warning to copy it securely and then delete it. Files are 0600 in a 0700 directory |
 | R7 | **A stolen server host key** lets the thief pose as the server to every client | Keep `host_key` root-only. A new key needs every client's known_hosts updated (P1 has no override) |
 | R8 | **A stolen client key** lets the thief log in as that user until it is revoked | `delete_user` revokes and cuts the live session (G10) |
-| R9 | **`post_quantum = optional` can end up without post-quantum protection**, when one side has an OpenSSL before 3.5 or has it `off`. Until unit 21 nothing controls or shows it at all. Such recorded traffic could be read by a future quantum computer | `status` shows the key exchange of the session. `required` on either side refuses anything weaker |
+| R9 | **`post_quantum = optional` can end up without post-quantum protection**, when one side has an OpenSSL before 3.5 or has it `off`. Such recorded traffic could be read by a future quantum computer | `status` shows the key exchange of the session. `required` on either side refuses anything weaker |
 | R10 | **Core dumps and swap** could hold keys. No `PR_SET_DUMPABLE`, `mlock` or systemd sandboxing is used yet | Open item for the owner (§6) |
 | R11 | **The client runs as root** (or with CAP_NET_ADMIN), with no privilege drop | It needs to change routes, DNS and nftables while running. The control socket is 0600 by default, so only root can steer it. With `paths.control_socket_group` (for the GUI) it is 0660 and every member of that group can disconnect, change settings, turn the kill switch off and accept a new server's fingerprint. That group is then the trust boundary: add only people who may control this machine's VPN. The client checks every `set` value as before, and no setting that names a file the root client writes can change through the socket: `logging.file` is restart-only (owner, 2026-12-18), like every `paths.*` key |
 | R12 | **DNS without the kill switch** may use the system resolver during a reconnect | Turn on `kill_switch` |

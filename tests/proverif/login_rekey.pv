@@ -12,5 +12,5 @@ process
 	out(c, pk(skS));
 	out(c, pk(skA));
 	out(c, skE);
-	((!client(skA, pk(skS), OFFER_3_2, true)) |
-	 (!client(skA, pk(skS), OFFER_2, true)) | (!server(skS, true)))
+	((!client(skA, pk(skS), OFFER_3_2, GROUPS_BOTH, true)) |
+	 (!client(skA, pk(skS), OFFER_2, GROUPS_X, true)) | (!server(skS, true)))

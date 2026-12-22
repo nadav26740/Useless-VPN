@@ -11,6 +11,7 @@
 
 #include "vpn/crypto.hpp"
 #include "vpn/error.hpp"
+#include "vpn/key_exchange.hpp"
 #include "vpn/openssl_ptr.hpp"
 #include "vpn/protocol.hpp"
 
@@ -41,6 +42,16 @@ enum class TlsState
 	failed            /**< Any other TLS error. See error_text(). */
 };
 
+/** What a side agrees to. */
+struct TlsOptions
+{
+	PostQuantum post_quantum = PostQuantum::optional;
+	/** The newest protocol version to agree on. Only tests change it, to play an old program. */
+	proto::Version newest = proto::Version::v3;
+	/** Whether to use OpenSSL's ML-KEM. Only tests change it, to play an OpenSSL without it. */
+	bool ml_kem = ml_kem_available();
+};
+
 /** The TLS settings and the own certificate. All sessions of one role share it, in any thread. */
 class TlsContext
 {
@@ -56,12 +67,12 @@ public:
 	 * @brief Creates a context.
 	 * @param role Own side of the connection.
 	 * @param seed Ed25519 seed of the own host or client key. Only OpenSSL keeps a copy.
-	 * @param newest The newest protocol version to agree on. Older ones stay possible. Only tests
-	 *        change it, to play an old program.
-	 * @return The context, or nullptr when OpenSSL fails.
+	 * @param options What to agree to.
+	 * @return The context, or nullptr when OpenSSL fails, or when post-quantum key exchange is
+	 *         required and OpenSSL has none.
 	 */
 	static std::unique_ptr<TlsContext> create(TlsRole role, const crypto::SecretKey& seed,
-	                                          proto::Version newest = proto::Version::v3);
+	                                          const TlsOptions& options = {});
 
 private:
 	friend class TlsSession;
@@ -191,6 +202,12 @@ public:
 	[[nodiscard]] std::optional<proto::Version> version() const noexcept;
 
 	/**
+	 * @brief How the session's secret was agreed, protected by the handshake.
+	 * @return The key exchange, or nullopt if the handshake never finished.
+	 */
+	[[nodiscard]] std::optional<KeyExchange> key_exchange() const noexcept;
+
+	/**
 	 * @brief The host key that was refused. The server has **not** proven that it owns this key.
 	 * @return The key in the states unknown_host_key and host_key_changed, otherwise nullopt.
 	 */
@@ -213,6 +230,7 @@ private:
 	bool udp_secret_taken_ = false;
 	proto::Version newest_;
 	std::optional<proto::Version> version_; /**< Set before the peer is accepted. */
+	std::optional<KeyExchange> key_exchange_; /**< Likewise. */
 	std::optional<crypto::PublicKey> expected_key_;
 	std::optional<crypto::PublicKey> offered_key_; /**< In the certificate, not yet proven. */
 	std::optional<crypto::PublicKey> peer_key_;

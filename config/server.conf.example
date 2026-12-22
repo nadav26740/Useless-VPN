@@ -6,6 +6,7 @@ udp_port = 52550
 public_address = 203.0.113.10     ; IPv4 that clients connect to; written into user bundles
 max_clients = 250
 workers =                         ; network threads, 1-16. Empty = min(4, CPU cores)
+post_quantum = optional           ; optional | required | off: post-quantum key exchange. required locks out clients without OpenSSL 3.5
 
 [network]
 subnet = 10.8.0.0/24              ; always a /24, server takes .1

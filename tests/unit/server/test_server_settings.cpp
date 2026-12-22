@@ -102,6 +102,11 @@ TEST(missing_keys_keep_their_defaults)
 	ASSERT_EQ(52550, settings.udp_port);
 	ASSERT_TRUE((TunConfig::Ip4{ 10, 8, 0, 0 } == settings.subnet));
 	ASSERT_EQ(5U, settings.lease_minutes);
+	ASSERT_TRUE(PostQuantum::optional == settings.post_quantum);
+	ASSERT_EQ(Err::ok, server::parse_server_settings("[server]\npublic_address = 1.2.3.4\n"
+	                                                 "post_quantum = off\n",
+	                                                 settings, error));
+	ASSERT_TRUE(PostQuantum::off == settings.post_quantum);
 	ASSERT_TRUE(1 <= server::default_workers() && 4 >= server::default_workers());
 }
 
@@ -131,6 +136,8 @@ TEST(bad_values_are_refused)
 	expect_refused("server", "workers = 0");
 	expect_refused("server", "workers = 17");
 	expect_refused("server", "tcp_port = 65536");
+	expect_refused("server", "post_quantum = yes");
+	expect_refused("server", "post_quantum =");
 	expect_refused("server", "listen = 0.0.0");
 	expect_refused("logging", "level = loud");
 	expect_refused("paths", "host_key =");

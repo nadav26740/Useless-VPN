@@ -1,0 +1,24 @@
+(* Record now, decrypt later (SRD/docs/13-threat-model.md, G15): an active attacker without a
+   quantum computer meddles with the sessions and records them. Afterwards it gets a quantum
+   computer, and both long-term keys too. The packets of clients that offer X25519MLKEM768 must stay
+   secret, also after the UDP rekey, which is X25519 only. Every query must be true. *)
+
+(* The quantum computer: it finds the exponent of every X25519 share, but can't break ML-KEM. *)
+reduc forall x: exponent; dlog(exp(g, x)) = x [private].
+let quantum_computer = in(c, share: G); out(c, dlog(share)).
+
+query attacker(udp_c0).
+query attacker(udp_s0).
+query attacker(udp_c1).
+query attacker(udp_s1).
+
+process
+	new skE: skey;
+	insert authorized(pk(skA));
+	insert authorized(pk(skE));
+	out(c, pk(skS));
+	out(c, pk(skA));
+	out(c, skE);
+	((!client(skA, pk(skS), OFFER_3_2, GROUPS_BOTH, false)) |
+	 (!client(skA, pk(skS), OFFER_2, GROUPS_BOTH, false)) | (!server(skS, true)) |
+	 (phase 1; out(c, (skS, skA)); !quantum_computer))

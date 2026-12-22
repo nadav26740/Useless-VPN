@@ -62,6 +62,7 @@ The format is INI: `[section]` headers and `key = value` lines. Comments start w
 | `public_address` | required | IPv4 that clients connect to. Written into user bundles |
 | `max_clients` | `250` | 1–253 |
 | `workers` | empty | network threads, 1–16. Empty means min(4, CPU cores) |
+| `post_quantum` | `optional` | key exchange that a future quantum computer can't break (X25519MLKEM768). It needs OpenSSL 3.5 or later on both sides. `optional`: use it with every client that has it. `required`: refuse the others. `off`: X25519 only. `vpnserverctl sessions` shows it per client as `key_exchange`. Version 0.5.0 doesn't know this key, so remove the line before going back to it |
 
 ### `[network]`
 

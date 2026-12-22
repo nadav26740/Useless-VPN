@@ -51,6 +51,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 - **Timings:** `NetTimings` shortens the client's QUIET, DEAD and rekey probe interval. The server's test options (SRD/docs/07-test-server.md) are set in `EngineSetup`.
 
 The test checks:
+- Both sides report the same key exchange: X25519MLKEM768 when OpenSSL has it, X25519 with `post_quantum = off` on the server. A client with `required` never connects to that server.
 - The handshake completes in protocol version 3 and WELCOME arrives, with the pushed DNS list when one is configured.
 - Packets flow both ways over TCP, and over UDP through the relay.
 - With `--no-tun`, a ping to the server's address gets its reply.
@@ -86,6 +87,7 @@ It also reports the login times, the ping round trips, and the server's memory a
 Each pair gets its own real `vpn-server` (test mode `--no-root --no-tun`). Its user and bundle are made by that version's `vpnserverctl`, and imported by the client version's `vpnctl`. `compat_client` then runs the client's real network code (`NetEngine`), with a socket pair as tun0. The same source file is compiled into the old release's build, so the old client is that release's own code. The checks:
 - Login with a bundle from the other version. Two new programs use protocol 3, every other pair protocol 2.
 - Pings over TCP, over UDP after `udp_enabled = true`, and over TCP again after `false`.
+- New programs report the best key exchange that the machine's OpenSSL has, also with v0.5.0 on the other side, which takes OpenSSL's defaults.
 - An idle session stays up for longer than `DEAD`, so HEARTBEAT and UDP_PROBE are answered, and at least two UDP rekeys happen, after which data still flows.
 - The client's CLOSE ends the server's session. A deleted user gets AUTH_FAILED, which the client treats as fatal.
 - The server exits with 0, and no sanitizer reported anything.
@@ -143,6 +145,7 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - Without `VPN_PUBLIC_ADDRESS`, or with a wrong one, the container ends with a message that says so.
 - With an old image: that one starts on new volumes and makes a user, then it is killed. The new image starts on the same volumes, `vpnserver` has the same uid and gid, and the old bundle still logs in.
 - `create_user`, `docker cp` and `rm` as in `docs/docker.md` §4; pings over TCP and UDP.
+- The image's OpenSSL has ML-KEM, and a client with ML-KEM gets it.
 - The server runs as `vpnserver`, users survive `docker restart`, and `docker stop` gives exit code 0.
 
 `docker/collect-root.sh`, which picks the image's files, also fails the build when a library is missing or a program doesn't start with only these files.
@@ -170,6 +173,7 @@ Every push to any branch and every pull request runs two workflows on GitHub's U
 | Workflow | Job | What it runs |
 |---|---|---|
 | `ci.yml` | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
+| | `post-quantum` | The same with g++ in an Ubuntu 26.04 container, whose OpenSSL 3.5 has ML-KEM. The other jobs test the programs without it |
 | | `root` | Debug build; `sudo ctest -L root`, then `sudo tests/e2e/run.sh` and `sudo tests/e2e/run_server.sh`. The runner has passwordless `sudo` and network namespaces. On failure the end-to-end logs are kept as an artifact |
 | | `compat` | Builds v0.5.0 from its tag, then runs `tests/compat/run.sh` with every pair and `sudo tests/e2e/run_compat.sh` |
 | | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |

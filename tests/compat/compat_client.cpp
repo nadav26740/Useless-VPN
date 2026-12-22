@@ -8,6 +8,7 @@
  * must ask with __has_include for anything newer.
  *
  * Usage: compat_client <client.conf> [--refused]
+ *        compat_client --key-exchange     prints the best one that this machine's OpenSSL has
  *
  * It reads the configuration that `vpnctl import` made, and uses a socket pair as tun0. The server
  * runs with --no-tun, so it answers pings to its tunnel address. With --refused, the server must
@@ -20,6 +21,7 @@
 
 #if __has_include("vpn/hello.hpp")
 #include "vpn/hello.hpp"
+#include "vpn/key_exchange.hpp"
 #define COMPAT_HAS_PEER_INFO // SessionEstablished says which server it is
 #endif
 
@@ -367,7 +369,8 @@ void run_session(const std::string& config)
 
 	require(nullptr != up, "login");
 #ifdef COMPAT_HAS_PEER_INFO
-	std::cout << "protocol=" << static_cast<unsigned>(up->server.protocol) << "\n";
+	std::cout << "protocol=" << static_cast<unsigned>(up->server.protocol) << "\n"
+	          << "key_exchange=" << to_string(up->server.key_exchange) << "\n";
 #endif
 	const TunConfig::Ip4 ip = up->config.tun_ip;
 
@@ -391,6 +394,15 @@ int main(int argc, char** argv)
 {
 	const std::vector<std::string> args(argv + 1, argv + argc);
 
+#ifdef COMPAT_HAS_PEER_INFO
+	if (1 == args.size() && "--key-exchange" == args[0])
+	{
+		std::cout << to_string(ml_kem_available() ? KeyExchange::x25519mlkem768
+		                                          : KeyExchange::x25519)
+		          << "\n";
+		return 0;
+	}
+#endif
 	if (args.empty() || 2 < args.size() || (2 == args.size() && "--refused" != args[1]))
 	{
 		std::cerr << "usage: compat_client <client.conf> [--refused]\n";

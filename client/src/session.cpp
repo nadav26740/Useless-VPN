@@ -69,7 +69,8 @@ Err Session::start(const Settings& settings, const crypto::SecretKey& seed,
                    const std::optional<crypto::PublicKey>& host_key)
 {
 	settings_ = settings;
-	tls_context_ = TlsContext::create(TlsRole::client, seed);
+	tls_context_ =
+	    TlsContext::create(TlsRole::client, seed, { .post_quantum = settings.post_quantum });
 	if (nullptr != tls_context_)
 	{
 		tls_ = TlsSession::create(*tls_context_, host_key);
@@ -197,7 +198,10 @@ void Session::continue_handshake() noexcept
 	default:
 		try
 		{
-			lose(std::format("the TLS handshake failed: {}", tls_->error_text()));
+			lose(std::format("the TLS handshake failed: {}{}", tls_->error_text(),
+			                 (PostQuantum::required == settings_.post_quantum)
+			                     ? " (post_quantum = required: maybe the server can't do that)"
+			                     : ""));
 		}
 		catch (...)
 		{
@@ -211,6 +215,7 @@ void Session::continue_handshake() noexcept
 void Session::start_login() noexcept
 {
 	server_.protocol = tls_->version().value_or(proto::Version::v2);
+	server_.key_exchange = tls_->key_exchange().value_or(KeyExchange::x25519);
 	incoming_->set_version(server_.protocol);
 	phase_ = Phase::tun_config_wait;
 	phase_timer_.start(timings_.tun_config_ms);

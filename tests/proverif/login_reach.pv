@@ -11,6 +11,8 @@ query pc: pkey, ps: pkey, k: key, h: bitstring; event(ServerAccepts(pc, ps, k, V
 query pc: pkey, ps: pkey, k: key, h: bitstring; event(ClientSentHello(pc, ps, k, h)).
 query event(ClientVersion(OFFER_3_2, V3)).
 query event(ClientVersion(OFFER_2, V2)).
+query event(ClientKeyExchange(GROUPS_BOTH, X25519MLKEM768)).
+query event(ClientKeyExchange(GROUPS_X, X25519)).
 query pc: pkey, ps: pkey, k1: key, k2: key; event(ClientRekeyed(pc, ps, k1, k2)).
 query pc: pkey, ps: pkey, k1: key, k2: key; event(ServerRekeyed(pc, ps, k1, k2)).
 query pc: pkey, ps: pkey; event(ServerRejected(pc, ps)).
@@ -21,6 +23,6 @@ process
 	new skB: skey;
 	insert authorized(pk(skA));
 	out(c, pk(skS));
-	((!client(skA, pk(skS), OFFER_3_2, false)) |
-	 (!client(skA, pk(skS), OFFER_2, false)) | (!client(skB, pk(skS), OFFER_3_2, false)) |
+	((!client(skA, pk(skS), OFFER_3_2, GROUPS_BOTH, false)) |
+	 (!client(skA, pk(skS), OFFER_2, GROUPS_X, false)) | (!client(skB, pk(skS), OFFER_3_2, GROUPS_BOTH, false)) |
 	 (!server(skS, true)))

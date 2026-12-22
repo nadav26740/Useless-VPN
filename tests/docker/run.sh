@@ -30,6 +30,7 @@ finish() {
 	docker network rm "$NAME" >/dev/null 2>&1
 	rm -rf -- "$D"
 }
+BEST=$("$BUILD/tests/compat_client" --key-exchange) || exit 2 # the image has ML-KEM
 trap finish EXIT
 trap 'exit 130' INT TERM
 
@@ -94,13 +95,15 @@ add_user() {
 		quiet "$BUILD/cli/vpnctl" import "$D/$1.bundle" --dir "$D/$1"
 }
 
-# session <user> [<protocol>]: logs in and sends pings over TCP and UDP (tests/compat).
+# session <user> [<protocol>]: logs in and sends pings over TCP and UDP (tests/compat). With a
+# protocol, the key exchange must also be the best one that this machine's OpenSSL has.
 session() {
 	timeout 60 "$BUILD/tests/compat_client" "$D/$1/client.conf" >"$D/steps" 2>"$D/client.log" || {
 		cat "$D/steps" "$D/client.log"
 		return 1
 	}
-	[ 1 -eq $# ] || grep -qx "protocol=$2" "$D/steps"
+	[ 1 -eq $# ] ||
+		{ grep -qx "protocol=$2" "$D/steps" && grep -qx "key_exchange=$BEST" "$D/steps"; }
 }
 
 # clean_exit: `docker stop` ends the server in time and with exit code 0.
@@ -108,6 +111,7 @@ clean_exit() {
 	docker stop -t 10 "$NAME" >/dev/null && same "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")" 0
 }
 
+has_ml_kem() { ! docker logs "$NAME" 2>&1 | grep -F "no post-quantum key exchange"; }
 runs_as_vpnserver() { inside grep -qE '^Uid:([[:space:]]+999){4}$' /proc/1/status; }
 small_enough() {
 	local id bytes
@@ -153,6 +157,7 @@ fi
 
 echo "== use"
 check "the server runs as vpnserver" runs_as_vpnserver
+check "its OpenSSL has post-quantum key exchange" has_ml_kem
 need "it makes the user bob" add_user bob
 check "docker restart works" quiet docker restart -t 10 "$NAME"
 need "the server is ready again" ready

@@ -44,7 +44,7 @@ session_protocol() {
 section "everything is old"
 old server_files
 old new_host_key >/dev/null
-server_conf
+server_conf IPV6=false
 old start_server
 need "create_user and import" old new_client alice $CLI
 client_snapshot alice >"$D/alice.before"

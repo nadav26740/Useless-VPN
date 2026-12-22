@@ -12,6 +12,8 @@ NEW=$(realpath -- "$1") || exit 2
 OLD=
 [ 1 -eq $# ] || OLD=$(realpath -- "$2") || exit 2
 D=$(mktemp -d "${TMPDIR:-/tmp}/uvpn-compat.XXXXXX") || exit 1
+# Both sides use this machine's OpenSSL, and v0.5.0 takes its defaults, which have the same order.
+BEST=$("$NEW/tests/compat_client" --key-exchange) || exit 2
 trap 'exit 130' INT TERM
 trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf -- "$D"' EXIT
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}
@@ -104,13 +106,17 @@ CONF
 	check "the client imports the bundle" quiet \
 		"$CLIENT/cli/vpnctl" import "$dir/clients/bundles/alice.bundle" --dir "$dir/alice"
 	timeout 60 "$program" "$dir/alice/client.conf" >"$dir/steps" 2>"$dir/client.log" || FAILED=1
-	grep -v '^protocol=' "$dir/steps"
+	grep -vE '^(protocol|key_exchange)=' "$dir/steps"
 	check "the UDP keys were renewed at least twice" rekeyed
-	# Only new programs can say which protocol a session uses.
-	[ "$CLIENT" != "$NEW" ] ||
+	# Only new programs can say which protocol and key exchange a session uses.
+	if [ "$CLIENT" = "$NEW" ]; then
 		check "the client says protocol $protocol" grep -qx "protocol=$protocol" "$dir/steps"
-	[ "$SERVER" != "$NEW" ] ||
+		check "the client says key exchange $BEST" grep -qx "key_exchange=$BEST" "$dir/steps"
+	fi
+	if [ "$SERVER" = "$NEW" ]; then
 		check "the server says protocol $protocol" logged "session alice: protocol $protocol,"
+		check "the server says key exchange $BEST" logged ", key exchange $BEST"
+	fi
 	check "no session is left" [ 0 -eq "$(rows)" ]
 	check "the server forgets the user" quiet admin delete_user alice
 	timeout 60 "$program" "$dir/alice/client.conf" --refused 2>>"$dir/client.log" || FAILED=1

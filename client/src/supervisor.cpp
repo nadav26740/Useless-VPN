@@ -125,6 +125,16 @@ Err Supervisor::start(std::string& error)
 		error = "can't open the log file " + settings.log_file;
 		return Err::io;
 	}
+	if (const char* const problem = post_quantum_problem(settings.post_quantum, ml_kem_available());
+	    nullptr != problem)
+	{
+		if (PostQuantum::required == settings.post_quantum)
+		{
+			error = problem;
+			return Err::invalid;
+		}
+		logger_.warn("{}", problem);
+	}
 	// 4. Signals, timers and the control socket.
 	if (const Err err = watch_signals(error); Err::ok != err)
 	{

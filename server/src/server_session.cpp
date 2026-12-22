@@ -108,6 +108,7 @@ void ServerSession::continue_handshake() noexcept
 void ServerSession::login() noexcept
 {
 	peer_.protocol = data_.tls->version().value_or(proto::Version::v2);
+	peer_.key_exchange = data_.tls->key_exchange().value_or(KeyExchange::x25519);
 	if (!authorize())
 	{
 		return;
@@ -265,9 +266,10 @@ void ServerSession::open_session(std::optional<Welcome> welcome) noexcept
 			return;
 		}
 		since_ = std::chrono::system_clock::now();
-		context_.logger.debug("session {}: protocol {}, client version {}", name_,
+		context_.logger.debug("session {}: protocol {}, client version {}, key exchange {}", name_,
 		                      static_cast<unsigned>(peer_.protocol),
-		                      peer_.software_version.empty() ? "unknown" : peer_.software_version);
+		                      peer_.software_version.empty() ? "unknown" : peer_.software_version,
+		                      to_string(peer_.key_exchange));
 		if (0 != context_.blackhole_ms)
 		{
 			data_.muted_until_ms = now() + context_.blackhole_ms; // test mode

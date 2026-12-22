@@ -1,6 +1,6 @@
 # 02 Protocol (normative)
 
-Protocol versions **3** and **2**. ALPN picks one per connection (§4.1). Everything here holds for both, except where a version is named. Version 2 is what v0.5.0 speaks, and it never changes. Version 3 comes with units 43 and 44, the post-quantum groups of §4.1 with unit 21.
+Protocol versions **3** and **2**. ALPN picks one per connection (§4.1). Everything here holds for both, except where a version is named. Version 2 is what v0.5.0 speaks, and it never changes.
 
 Every multi-byte integer is **big-endian**. Every size is in bytes. ASCII labels are written without a terminating NUL.
 
@@ -57,7 +57,7 @@ UDP carries IP packets, UDP_PROBE and UDP_PROBE_PONG, and nothing else.
   | `required` | X25519MLKEM768 | that one |
   | `off` | X25519 | that one |
 
-  The server prefers X25519MLKEM768 whenever both sides allow it. Without a common group the handshake fails. The group is independent of the protocol version.
+  The server prefers X25519MLKEM768 whenever both sides allow it, also when the client lists X25519 first. In OpenSSL's group list that takes a `/` between the two, not a `:`. Without a common group the handshake fails. The group is independent of the protocol version.
 - The groups are always listed by name, never with OpenSSL's `DEFAULT` keyword (CVE-2026-2673). With an OpenSSL that has no ML-KEM, `optional` means X25519 only, with a warning in the log, and `required` stops the program at startup.
 - After a failed handshake the client never tries again with weaker settings. That would let an attacker who blocks packets choose the key exchange.
 - No session tickets, no resumption, no 0-RTT.

@@ -17,6 +17,7 @@
 #define VPN_HELLO_HPP
 
 #include "vpn/error.hpp"
+#include "vpn/key_exchange.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/tun_config.hpp"
 
@@ -82,6 +83,7 @@ struct PeerInfo
 {
 	proto::Version protocol = proto::Version::v2;
 	std::string software_version; /**< Empty in version 2, or when the peer didn't send it. */
+	KeyExchange key_exchange = KeyExchange::x25519; /**< Agreed by TLS, in every version. */
 };
 
 /**
