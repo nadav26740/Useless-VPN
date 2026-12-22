@@ -27,6 +27,8 @@ const char* to_string(Err err) noexcept
 		return "busy";
 	case Err::again:
 		return "try again";
+	case Err::unsupported:
+		return "unsupported";
 	}
 	return "unknown error";
 }

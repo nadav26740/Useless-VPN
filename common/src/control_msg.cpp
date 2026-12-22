@@ -27,8 +27,9 @@ constexpr std::array TYPES{ Type::heartbeat,        Type::pong,
 	                        Type::rekey_ack,        Type::udp_register,
 	                        Type::udp_register_ack, Type::udp_probe,
 	                        Type::udp_probe_pong,   Type::fallback_notice,
-	                        Type::error,            Type::close };
-static_assert(std::variant_size_v<Body> == TYPES.size());
+	                        Type::error,            Type::close,
+	                        Type::hello,            Type::welcome };
+static_assert(std::variant_size_v<Body> == TYPES.size() + 1); // and Unsupported
 
 template <std::unsigned_integral T>
 void append(Bytes& out, T value)
@@ -56,6 +57,10 @@ void append_error(Bytes& out, const Error& error)
 
 Err append_payload(Bytes& out, const Body& body)
 {
+	if (std::holds_alternative<Unsupported>(body))
+	{
+		return Err::invalid;
+	}
 	switch (type_of(body))
 	{
 	case Type::heartbeat:
@@ -86,6 +91,10 @@ Err append_payload(Bytes& out, const Body& body)
 	case Type::close:
 		append(out, static_cast<std::uint16_t>(std::get<Close>(body).reason));
 		break;
+	case Type::hello:
+		return vpn::encode(std::get<Hello>(body), out);
+	case Type::welcome:
+		return vpn::encode(std::get<Welcome>(body), out);
 	}
 	return Err::ok;
 }
@@ -125,6 +134,30 @@ std::optional<Body> parse_tun_config(View in)
 	return config;
 }
 
+/** Parses HELLO or WELCOME. */
+template <class Opening>
+std::optional<Body> parse_opening(Type type, View in)
+{
+	Opening opening;
+	std::uint16_t field = 0;
+	const Err err = vpn::decode(in, opening, field);
+
+	if (Err::unsupported == err)
+	{
+		return Unsupported{ type, field };
+	}
+	return (Err::ok == err) ? std::optional<Body>(std::move(opening)) : std::nullopt;
+}
+
+/** Tells whether a version has a message type. */
+bool is_known(Type type, proto::Version version) noexcept
+{
+	const bool v2 = proto::Version::v2 == version;
+
+	return TYPES.end() != std::ranges::find(TYPES, type) &&
+	       (v2 ? (Type::hello != type && Type::welcome != type) : Type::tun_config != type);
+}
+
 /** Parses a payload. Gives nothing for an unknown type, a wrong size or bad contents. */
 std::optional<Body> parse_payload(Type type, View in)
 {
@@ -159,6 +192,10 @@ std::optional<Body> parse_payload(Type type, View in)
 		return parse_error(in);
 	case Type::close:
 		return when(2 == in.size(), [&] { return Close{ Code{ u16() } }; });
+	case Type::hello:
+		return parse_opening<Hello>(type, in);
+	case Type::welcome:
+		return parse_opening<Welcome>(type, in);
 	}
 	return std::nullopt;
 }
@@ -167,7 +204,9 @@ std::optional<Body> parse_payload(Type type, View in)
 
 Type type_of(const Body& body) noexcept
 {
-	return TYPES[body.index()];
+	const auto* const unsupported = std::get_if<Unsupported>(&body);
+
+	return (nullptr == unsupported) ? TYPES[body.index()] : unsupported->type;
 }
 
 Err encode(const Message& message, Bytes& out)
@@ -186,15 +225,24 @@ Err encode(const Message& message, Bytes& out)
 	return Err::ok;
 }
 
-Err decode(View in, Message& out)
+Err decode(View in, Message& out, proto::Version version)
 {
 	if (HEADER_SIZE > in.size() ||
 	    HEADER_SIZE + bytes::get<std::uint16_t>(&in[5]) != in.size())
 	{
 		return Err::protocol;
 	}
-	std::optional<Body> body = parse_payload(Type{ in[0] }, in.subspan(HEADER_SIZE));
+	const Type type{ in[0] };
+	std::optional<Body> body;
 
+	if (is_known(type, version))
+	{
+		body = parse_payload(type, in.subspan(HEADER_SIZE));
+	}
+	else if (proto::Version::v3 == version)
+	{
+		body = Unsupported{ type, 0 };
+	}
 	if (!body)
 	{
 		return Err::protocol;
@@ -232,6 +280,10 @@ const char* to_string(Type type) noexcept
 		return "ERROR";
 	case Type::close:
 		return "CLOSE";
+	case Type::hello:
+		return "HELLO";
+	case Type::welcome:
+		return "WELCOME";
 	}
 	return "UNKNOWN";
 }
@@ -262,6 +314,8 @@ const char* to_string(Code code) noexcept
 		return "INTERNAL";
 	case Code::revoked:
 		return "REVOKED";
+	case Code::unsupported:
+		return "UNSUPPORTED";
 	}
 	return "UNKNOWN";
 }

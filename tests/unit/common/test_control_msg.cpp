@@ -278,4 +278,89 @@ TEST(names)
 	ASSERT_EQ(std::string("REVOKED"), to_string(ctrl::Code::revoked));
 	ASSERT_EQ(std::string("AUTH_FAILED"), to_string(static_cast<ctrl::Code>(3)));
 	ASSERT_EQ(std::string("UNKNOWN"), to_string(static_cast<ctrl::Code>(1)));
+	ASSERT_EQ(std::string("HELLO"), to_string(ctrl::Type::hello));
+	ASSERT_EQ(std::string("WELCOME"), to_string(ctrl::Type::welcome));
+	ASSERT_EQ(std::string("UNSUPPORTED"), to_string(static_cast<ctrl::Code>(13)));
+}
+
+TEST(version_3_knows_the_same_messages_except_tun_config)
+{
+	for (const Sample& sample : samples())
+	{
+		const Bytes wire = test::from_hex(sample.wire);
+		ctrl::Message back;
+		Bytes again;
+
+		ASSERT_EQ(Err::ok, ctrl::decode(wire, back, proto::Version::v3));
+		ASSERT_EQ(sample.message.request_id, back.request_id);
+		ASSERT_EQ(sample.type, ctrl::type_of(back.body));
+		if (ctrl::Type::tun_config == sample.type)
+		{
+			ASSERT_EQ(0, std::get<ctrl::Unsupported>(back.body).field);
+			continue;
+		}
+		ASSERT_EQ(Err::ok, ctrl::encode(back, again));
+		ASSERT_BYTES_EQ(wire, again);
+	}
+}
+
+TEST(version_3_reports_unknown_types_with_their_request_id)
+{
+	ctrl::Message back;
+
+	for (const unsigned type : { 0x00U, 0x03U, 0x04U, 0x0EU, 0x0FU, 0x12U, 0xFFU })
+	{
+		const Bytes wire{ static_cast<std::uint8_t>(type), 1, 2, 3, 4, 0, 2, 0xAA, 0xBB };
+
+		ASSERT_EQ(Err::ok, ctrl::decode(wire, back, proto::Version::v3));
+		ASSERT_EQ(0x01020304U, back.request_id);
+		ASSERT_EQ(type, static_cast<unsigned>(std::get<ctrl::Unsupported>(back.body).type));
+		ASSERT_EQ(0, std::get<ctrl::Unsupported>(back.body).field);
+	}
+	// The header must still be right.
+	ASSERT_EQ(Err::protocol,
+	          ctrl::decode(test::from_hex("20000000010001"), back, proto::Version::v3));
+	ASSERT_EQ(Err::protocol, ctrl::decode(test::from_hex("200000000100"), back, proto::Version::v3));
+	// A known type with a bad payload is still a protocol error.
+	ASSERT_EQ(Err::protocol,
+	          ctrl::decode(test::from_hex("0100000001000100"), back, proto::Version::v3));
+}
+
+TEST(hello_and_welcome_exist_only_in_version_3)
+{
+	Welcome welcome;
+
+	welcome.tunnel = sample_config(true, 2);
+	for (const ctrl::Message& message :
+	     { ctrl::Message{ 0, own_hello("0.9.6") }, ctrl::Message{ 0, welcome } })
+	{
+		Bytes wire;
+		Bytes again;
+		ctrl::Message back;
+
+		ASSERT_EQ(Err::ok, ctrl::encode(message, wire));
+		ASSERT_EQ(Err::protocol, ctrl::decode(wire, back));
+		ASSERT_EQ(Err::ok, ctrl::decode(wire, back, proto::Version::v3));
+		ASSERT_EQ(message.body.index(), back.body.index());
+		ASSERT_EQ(ctrl::type_of(message.body), ctrl::type_of(back.body));
+		ASSERT_TRUE(ctrl::is_allowed(ctrl::type_of(back.body), ctrl::Channel::tcp));
+		ASSERT_TRUE(!ctrl::is_allowed(ctrl::type_of(back.body), ctrl::Channel::udp));
+		ASSERT_EQ(Err::ok, ctrl::encode(back, again));
+		ASSERT_BYTES_EQ(wire, again);
+	}
+}
+
+TEST(an_unknown_critical_field_names_itself)
+{
+	Bytes wire;
+	ctrl::Message back;
+
+	ASSERT_EQ(Err::ok, ctrl::encode({ 0, own_hello("0.9.6") }, wire));
+	wire.insert(wire.end(), { 0x81, 0x23, 0, 0 });
+	wire[6] = static_cast<std::uint8_t>(wire[6] + 4);
+	ASSERT_EQ(Err::ok, ctrl::decode(wire, back, proto::Version::v3));
+	ASSERT_EQ(ctrl::Type::hello, ctrl::type_of(back.body));
+	ASSERT_EQ(0x0123, std::get<ctrl::Unsupported>(back.body).field);
+	ASSERT_EQ(Err::invalid, ctrl::encode(back, wire)); // it is only ever received
+	ASSERT_TRUE(wire.empty());
 }

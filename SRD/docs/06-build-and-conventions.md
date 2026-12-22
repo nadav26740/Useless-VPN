@@ -101,7 +101,7 @@ Warnings are errors. New source and test files need no CMake change. Tests named
 |---|---|---|
 | 0 | common | `error`, `protocol`, `bytes`, `secret`, `openssl_ptr`, `unique_fd`, `crypto`, `atomic_file` |
 | 0 | loop | `uv` (EventLoop, HandlePtr, Timer) |
-| 1 | common | `log`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
+| 1 | common | `log`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `hello`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
 | 1 | loop | `bridge`, `line_server` |
 | 1 | os | `state_file`, `tun`, `netlink`, `sysctl`, `nft`, `privilege` |
 | 2 | server | `session_registry`, `address_pool`, `rate_limiter`, `server_settings`, `authorized`, `user_manager`, `tun_router`, `client_receiver`, `server_sender`, `udp_steering`, `handover`, `server_network_setup`, `forwarding`, `nat_table` |

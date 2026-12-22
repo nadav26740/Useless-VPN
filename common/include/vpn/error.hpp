@@ -20,7 +20,8 @@ enum class [[nodiscard]] Err
 	crypto, /**< Authentication or another cryptographic operation failed. */
 	closed, /**< The other side or the object is gone. */
 	busy,
-	again /**< Nothing to do now, try later. */
+	again,      /**< Nothing to do now, try later. */
+	unsupported /**< Well formed, but the peer needs something that isn't known here. */
 };
 
 /**

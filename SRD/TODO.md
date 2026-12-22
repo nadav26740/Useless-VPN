@@ -38,7 +38,7 @@ The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests 
 ## Stage 6: Upgrading to post quantum cryptography
 Version negotiation first (units 42–45), so that this and later changes don't lock out old programs. Then the lean server image (46), which brings OpenSSL 3.5, then post-quantum TLS (21). Released as 0.9.6. Decisions P17–P20 and S20. The owner approves each unit before it starts.
 - [x] 42 Design: `01`, `02` (§4.1, §4.6, §4.7, §6), `04`, `10`, `13`
-- [ ] 43 HELLO and WELCOME codec with the field format, reserved values and `UNSUPPORTED`: unit tests, fuzz target and corpus
+- [x] 43 HELLO and WELCOME codec with the field format, reserved values and `UNSUPPORTED`: unit tests, fuzz target and corpus
 - [ ] 44 Protocol version 3 in the client and the server next to version 2: ALPN `/3` and `/2`, session start, unknown messages, `protocol` and version in `status` and `sessions`, the login flow in `03`, `08`, `09` and the diagrams, ProVerif `login.pv`
 - [ ] 45 Compatibility tests: the new client with a real v0.5.0 server, a v0.5.0 client with the new server, new with new; in CI
 - [ ] 46 Lean server image: Ubuntu 26.04 build, `scratch` + busybox runtime, the same uid, volumes and commands as today. `docs/docker.md`, `docker/release-image.sh`, `ci.yml` starts the image, connects a client, restarts it on a v0.5.0 volume and checks the size (at most 30 MB), `release.yml`

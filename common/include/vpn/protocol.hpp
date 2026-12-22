@@ -17,6 +17,13 @@ namespace vpn::proto
 /** TLS ALPN name. It carries the protocol version. */
 inline constexpr std::string_view ALPN = "useless-vpn/2";
 
+/** Protocol versions. ALPN picks one per connection. */
+enum class Version : std::uint8_t
+{
+	v2 = 2, /**< What v0.5.0 speaks. It never changes. */
+	v3 = 3  /**< Starts with HELLO and WELCOME, and tolerates unknown messages. */
+};
+
 inline constexpr std::uint16_t DEFAULT_TCP_PORT = 443;
 inline constexpr std::uint16_t DEFAULT_UDP_PORT = 52550;
 
@@ -31,6 +38,11 @@ inline constexpr std::size_t UDP_PREFIX_SIZE = 4;
 inline constexpr std::size_t HEADER_SIZE = 10;
 inline constexpr std::size_t TAG_SIZE = 16;
 inline constexpr std::size_t UDP_WORKER_BYTE = 2; /**< Offset of the worker byte in session_id. */
+
+// HELLO and WELCOME: values that never get a meaning, so receivers must ignore them.
+inline constexpr std::uint16_t RESERVED_FIELD_FIRST = 0x7A00;
+inline constexpr std::uint16_t RESERVED_FIELD_LAST = 0x7AFF;
+inline constexpr std::uint8_t RESERVED_ENTRY_FIRST = 0xF0; /**< The last one is 0xFF. */
 
 inline constexpr std::uint16_t DEFAULT_MTU = 1400;
 inline constexpr std::uint16_t MIN_MTU = 576;
