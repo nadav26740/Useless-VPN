@@ -46,7 +46,7 @@ Err SysctlForwarding::enable_one(std::string_view name, std::string_view key,
 		error = "can't record " + std::string(key) + " in the state file";
 		return Err::io;
 	}
-	return sysctl_.write(std::string(name), "1", error);
+	return set(name, "1", error);
 }
 
 Err SysctlForwarding::restore(std::string_view key, const std::string& old_value,
@@ -59,14 +59,27 @@ Err SysctlForwarding::restore(std::string_view key, const std::string& old_value
 	}
 	if (IPV4_KEY == key)
 	{
-		return sysctl_.write(std::string(IPV4_FORWARD), old_value, error);
+		return set(IPV4_FORWARD, old_value, error);
 	}
 	if (IPV6_KEY == key)
 	{
-		return sysctl_.write(std::string(IPV6_FORWARD), old_value, error);
+		return set(IPV6_FORWARD, old_value, error);
 	}
 	error = "not a forwarding key: " + std::string(key);
 	return Err::invalid;
+}
+
+Err SysctlForwarding::set(std::string_view name, const std::string& value,
+                          std::string& error) const
+{
+	const std::string path(name);
+	std::string current;
+
+	if (std::string ignored; Err::ok == sysctl_.read(path, current, ignored) && value == current)
+	{
+		return Err::ok;
+	}
+	return sysctl_.write(path, value, error);
 }
 
 } // namespace vpn::server

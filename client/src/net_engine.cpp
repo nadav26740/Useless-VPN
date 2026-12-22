@@ -215,10 +215,14 @@ void NetEngine::end_session() noexcept
 	}
 }
 
-void NetEngine::established(const TunConfig& config, DataTransport transport)
+void NetEngine::established(const TunConfig& config, DataTransport transport,
+                            const PeerInfo& server)
 {
-	logger_.info("session established over {}", to_string(transport));
-	post(net::SessionEstablished{ config, transport });
+	logger_.info("session established over {}, protocol {}, server version {}, key exchange {}",
+	             to_string(transport), static_cast<unsigned>(server.protocol),
+	             server.software_version.empty() ? "unknown" : server.software_version,
+	             to_string(server.key_exchange));
+	post(net::SessionEstablished{ config, transport, server });
 }
 
 void NetEngine::setting_result(bool applied, std::string_view reason)

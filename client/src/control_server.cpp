@@ -160,14 +160,21 @@ void ControlServer::broadcast(std::string_view text)
 
 std::string ControlServer::status_text(const ClientStatus& status)
 {
+	const bool has_version = status.peer && !status.peer->software_version.empty();
+
 	return std::format("state={} transport={} tun_ip={} tun_ip6={} server={} rx_packets={} "
-	                   "tx_packets={} dropped={} reconnects={} rx_bytes={} tx_bytes={} since={}",
+	                   "tx_packets={} dropped={} reconnects={} rx_bytes={} tx_bytes={} since={} "
+	                   "protocol={} server_version={} key_exchange={}",
 	                   to_string(status.state),
 	                   status.transport ? to_string(*status.transport) : "none",
 	                   ip4_text(status.tun), ip6_text(status.tun), values::to_text(status.server),
 	                   status.counters.rx_packets, status.counters.tx_packets,
 	                   status.counters.dropped, status.reconnects, status.counters.rx_bytes,
-	                   status.counters.tx_bytes, time_text(status.since));
+	                   status.counters.tx_bytes, time_text(status.since),
+	                   status.peer ? std::to_string(static_cast<unsigned>(status.peer->protocol))
+	                               : "none",
+	                   has_version ? status.peer->software_version : "none",
+	                   status.peer ? to_string(status.peer->key_exchange) : "none");
 }
 
 LineServer::Handler ControlServer::command(std::size_t fields, Run run)

@@ -62,6 +62,14 @@ sudo tests/e2e/run.sh
 sudo tests/e2e/run_server.sh
 ```
 
+If you change the protocol, the login or a file format, also check that the last release still works with your build. CI does the same:
+
+```sh
+tests/compat/build_old.sh v0.5.0 build-old
+tests/compat/run.sh build build-old/build
+sudo tests/e2e/run_compat.sh build build-old/build
+```
+
 [`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) describes every test, the fuzz targets and the ProVerif models. Add or update a test for each behavior you change. A bug fix comes with a test that failed before the fix.
 
 ## Code style

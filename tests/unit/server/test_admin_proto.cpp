@@ -61,6 +61,7 @@ struct FakeActions final : public server::AdminActions
 		server::worker::SessionRow udp = tcp;
 
 		udp.name = "bob";
+		udp.client = { proto::Version::v3, "0.9.6", KeyExchange::x25519mlkem768 };
 		udp.tun_ip = { 10, 8, 0, 3 };
 		udp.tun_ip6 = TunIp6{ { 0xFD, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3 }, 64 };
 		udp.transport = server::Transport::udp;
@@ -241,10 +242,12 @@ TEST(sessions_is_a_counted_list)
 	ASSERT_EQ(3U, lines.size());
 	EXPECT_EQ("OK count=2", lines[0]);
 	EXPECT_EQ("ROW name=alice fp=" + fp + " tun_ip=10.8.0.2 tun_ip6=none peer=192.0.2.7:40000 " +
-	              "transport=tcp since=1970-01-01T00:00:00Z rx=5 tx=6",
+	              "transport=tcp since=1970-01-01T00:00:00Z rx=5 tx=6 protocol=2 version=none "
+	              "key_exchange=x25519",
 	          lines[1]);
 	EXPECT_EQ("ROW name=bob fp=" + fp + " tun_ip=10.8.0.3 tun_ip6=fd00:8::3 peer=192.0.2.7:40000 " +
-	              "transport=udp since=1970-01-01T00:00:00Z rx=5 tx=6",
+	              "transport=udp since=1970-01-01T00:00:00Z rx=5 tx=6 protocol=3 version=0.9.6 "
+	              "key_exchange=x25519mlkem768",
 	          lines[2]);
 }
 

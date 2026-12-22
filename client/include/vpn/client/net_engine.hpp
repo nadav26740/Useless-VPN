@@ -57,7 +57,8 @@ private:
 	void post(net::Event event) noexcept;
 
 	// ISessionEvents
-	void established(const TunConfig& config, DataTransport transport) override;
+	void established(const TunConfig& config, DataTransport transport,
+	                 const PeerInfo& server) override;
 	void setting_result(bool applied, std::string_view reason) override;
 	void transport_changed(DataTransport transport, std::string_view reason) override;
 	void fingerprint(const TunConfig::Ip4& server_ip, const crypto::PublicKey& key) override;

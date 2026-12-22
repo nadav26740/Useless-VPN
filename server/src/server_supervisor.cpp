@@ -237,6 +237,16 @@ Err ServerSupervisor::start(std::string& error)
 	{
 		return err;
 	}
+	if (const char* const problem = post_quantum_problem(settings_.post_quantum, ml_kem_available());
+	    nullptr != problem)
+	{
+		if (PostQuantum::required == settings_.post_quantum)
+		{
+			error = problem;
+			return Err::invalid;
+		}
+		logger_.warn("{}", problem);
+	}
 	crypto::SecretKey seed;
 	crypto::PublicKey host_key{};
 	const uid_t owner = options_.test.no_root ? ::geteuid() : 0;
@@ -248,7 +258,8 @@ Err ServerSupervisor::start(std::string& error)
 	}
 	if (Err::ok == crypto::ed25519_public(seed, host_key))
 	{
-		tls_ = TlsContext::create(TlsRole::server, seed);
+		tls_ = TlsContext::create(TlsRole::server, seed,
+		                          { .post_quantum = settings_.post_quantum });
 	}
 	if (nullptr == tls_)
 	{

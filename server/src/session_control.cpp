@@ -69,9 +69,20 @@ ControlResult SessionControl::on_tcp(DataSession& session, const ctrl::Message& 
 			    // server makes none.
 			    return (0 == id) ? ControlResult::close : ControlResult::keep;
 		    }
+		    else if constexpr (std::is_same_v<Body, ctrl::Unsupported>)
+		    {
+			    if (0 != body.field)
+			    {
+				    return ControlResult::protocol_error; // a second HELLO, or a WELCOME
+			    }
+			    // From a newer client: refuse a request, ignore anything else.
+			    return (0 == id)
+			               ? ControlResult::keep
+			               : reply(session, { id, ctrl::Error{ ctrl::Code::unsupported, {} } });
+		    }
 		    else
 		    {
-			    return ControlResult::protocol_error; // only the server sends these
+			    return ControlResult::protocol_error; // a second HELLO, or only the server sends it
 		    }
 	    },
 	    message.body);

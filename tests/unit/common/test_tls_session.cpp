@@ -37,9 +37,10 @@ crypto::PublicKey public_of(std::uint8_t value)
 }
 
 std::unique_ptr<TlsSession> make_session(TlsRole role, std::uint8_t seed,
-                                         const std::optional<crypto::PublicKey>& host_key = {})
+                                         const std::optional<crypto::PublicKey>& host_key = {},
+                                         const TlsOptions& options = {})
 {
-	const auto context = TlsContext::create(role, seed_of(seed));
+	const auto context = TlsContext::create(role, seed_of(seed), options);
 
 	ASSERT_TRUE(nullptr != context);
 	auto session = TlsSession::create(*context, host_key);
@@ -60,10 +61,11 @@ std::unique_ptr<TlsSession> make_server()
 struct RawOptions
 {
 	const char* key_type = "ED25519"; // nullptr: no certificate
-	std::string_view alpn = proto::ALPN;
+	std::string_view alpn = proto::alpn(proto::Version::v2);
 	int max_version = TLS1_3_VERSION;
 	bool expired = false;
 	bool extra_cert = false;
+	const char* groups = nullptr; // nullptr: OpenSSL's own
 };
 
 /** A peer that is plain OpenSSL, accepts every certificate and can break the rules. */
@@ -83,6 +85,10 @@ public:
 		{
 			ASSERT_EQ(0, SSL_CTX_set_alpn_protos(ctx_.get(), alpn_.data(),
 			                                     static_cast<unsigned int>(alpn_.size())));
+		}
+		if (nullptr != options.groups)
+		{
+			ASSERT_EQ(1, SSL_CTX_set1_groups_list(ctx_.get(), options.groups));
 		}
 		if (nullptr != options.key_type)
 		{
@@ -559,9 +565,152 @@ TEST(expired_certificates_are_accepted)
 	ASSERT_EQ(TlsState::open, server->state());
 }
 
+TEST(the_newest_common_version_is_used)
+{
+	using enum proto::Version;
+	const auto agreed = [](proto::Version client_newest, proto::Version server_newest)
+	{
+		const auto client =
+		    make_session(TlsRole::client, CLIENT_SEED, public_of(SERVER_SEED),
+		                 { .newest = client_newest });
+		const auto server = make_session(TlsRole::server, SERVER_SEED, {}, { .newest = server_newest });
+
+		ASSERT_TRUE(!client->version() && !server->version());
+		connect(*client, *server);
+		ASSERT_EQ(TlsState::open, client->state());
+		ASSERT_TRUE(client->version().has_value() && client->version() == server->version());
+		return *client->version();
+	};
+
+	ASSERT_TRUE(v3 == agreed(v3, v3));
+	ASSERT_TRUE(v2 == agreed(v3, v2));
+	ASSERT_TRUE(v2 == agreed(v2, v3));
+	ASSERT_TRUE(v2 == agreed(v2, v2));
+}
+
+TEST(a_version_that_was_not_offered_is_refused)
+{
+	const RawPeer raw_server(TlsRole::server, { .alpn = proto::alpn(proto::Version::v3) });
+	const auto client = make_session(TlsRole::client, CLIENT_SEED, {}, { .newest = proto::Version::v2 });
+
+	connect(*client, raw_server);
+	ASSERT_EQ(TlsState::failed, client->state());
+	ASSERT_TRUE(!client->version());
+	ASSERT_EQ(0, raw_server.received(SSL3_MT_CERTIFICATE));
+}
+
+/** @return Whether a side can use that key exchange (SRD/docs/02-protocol.md §4.1). */
+bool allows(const TlsOptions& side, KeyExchange exchange)
+{
+	return (KeyExchange::x25519mlkem768 == exchange)
+	           ? side.ml_kem && PostQuantum::off != side.post_quantum
+	           : PostQuantum::required != side.post_quantum;
+}
+
+/** @return Every mode, with ML-KEM (when this OpenSSL has it) and without. */
+std::vector<TlsOptions> every_mode()
+{
+	std::vector<TlsOptions> all;
+
+	for (const PostQuantum mode : { PostQuantum::optional, PostQuantum::required, PostQuantum::off })
+	{
+		all.push_back({ .post_quantum = mode, .ml_kem = false });
+		if (ml_kem_available())
+		{
+			all.push_back({ .post_quantum = mode, .ml_kem = true });
+		}
+	}
+	return all;
+}
+
+TEST(every_pair_of_post_quantum_modes)
+{
+	using enum KeyExchange;
+
+	for (const TlsOptions& client_side : every_mode())
+	{
+		for (const TlsOptions& server_side : every_mode())
+		{
+			if (!client_side.ml_kem && PostQuantum::required == client_side.post_quantum)
+			{
+				ASSERT_TRUE(nullptr == TlsContext::create(TlsRole::client, seed_of(1), client_side));
+				continue;
+			}
+			if (!server_side.ml_kem && PostQuantum::required == server_side.post_quantum)
+			{
+				ASSERT_TRUE(nullptr == TlsContext::create(TlsRole::server, seed_of(1), server_side));
+				continue;
+			}
+			const auto client =
+			    make_session(TlsRole::client, CLIENT_SEED, public_of(SERVER_SEED), client_side);
+			const auto server = make_session(TlsRole::server, SERVER_SEED, {}, server_side);
+			const auto both = [&](KeyExchange exchange)
+			{ return allows(client_side, exchange) && allows(server_side, exchange); };
+
+			ASSERT_TRUE(!client->key_exchange() && !server->key_exchange());
+			connect(*client, *server);
+			if (!both(x25519mlkem768) && !both(x25519))
+			{
+				ASSERT_EQ(TlsState::failed, client->state());
+				ASSERT_EQ(TlsState::failed, server->state());
+				ASSERT_TRUE(!client->key_exchange() && !server->key_exchange());
+				continue;
+			}
+			ASSERT_EQ(TlsState::open, client->state());
+			ASSERT_EQ(TlsState::open, server->state());
+			ASSERT_TRUE((both(x25519mlkem768) ? x25519mlkem768 : x25519) == client->key_exchange());
+			ASSERT_TRUE(client->key_exchange() == server->key_exchange());
+		}
+	}
+}
+
+TEST(the_server_prefers_ml_kem_whatever_the_client_lists_first)
+{
+	if (!ml_kem_available())
+	{
+		SKIP("this OpenSSL has no ML-KEM");
+	}
+	for (const char* const groups : { "X25519:X25519MLKEM768", "*X25519:*X25519MLKEM768",
+	                                  "P-256:X25519:X25519MLKEM768" })
+	{
+		const RawPeer raw_client(TlsRole::client, { .groups = groups });
+		const auto server = make_session(TlsRole::server, SERVER_SEED);
+
+		connect(raw_client, *server);
+		ASSERT_EQ(TlsState::open, server->state());
+		ASSERT_TRUE(KeyExchange::x25519mlkem768 == server->key_exchange());
+	}
+}
+
+TEST(either_choice_of_the_server_takes_one_round_trip)
+{
+	std::vector<const char*> choices{ "X25519" };
+
+	if (ml_kem_available())
+	{
+		choices.push_back("X25519MLKEM768");
+	}
+	for (const char* const groups : choices)
+	{
+		const RawPeer raw_server(TlsRole::server, { .groups = groups });
+		const auto client = make_session(TlsRole::client, CLIENT_SEED,
+		                                 tls_cert_key(SSL_get_certificate(raw_server.ssl())));
+
+		connect(*client, raw_server);
+		ASSERT_EQ(TlsState::open, client->state());
+		ASSERT_EQ(1, raw_server.received(SSL3_MT_CLIENT_HELLO)); // 2 after a HelloRetryRequest
+	}
+}
+
+TEST(other_groups_are_refused)
+{
+	assert_refused_by_both({ .groups = "P-256" });
+}
+
 TEST(alpn_is_required)
 {
 	assert_refused_by_both({ .alpn = "useless-vpn/1" });
+	assert_refused_by_both({ .alpn = "useless-vpn/4" });
 	assert_refused_by_both({ .alpn = "" });
 }
 

@@ -113,6 +113,7 @@ sudo vpnctl set tunnel.kill_switch true
 | `tunnel.kill_switch` | `false` | yes | block all other traffic while connected or reconnecting (section 5) |
 | `tunnel.udp_silent_drop` | `true` | yes | drop bad UDP packets without answering |
 | `tunnel.rekey_interval_s` | `300` | yes | seconds between UDP key changes, 60–3600 |
+| `tunnel.post_quantum` | `optional` | no: edit the file and restart | key exchange that a future quantum computer can't break (X25519MLKEM768). It needs OpenSSL 3.5 or later on both sides. `optional`: use it when both have it, else X25519. `required`: never connect without it. `off`: X25519 only; try this if the login hangs behind an old router, because the first message is larger with it. `vpnctl status` shows what the session uses as `key_exchange`. Version 0.5.0 doesn't know this key, so remove the line before going back to it |
 | `tunnel.tun_offload` | `true` | no: edit the file and restart | let the kernel hand `tun0` TCP and UDP packets of up to 64 KB, and join the server's TCP segments and UDP datagrams before writing them. Fewer system calls per byte; the server sees no difference. The UDP part needs Linux 6.2 or later. If the kernel refuses, the client uses what it has, down to a plain `tun0`, and logs a warning |
 | `tunnel.udp_offload` | `true` | no: edit the file and restart | send datagrams to the kernel in batches of up to 64 KB (UDP GSO) and take them back the same way (UDP GRO). The datagrams on the wire are the same; it only saves system calls and kernel work. Without kernel support (Linux 5.0 or later) the client sends them one by one |
 | `logging.level` | `info` | yes | `error`, `warn`, `info` or `debug` |
@@ -217,7 +218,7 @@ vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]
 
 | Command | Needs a running client | Does |
 |---|---|---|
-| `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since |
+| `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since, protocol version, server version, key exchange |
 | `get <key>` | yes | prints one setting |
 | `get` | yes | prints every setting, one `key=value` per line |
 | `set <key> <value>` | yes | changes and saves one setting |
@@ -235,7 +236,7 @@ With `--format=json` every command prints one JSON object on one line to stdout,
 
 ```console
 $ sudo vpnctl --format=json status
-{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z","protocol":3,"server_version":"0.9.6","key_exchange":"x25519mlkem768"}
 $ sudo vpnctl --format=json get
 {"settings":{"server.ip":"203.0.113.10","server.tcp_port":"443",...,"paths.state_file":"/var/lib/vpnclient/state"}}
 $ sudo vpnctl --format=json set tunnel.rekey_interval_s 5

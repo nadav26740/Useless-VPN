@@ -147,7 +147,7 @@ Useless VPN runs on Linux only, and you build it from source. Build it on both t
 |---|---|
 | C++ compiler | g++ 13 or clang 17 (they need `<format>`) |
 | Build tools | CMake 3.20, pkg-config, make |
-| Libraries, with their development packages | libuv 1.44, OpenSSL 3.0, libmnl 1.0.4, libnftables 1.0 |
+| Libraries, with their development packages | libuv 1.44, OpenSSL 3.0 (3.5 for post-quantum key exchange), libmnl 1.0.4, libnftables 1.0 |
 
 No other libraries are needed. CI builds on Ubuntu 24.04 (g++ 13 and clang 18), the oldest toolchain the project supports.
 
@@ -294,7 +294,7 @@ _For more, see the documentation:_
     - [x] 100-client load test
 - [ ] CI and releases with GitHub Actions: builds, tests (root and end to end included), clang-tidy and fuzzing on every push; binaries and the server image on every version tag
 - [ ] Post-quantum cryptography
-    - [ ] Hybrid TLS key exchange (`X25519MLKEM768`)
+    - [x] Hybrid TLS key exchange (`X25519MLKEM768`), with OpenSSL 3.5 or later on both sides
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
     - [ ] Post-quantum host and client keys (ML-DSA)
 - [x] Core changes for the GUI

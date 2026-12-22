@@ -8,6 +8,7 @@ useless-vpn/
 │                   cmake/VpnInstall.cmake   # install rules for the systemd units and example configs
 ├── SRD/                 # requirements and design
 ├── config/              # example configs and systemd units
+├── docker/              # server image: entrypoint, collect-root.sh (its files), release-image.sh
 ├── common/              # vpn_common: protocol, crypto, TLS, codecs, files. No libuv
 ├── loop/                # vpn_loop: libuv wrappers, Bridge, LineServer
 ├── os/                  # vpn_os: TUN, netlink, libnftables, sysctl, privileges, StateFile
@@ -22,7 +23,9 @@ useless-vpn/
     ├── fuzz/            # libFuzzer targets, -DVPN_FUZZ=ON with clang++
     ├── proverif/        # ProVerif models of the login, label "proverif" when proverif is installed
     ├── install/         # check of the install rules, label "install", no root
+    ├── compat/          # this version with an old release, label "compat", no root (08 §2d)
     ├── e2e/             # network-namespace tests, need root
+    ├── docker/          # test of the server image, needs Docker (08 §3b)
     └── bench/           # benchmarks and profiling, -DVPN_BENCH=ON, not run by ctest (08 §5)
 ```
 
@@ -101,7 +104,7 @@ Warnings are errors. New source and test files need no CMake change. Tests named
 |---|---|---|
 | 0 | common | `error`, `protocol`, `bytes`, `secret`, `openssl_ptr`, `unique_fd`, `crypto`, `atomic_file` |
 | 0 | loop | `uv` (EventLoop, HandlePtr, Timer) |
-| 1 | common | `log`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
+| 1 | common | `log`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `hello`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
 | 1 | loop | `bridge`, `line_server` |
 | 1 | os | `state_file`, `tun`, `netlink`, `sysctl`, `nft`, `privilege` |
 | 2 | server | `session_registry`, `address_pool`, `rate_limiter`, `server_settings`, `authorized`, `user_manager`, `tun_router`, `client_receiver`, `server_sender`, `udp_steering`, `handover`, `server_network_setup`, `forwarding`, `nat_table` |

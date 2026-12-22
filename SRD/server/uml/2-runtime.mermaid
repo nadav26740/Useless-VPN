@@ -67,19 +67,23 @@ classDiagram
         -optional~SessionPlace~ place
         -optional~PublicKey~ key
         -string name
+        -PeerInfo peer
         -HandshakeTicket ticket
         -TcpFramer framer
         -uint64 started_ms
         +start() Err
-        +end(Ending how, Code code) void
+        +end(Ending how, Code code, text) void
         +state() State
         +data() DataSession
         +since() time_point
         -continue_handshake() void
         -login() void
+        -authorize() bool
+        -on_hello(Hello hello) void
+        -open_session(welcome) void
         -on_frame(Frame frame) void
     }
-    note for ServerSession "TLS handshake, then login in one callback: key check, take_udp_secret, install key_id 0, registry claim, end a replaced session, TUN_CONFIG. end(): ERROR and/or CLOSE, release the slot, close after the writes (2 s linger)"
+    note for ServerSession "TLS handshake, then the key check. Version 3 waits for HELLO (hello_wait). Then in one callback: take_udp_secret, install key_id 0, registry claim, end a replaced session, TUN_CONFIG or WELCOME. end(): ERROR and/or CLOSE, release the slot, close after the writes (2 s linger)"
 
     class Ending {
         <<enumeration>>

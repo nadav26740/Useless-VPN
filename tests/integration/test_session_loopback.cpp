@@ -15,6 +15,7 @@
 #include "vpn/server/server_engine.hpp"
 #include "vpn/server/udp_steering.hpp"
 #include "vpn/unique_fd.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -181,6 +182,7 @@ struct ServerOptions
 	server::TestOptions test;
 	std::vector<Ip4> dns;
 	bool authorize = true; /**< Put the test's client key in the authorized keys. */
+	PostQuantum post_quantum = PostQuantum::optional;
 };
 
 /** One server worker on its own thread, and main's end of its bridge on the test's loop. */
@@ -207,7 +209,8 @@ struct Server
 
 		EXPECT_EQ(Err::ok, crypto::random_bytes(seed.span()));
 		EXPECT_EQ(Err::ok, crypto::ed25519_public(seed, key));
-		tls = TlsContext::create(TlsRole::server, seed);
+		tls = TlsContext::create(TlsRole::server, seed,
+		                         { .post_quantum = options.post_quantum });
 		EXPECT_TRUE(nullptr != tls);
 		handovers.push_back(std::make_unique<server::HandoverQueue>(4));
 		EXPECT_EQ(Err::ok, server::open_socket_group(server::SocketKind::tcp, { 127, 0, 0, 1 }, 0, 1,
@@ -470,6 +473,7 @@ struct Lab
 	std::unique_ptr<Relay> relay;
 	std::vector<std::unique_ptr<Client>> clients;
 	std::uint32_t next_number = 1;
+	PostQuantum post_quantum = PostQuantum::optional; /**< Of clients that connect from now on. */
 
 	explicit Lab(const ServerOptions& options = {})
 	{
@@ -540,6 +544,7 @@ struct Lab
 		command.settings.udp_enabled = udp;
 		command.settings.rekey_interval_s = rekey_interval_s;
 		command.settings.client_key = key_path;
+		command.settings.post_quantum = post_quantum;
 		command.key_owner = ::getuid();
 		command.host_key = server->key;
 		client.send(std::move(command));
@@ -632,6 +637,8 @@ TEST(a_tcp_session_carries_data_both_ways)
 	ASSERT_TRUE(client::DataTransport::tcp == up->transport);
 	ASSERT_EQ(TunConfig::PREFIX_LEN, up->config.prefix_len);
 	ASSERT_EQ(1400, up->config.mtu);
+	ASSERT_TRUE(proto::Version::v3 == up->server.protocol);
+	ASSERT_EQ(software_version(), std::string_view(up->server.software_version));
 	ASSERT_TRUE(lab.exchange(client));
 	ASSERT_EQ(0U, lab.relay->tunnel_count(true));
 
@@ -647,6 +654,50 @@ TEST(a_tcp_session_carries_data_both_ways)
 	ASSERT_TRUE(lab.client_key == rows[0].key);
 	ASSERT_TRUE(server::Transport::tcp == rows[0].transport);
 	ASSERT_TRUE(1 <= rows[0].rx_packets && 1 <= rows[0].tx_packets);
+	ASSERT_TRUE(proto::Version::v3 == rows[0].client.protocol);
+	ASSERT_EQ(software_version(), std::string_view(rows[0].client.software_version));
+}
+
+TEST(both_sides_show_the_key_exchange)
+{
+	const KeyExchange best =
+	    ml_kem_available() ? KeyExchange::x25519mlkem768 : KeyExchange::x25519;
+
+	for (const auto& [mode, expected] : { std::pair{ PostQuantum::optional, best },
+	                                      std::pair{ PostQuantum::off, KeyExchange::x25519 } })
+	{
+		Lab lab({ .test = {}, .dns = {}, .authorize = true, .post_quantum = mode });
+		Client& client = lab.add_client();
+		const net::SessionEstablished* const up = lab.establish(client, true);
+
+		ASSERT_TRUE(nullptr != up);
+		ASSERT_TRUE(expected == up->server.key_exchange);
+		ASSERT_TRUE(lab.exchange(client));
+
+		const std::vector<worker::SessionRow> rows = lab.sessions();
+
+		ASSERT_EQ(1U, rows.size());
+		ASSERT_TRUE(expected == rows[0].client.key_exchange);
+	}
+}
+
+TEST(a_client_that_requires_ml_kem_never_falls_back)
+{
+	if (!ml_kem_available())
+	{
+		SKIP("this OpenSSL has no ML-KEM");
+	}
+	Lab lab({ .test = {}, .dns = {}, .authorize = true, .post_quantum = PostQuantum::off });
+	Client& client = lab.add_client();
+
+	lab.post_quantum = PostQuantum::required;
+	lab.connect(client, false);
+	ASSERT_TRUE(
+	    lab.run_until([&client] { return nullptr != client.event<net::ConnectionLost>(); }));
+	ASSERT_TRUE(nullptr == client.event<net::SessionEstablished>());
+	ASSERT_TRUE(std::string::npos !=
+	            client.event<net::ConnectionLost>()->reason.find("post_quantum = required"));
+	ASSERT_TRUE(lab.sessions().empty());
 }
 
 TEST(a_udp_session_carries_data_over_udp)

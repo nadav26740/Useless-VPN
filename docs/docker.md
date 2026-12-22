@@ -1,6 +1,6 @@
 # Docker (server)
 
-The `Dockerfile` builds a server-only image on Ubuntu 24.04 (g++ 13), so the host's own compiler doesn't matter. The image holds `vpn-server` and `vpnserverctl`. Run the client and `vpnctl` on the client machine, as the [Client guide](client.md) explains.
+The `Dockerfile` builds a server-only image on Ubuntu 26.04 (OpenSSL 3.5), so the host's own compiler doesn't matter. The image itself has no Linux distribution in it, only `vpn-server`, `vpnserverctl`, the libraries they load and [busybox](https://busybox.net/) for the start script. It takes about 21 MB. Run the client and `vpnctl` on the client machine, as the [Client guide](client.md) explains.
 
 ## 1. Build the image
 
@@ -56,7 +56,7 @@ To make the same files yourself, for example for `arm64`, run `docker/release-im
 ```sh
 docker run -d --name vpn-server --restart unless-stopped \
 	--cap-add NET_ADMIN --device /dev/net/tun \
-	--security-opt systempaths=unconfined \
+	--sysctl net.ipv4.ip_forward=1 \
 	-p 443:443/tcp -p 52550:52550/udp \
 	-e VPN_PUBLIC_ADDRESS=203.0.113.10 \
 	-v vpnserver-etc:/etc/vpnserver -v vpnserver-state:/var/lib/vpnserver \
@@ -67,7 +67,8 @@ docker run -d --name vpn-server --restart unless-stopped \
 - `VPN_PUBLIC_ADDRESS` is the IPv4 that clients connect to. On EC2 it is the instance's public IPv4 or Elastic IP, not its private address. Use an Elastic IP: a plain public IP changes when the instance stops, and every user bundle holds the address. On the first start the container writes `/etc/vpnserver/server.conf` with it, and creates the host key and the client files. Later starts keep them.
 - Keep the host ports equal to `tcp_port` and `udp_port` in `server.conf` (443 and 52550 by default). The bundles tell clients to use those ports.
 - `NET_ADMIN` and `/dev/net/tun` let the server create its tunnel and nftables rules in the container's network namespace.
-- `systempaths=unconfined` makes `/proc/sys` writable. The server sets `net.ipv4.ip_forward` itself, and Docker mounts `/proc/sys` read-only by default. The setting only affects the container's own network namespace.
+- `--sysctl net.ipv4.ip_forward=1` turns on forwarding in the container's own network namespace, not on the host. The server can't do it there itself, because Docker keeps `/proc/sys` read-only. With `ipv6_enabled = true` in `server.conf`, also add `--sysctl net.ipv6.conf.all.forwarding=1`.
+- Up to version 0.5.0 the server needed `--security-opt systempaths=unconfined` instead, and on hosts with AppArmor (Ubuntu, Debian) also `--security-opt apparmor=unconfined`: without it, it stopped with `can't write /proc/sys/net/ipv4/ip_forward`. Neither is needed any more. Leave them out.
 - Add `-v` after `useless-vpn` for debug logging on the first run.
 
 To change other settings, edit the config in the volume and restart:
@@ -89,6 +90,8 @@ docker exec vpn-server vpnserverctl status
 docker logs -f vpn-server
 ```
 
+For a look inside, `docker exec -it vpn-server sh` starts a small shell with `ls`, `cat`, `grep`, `ps`, `vi`, `tar` and a few more. Other busybox commands need its name in front, for example `busybox ip addr`.
+
 ## 5. Update to a new image
 
 The users, the host key and the config live in the `vpnserver-etc` volume, so a new container keeps them:
@@ -97,6 +100,10 @@ The users, the host key and the config live in the `vpnserver-etc` volume, so a 
 docker stop vpn-server && docker rm vpn-server
 # load or build the new image, then run the same `docker run` as above
 ```
+
+Do this now and then even without a new version of the VPN. The image has no package manager, so security fixes for OpenSSL and the other libraries arrive only with a newly built image. When you build it yourself, `docker build --pull --no-cache -t useless-vpn .` takes the latest packages. Image scanners find the packages and their versions in `/var/lib/dpkg/status.d`.
+
+Volumes from version 0.5.0 work as they are, with the new `docker run` command. Stop the old container with `docker stop`. If it was killed instead and the new one ends with `can't write /proc/sys/net/ipv4/ip_forward`, run it once with the two old `--security-opt` options from section 3, so that it can clean up.
 
 Keep a copy of the volume. Losing the host key means every user needs a new bundle:
 

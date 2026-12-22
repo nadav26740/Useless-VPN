@@ -49,7 +49,7 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 | Event | Fields | Main thread action |
 |---|---|---|
 | FINGERPRINT_REQUEST | server_ip, server_pub | Only for a server not in known_hosts: prompt, then save and CONNECT again, or terminate on reject (§1) |
-| SESSION_ESTABLISHED | the whole TUN_CONFIG (IPv4, optional IPv6, optional pushed DNS list), transport | Run NetworkSetup, then send START_DATA |
+| SESSION_ESTABLISHED | the tunnel settings of TUN_CONFIG or WELCOME (IPv4, optional IPv6, optional pushed DNS list), transport, the server's protocol version and software version | Run NetworkSetup, then send START_DATA |
 | SETTING_RESULT | key, applied: bool, reason | Save the config on success, reply to the CLI or GUI client, broadcast `EVENT setting` (only for `tunnel.udp_enabled`) |
 | TRANSPORT_CHANGED | transport, reason (`udp_enabled`, `udp_disabled` or `fallback <CODE>`) | A running session moved its IP packets to another transport: broadcast `EVENT transport` (`04` §4) |
 | STATS | query id, rx_packets, tx_packets, dropped, rx_bytes, tx_bytes | Answer the `status` command that sent QUERY_STATS. Main adds `since`, the wall-clock time of its last entry into RUNNING |
@@ -59,7 +59,8 @@ This is the `Bridge<Command, Event>` template from `vpn_loop`, shared with the s
 
 ## 3. Network-thread modules
 
-- **SessionEstablisher:** an async state machine: `TCP_CONNECT → TLS → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG.
+- **SessionEstablisher:** an async state machine: `TCP_CONNECT → TLS → TUNCFG_WAIT → TRANSPORT_SELECT → DONE`. Every wait has a timeout (`02` §10). `02` §4.4 says which failures are FATAL and which are CONNECTION_LOST. The client counts as connected only after TUN_CONFIG or WELCOME.
+  - TUNCFG_WAIT waits for TUN_CONFIG in version 2 and for WELCOME in version 3 (`02` §4.6). In version 3 HELLO goes out in the same write as the end of the TLS handshake, and WELCOME is checked against it. A wrong or missing answer means CONNECTION_LOST.
 - **OutgoingModule:** on tun0 readable, it reads up to `IO_BATCH` packets until EAGAIN. Each one goes into a pool buffer with headroom, is sealed in place with flags = 0x01, and the whole batch goes to `Sender.send_data_batch`. A read error other than EAGAIN or EINTR means FATAL. It also writes the server's packets to tun0 (dropped on EAGAIN).
   - The reads and writes are the shared `TunReader` and `TunWriter` (`vpn/os/tun_io.hpp`), which the server's workers use too.
   - **With TUN offloads** (decision C14, START_DATA says whether tun0 has them): every read and write starts with a virtio-net header. A read of up to 64 KB is cut into segments, and the burst ends after about `IO_BATCH` segments. TCP segments or UDP datagrams from the server that continue one another are joined into one write. The joined packet is written before any packet that doesn't continue it, after each UDP read burst and after each TCP read (`Session::flush_tun`), so packets keep their order. The rules are the server's (`09` §5): checksums are checked before joining, and if the kernel refuses a joined write, its segments go one by one and joining stops.
@@ -124,7 +125,7 @@ On CONNECTION_LOST, if the client isn't already reconnecting or terminating:
 | Condition | Where detected | Action |
 |---|---|---|
 | TCP connect failure or timeout | network | CONNECTION_LOST, then reconnect |
-| TLS failure, EOF or timeout before TUN_CONFIG | network | CONNECTION_LOST, then reconnect with the kill switch kept |
+| TLS failure, EOF or timeout before TUN_CONFIG or WELCOME, a server that needs something this client doesn't know (`UNSUPPORTED`) | network | CONNECTION_LOST, then reconnect with the kill switch kept |
 | Host key changed, fingerprint rejected | main | Terminate |
 | AUTH_FAILED | network | FATAL, then terminate |
 | NetworkSetup failure | main | Terminate (the teardown undoes partial steps) |

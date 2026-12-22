@@ -31,7 +31,7 @@ inline constexpr std::string_view DEFAULT_SOCKET = "/run/vpnclient/control.sock"
  * (SRD/docs/04-config-and-control.md §2). `vpnctl get` without a key asks for each of them.
  * tests/unit/cli checks the list against the client's own.
  */
-inline constexpr std::array<std::string_view, 17> SETTING_KEYS{
+inline constexpr std::array<std::string_view, 18> SETTING_KEYS{
 	"server.ip",
 	"server.tcp_port",
 	"server.udp_port",
@@ -42,6 +42,7 @@ inline constexpr std::array<std::string_view, 17> SETTING_KEYS{
 	"tunnel.udp_offload",
 	"tunnel.udp_silent_drop",
 	"tunnel.rekey_interval_s",
+	"tunnel.post_quantum",
 	"logging.level",
 	"logging.file",
 	"paths.client_key",

@@ -47,6 +47,13 @@ struct TunConfig
 };
 
 /**
+ * @brief Checks the ranges given in TunConfig.
+ * @param config Settings of one client.
+ * @return False when a value can't be sent or accepted.
+ */
+[[nodiscard]] bool is_valid(const TunConfig& config) noexcept;
+
+/**
  * @brief Encodes a TUN_CONFIG payload.
  * @param config Settings to encode.
  * @param out The payload is appended to it. Unchanged on failure.

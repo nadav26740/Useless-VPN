@@ -61,3 +61,14 @@ if (TARGET vpn-server AND TARGET vpnserverctl)
 endif()
 add_test(NAME load.clients COMMAND load_clients --clients 20 --soak 10)
 set_tests_properties(load.clients PROPERTIES LABELS load TIMEOUT 300 SKIP_RETURN_CODE 77)
+
+# Old and new programs together (tests/compat, SRD/docs/08-testing.md §2d). ctest runs new with new.
+# With -DVPN_OLD_BUILD=<folder>, a build made by tests/compat/build_old.sh, it runs every pair.
+set(VPN_OLD_BUILD "" CACHE PATH "Build folder of an old release, for the compatibility tests")
+add_executable(compat_client compat/compat_client.cpp)
+target_link_libraries(compat_client PRIVATE vpn_client_core)
+if (CMAKE_BUILD_TYPE STREQUAL "Debug") # the server's test mode
+    add_test(NAME compat.versions
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/compat/run.sh ${CMAKE_BINARY_DIR} ${VPN_OLD_BUILD})
+    set_tests_properties(compat.versions PROPERTIES LABELS compat TIMEOUT 180)
+endif()

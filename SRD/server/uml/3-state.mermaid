@@ -12,7 +12,9 @@ stateDiagram-v2
     state LoggingIn {
         state replace_check <<choice>>
         [*] --> KeyCheck
-        KeyCheck --> UdpKeys : key in the worker's snapshot
+        KeyCheck --> UdpKeys : key in the worker's snapshot, version 2
+        KeyCheck --> hello_wait : key in the worker's snapshot, version 3
+        hello_wait --> UdpKeys : HELLO, choices made
         UdpKeys --> replace_check : exporter secret taken, key_id 0 installed
         replace_check --> TakeOver : key has a live session
         replace_check --> PickAddress : no live session
@@ -20,8 +22,8 @@ stateDiagram-v2
         PickAddress --> [*] : pinned, lease or lowest free
     }
 
-    LoggingIn --> Ended : not authorized (AUTH_FAILED), no address (NO_ADDRESS)
-    LoggingIn --> open : TUN_CONFIG sent, SESSION_UP
+    LoggingIn --> Ended : not authorized (AUTH_FAILED), no address (NO_ADDRESS), no HELLO in 10 s (CLOSE TIMEOUT), key removed (REVOKED), nothing in common (UNSUPPORTED)
+    LoggingIn --> open : TUN_CONFIG or WELCOME sent, SESSION_UP
 
     state open {
         state transport_choice <<choice>>

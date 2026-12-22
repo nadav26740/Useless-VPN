@@ -1,6 +1,7 @@
 /**
  * @file server_session.hpp
- * @brief One client's TCP connection on a worker: TLS handshake, login, TUN_CONFIG, frames, end
+ * @brief One client's TCP connection on a worker: TLS handshake, login, TUN_CONFIG or WELCOME,
+ *        frames, end
  *        (SRD/docs/09-server-architecture.md §3, §6).
  */
 #ifndef VPN_SERVER_SERVER_SESSION_HPP
@@ -10,6 +11,7 @@
 #include "vpn/crypto.hpp"
 #include "vpn/error.hpp"
 #include "vpn/framing.hpp"
+#include "vpn/hello.hpp"
 #include "vpn/log.hpp"
 #include "vpn/loop/uv.hpp"
 #include "vpn/server/client_receiver.hpp"
@@ -29,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vpn::server
@@ -37,7 +40,7 @@ namespace vpn::server
 /** A worker's copy of the authorized keys: key → client name. */
 using AuthorizedKeys = std::map<crypto::PublicKey, std::string>;
 
-/** What TUN_CONFIG tells every client, besides its own address. */
+/** What TUN_CONFIG and WELCOME tell every client, besides its own address. */
 struct SessionNetwork
 {
 	TunConfig::Ip4 subnet{};
@@ -72,7 +75,7 @@ struct WorkerContext
 	SessionNetwork network;
 	AuthorizedKeys authorized;
 	SessionEvents events;
-	std::uint64_t blackhole_ms = 0; /**< Test mode --blackhole: silence after TUN_CONFIG. */
+	std::uint64_t blackhole_ms = 0; /**< Test mode --blackhole: silence after login. */
 };
 
 /** How a session ends. */
@@ -92,6 +95,7 @@ public:
 	enum class State
 	{
 		handshake,
+		hello_wait, /**< Version 3: the key is authorized, HELLO hasn't come yet. */
 		open,
 		ended
 	};
@@ -113,7 +117,8 @@ public:
 	ServerSession& operator=(const ServerSession&) = delete;
 
 	/**
-	 * @brief Starts reading. The handshake has HANDSHAKE_TIMEOUT, which the Sweeper enforces.
+	 * @brief Starts reading. The handshake and HELLO have HANDSHAKE_TIMEOUT, which the Sweeper
+	 *        enforces.
 	 * @return Err::ok, Err::crypto when TLS can't start, or Err::io when libuv fails. Then the
 	 *         session has ended.
 	 */
@@ -124,8 +129,9 @@ public:
 	 *        once the last bytes are out. The SessionSet destroys it later. Ending twice does nothing.
 	 * @param how What to tell the client.
 	 * @param code The code for ERROR and CLOSE, and for the log.
+	 * @param text Text of the ERROR.
 	 */
-	void end(Ending how, ctrl::Code code) noexcept;
+	void end(Ending how, ctrl::Code code, std::string_view text = {}) noexcept;
 
 	/** @return Where the session is in its life. */
 	[[nodiscard]] State state() const noexcept;
@@ -145,6 +151,9 @@ public:
 	/** @return When the login finished, for the admin socket. Epoch before that. */
 	[[nodiscard]] std::chrono::system_clock::time_point since() const noexcept;
 
+	/** @return The client's protocol version and what it says it is, after login. */
+	[[nodiscard]] const PeerInfo& peer() const noexcept;
+
 	/** @return When the connection was accepted. */
 	[[nodiscard]] std::uint64_t started_ms() const noexcept;
 
@@ -152,6 +161,11 @@ private:
 	void on_read(ssize_t size) noexcept;
 	void continue_handshake() noexcept;
 	void login() noexcept;
+	bool authorize() noexcept;
+	void on_first_message(const ctrl::Message& message);
+	void on_hello(const Hello& hello);
+	void open_session(std::optional<Welcome> welcome) noexcept;
+	[[nodiscard]] bool takes_frames() const noexcept;
 	void read_frames() noexcept;
 	void on_frame(const Frame& frame) noexcept;
 	[[nodiscard]] std::uint64_t now() const noexcept;
@@ -165,6 +179,7 @@ private:
 	std::optional<SessionPlace> place_;
 	std::optional<crypto::PublicKey> key_;
 	std::string name_;
+	PeerInfo peer_;
 	std::uint64_t started_ms_;
 	std::chrono::system_clock::time_point since_{};
 	std::array<char, 16384> received_{};

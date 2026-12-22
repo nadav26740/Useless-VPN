@@ -2,8 +2,10 @@
 
 #include "vpn/loop/stream.hpp"
 #include "vpn/server/address_pool.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
+#include <format>
 #include <utility>
 
 namespace vpn::server
@@ -77,7 +79,7 @@ void ServerSession::on_read(ssize_t size) noexcept
 	{
 		continue_handshake();
 	}
-	if (State::open == state_)
+	if (takes_frames()) // HELLO can come with the end of the handshake
 	{
 		read_frames();
 	}
@@ -102,25 +104,40 @@ void ServerSession::continue_handshake() noexcept
 	login();
 }
 
-/** @brief Checks the client's key, claims a slot and sends TUN_CONFIG, all in one callback. */
+/** @brief Version 2: logs in, all in this callback. Version 3: waits for HELLO if authorized. */
 void ServerSession::login() noexcept
+{
+	peer_.protocol = data_.tls->version().value_or(proto::Version::v2);
+	peer_.key_exchange = data_.tls->key_exchange().value_or(KeyExchange::x25519);
+	if (!authorize())
+	{
+		return;
+	}
+	if (proto::Version::v3 == peer_.protocol)
+	{
+		state_ = State::hello_wait; // it keeps its handshake ticket and timeout
+		return;
+	}
+	open_session(std::nullopt);
+}
+
+/** @brief Checks the client's key. @return Whether it may log in. If not, the session has ended. */
+bool ServerSession::authorize() noexcept
 {
 	const std::optional<crypto::PublicKey>& peer_key = data_.tls->peer_key();
 
 	if (!peer_key.has_value())
 	{
 		end(Ending::error, ctrl::Code::auth_failed); // TLS requires a certificate: can't happen
-		return;
+		return false;
 	}
 	const crypto::PublicKey& key = *peer_key;
 	const auto client = context_.authorized.find(key);
-	crypto::SecretKey secret;
-	Claim claim;
 
 	if (context_.authorized.end() == client)
 	{
 		end(Ending::error, ctrl::Code::auth_failed);
-		return;
+		return false;
 	}
 	key_ = key;
 	try
@@ -130,14 +147,75 @@ void ServerSession::login() noexcept
 	catch (const std::bad_alloc&)
 	{
 		end(Ending::error, ctrl::Code::internal);
+		return false;
+	}
+	return true;
+}
+
+/** @brief The first message of a version 3 session: HELLO, or the client gives up. */
+void ServerSession::on_first_message(const ctrl::Message& message)
+{
+	const auto* const hello = std::get_if<Hello>(&message.body);
+	const auto* const unsupported = std::get_if<ctrl::Unsupported>(&message.body);
+
+	if (nullptr != hello && 0 == message.request_id)
+	{
+		on_hello(*hello);
 		return;
 	}
-	if (Err::ok != data_.tls->take_udp_secret(secret) || Err::ok != data_.keys.install_initial(secret))
+	if (nullptr != unsupported && ctrl::Type::hello == unsupported->type)
+	{
+		end(Ending::error, ctrl::Code::unsupported,
+		    std::format("field {:#06x}", unsupported->field));
+		return;
+	}
+	if (std::holds_alternative<ctrl::Error>(message.body) ||
+	    std::holds_alternative<ctrl::Close>(message.body))
+	{
+		end(Ending::quiet, ctrl::Code::normal);
+		return;
+	}
+	end(Ending::error, ctrl::Code::protocol_error);
+}
+
+/** @brief Makes the server's choices and logs in (SRD/docs/02-protocol.md §4.6). */
+void ServerSession::on_hello(const Hello& hello)
+{
+	Welcome welcome;
+
+	if (Err::ok != choose(hello, welcome))
+	{
+		end(Ending::error, ctrl::Code::unsupported, "no common cipher or rekey method");
+		return;
+	}
+	if (Err::ok != add_reserved(welcome))
 	{
 		end(Ending::error, ctrl::Code::internal);
 		return;
 	}
-	if (const Err err = context_.registry.claim(key, context_.worker, now(), claim); Err::ok != err)
+	welcome.software_version = software_version();
+	peer_.software_version = hello.software_version;
+	open_session(std::move(welcome));
+}
+
+/**
+ * @brief Claims a slot and sends the tunnel settings. The key stays authorized until here:
+ *        set_authorized() ends a session whose key is revoked while it waits for HELLO.
+ * @param welcome Version 3: the server's choices. Version 2: nullopt, so TUN_CONFIG goes out.
+ */
+void ServerSession::open_session(std::optional<Welcome> welcome) noexcept
+{
+	crypto::SecretKey secret;
+	Claim claim;
+
+	if (!key_ || Err::ok != data_.tls->take_udp_secret(secret) ||
+	    Err::ok != data_.keys.install_initial(secret))
+	{
+		end(Ending::error, ctrl::Code::internal);
+		return;
+	}
+	if (const Err err = context_.registry.claim(*key_, context_.worker, now(), claim);
+	    Err::ok != err)
 	{
 		end(Ending::error, (Err::busy == err) ? ctrl::Code::no_address : ctrl::Code::internal);
 		return;
@@ -168,15 +246,30 @@ void ServerSession::login() noexcept
 
 	try
 	{
-		const TunConfig config{ data_.tun_ip,       TunConfig::PREFIX_LEN,  data_.session_id,
+		TunConfig config{ data_.tun_ip,       TunConfig::PREFIX_LEN,  data_.session_id,
 		                        context_.network.mtu, data_.tun_ip6, context_.network.dns };
 
-		if (Err::ok != context_.sender.send_control(data_, { 0, config }))
+		ctrl::Message reply;
+
+		if (welcome)
+		{
+			welcome->tunnel = std::move(config);
+			reply.body = std::move(*welcome);
+		}
+		else
+		{
+			reply.body = std::move(config);
+		}
+		if (Err::ok != context_.sender.send_control(data_, reply))
 		{
 			end(Ending::quiet, ctrl::Code::internal);
 			return;
 		}
 		since_ = std::chrono::system_clock::now();
+		context_.logger.debug("session {}: protocol {}, client version {}, key exchange {}", name_,
+		                      static_cast<unsigned>(peer_.protocol),
+		                      peer_.software_version.empty() ? "unknown" : peer_.software_version,
+		                      to_string(peer_.key_exchange));
 		if (0 != context_.blackhole_ms)
 		{
 			data_.muted_until_ms = now() + context_.blackhole_ms; // test mode
@@ -192,9 +285,14 @@ void ServerSession::login() noexcept
 	}
 }
 
+bool ServerSession::takes_frames() const noexcept
+{
+	return State::open == state_ || State::hello_wait == state_;
+}
+
 void ServerSession::read_frames() noexcept
 {
-	while (State::open == state_)
+	while (takes_frames())
 	{
 		std::size_t got = 0;
 		const Err err = data_.tls->read(plain_, got);
@@ -212,7 +310,7 @@ void ServerSession::read_frames() noexcept
 		Frame frame;
 		Err framed = Err::ok;
 
-		while (State::open == state_ && Err::ok == (framed = framer_.next(input, frame)))
+		while (takes_frames() && Err::ok == (framed = framer_.next(input, frame)))
 		{
 			on_frame(frame);
 		}
@@ -229,6 +327,11 @@ void ServerSession::on_frame(const Frame& frame) noexcept
 	data_.last_valid_ms = now(); // anything valid keeps the session alive
 	if (proto::FRAME_DATA == frame.type)
 	{
+		if (State::hello_wait == state_)
+		{
+			end(Ending::error, ctrl::Code::protocol_error);
+			return;
+		}
 		context_.receiver.on_tcp_data(data_, frame.content);
 		return;
 	}
@@ -236,13 +339,18 @@ void ServerSession::on_frame(const Frame& frame) noexcept
 
 	try
 	{
-		if (Err::ok != ctrl::decode(frame.content, message))
+		if (Err::ok != ctrl::decode(frame.content, message, peer_.protocol))
 		{
 			end(Ending::error, ctrl::Code::protocol_error);
 			return;
 		}
 		context_.logger.debug("ctrl rx {} session={}", ctrl::to_string(ctrl::type_of(message.body)),
 		                      data_.session_id);
+		if (State::hello_wait == state_)
+		{
+			on_first_message(message);
+			return;
+		}
 		switch (context_.control.on_tcp(data_, message))
 		{
 		case ControlResult::keep:
@@ -264,7 +372,7 @@ void ServerSession::on_frame(const Frame& frame) noexcept
 	}
 }
 
-void ServerSession::end(Ending how, ctrl::Code code) noexcept
+void ServerSession::end(Ending how, ctrl::Code code, std::string_view text) noexcept
 {
 	if (State::ended == state_)
 	{
@@ -279,7 +387,8 @@ void ServerSession::end(Ending how, ctrl::Code code) noexcept
 		{
 			if (Ending::error == how)
 			{
-				(void)context_.sender.send_control(data_, { 0, ctrl::Error{ code, {} } });
+				(void)context_.sender.send_control(
+				    data_, { 0, ctrl::Error{ code, std::string(text) } });
 			}
 			if (Ending::quiet != how)
 			{
@@ -350,6 +459,11 @@ const std::string& ServerSession::name() const noexcept
 std::chrono::system_clock::time_point ServerSession::since() const noexcept
 {
 	return since_;
+}
+
+const PeerInfo& ServerSession::peer() const noexcept
+{
+	return peer_;
 }
 
 std::uint64_t ServerSession::started_ms() const noexcept

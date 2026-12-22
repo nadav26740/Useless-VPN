@@ -152,6 +152,20 @@ const std::array DESCRIPTORS{
 	    },
 	    [](const Settings& s) { return std::to_string(s.rekey_interval_s); } },
 	SettingDescriptor{
+	    "tunnel", "post_quantum", false, false, false,
+	    [](Settings& s, std::string_view v) -> std::string
+	    {
+		    const auto mode = parse_post_quantum(v);
+
+		    if (!mode)
+		    {
+			    return "must be optional, required or off";
+		    }
+		    s.post_quantum = *mode;
+		    return {};
+	    },
+	    [](const Settings& s) { return std::string(to_string(s.post_quantum)); } },
+	SettingDescriptor{
 	    "logging", "level", false, true, false,
 	    [](Settings& s, std::string_view v) -> std::string
 	    {

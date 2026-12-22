@@ -1,5 +1,7 @@
 #include "vpn/client/session.hpp"
 
+#include "vpn/version.hpp"
+
 #include <cstring>
 #include <format>
 #include <string>
@@ -67,7 +69,8 @@ Err Session::start(const Settings& settings, const crypto::SecretKey& seed,
                    const std::optional<crypto::PublicKey>& host_key)
 {
 	settings_ = settings;
-	tls_context_ = TlsContext::create(TlsRole::client, seed);
+	tls_context_ =
+	    TlsContext::create(TlsRole::client, seed, { .post_quantum = settings.post_quantum });
 	if (nullptr != tls_context_)
 	{
 		tls_ = TlsSession::create(*tls_context_, host_key);
@@ -104,7 +107,14 @@ void Session::on_phase_timeout() noexcept
 		lose("the TLS handshake timed out");
 		return;
 	case Phase::tun_config_wait:
-		lose("no TUN_CONFIG from the server");
+		try
+		{
+			lose(std::format("no {} from the server", login_reply()));
+		}
+		catch (...)
+		{
+			lose("no answer to the login");
+		}
 		return;
 	case Phase::transport_select:
 	case Phase::running:
@@ -157,15 +167,14 @@ void Session::continue_handshake() noexcept
 {
 	const Err err = tls_->handshake();
 
+	if (Err::ok == err)
+	{
+		start_login();
+		return;
+	}
 	flush();
 	if (Err::again == err || Phase::ended == phase_)
 	{
-		return;
-	}
-	if (Err::ok == err)
-	{
-		phase_ = Phase::tun_config_wait;
-		phase_timer_.start(timings_.tun_config_ms);
 		return;
 	}
 	switch (tls_->state())
@@ -189,7 +198,10 @@ void Session::continue_handshake() noexcept
 	default:
 		try
 		{
-			lose(std::format("the TLS handshake failed: {}", tls_->error_text()));
+			lose(std::format("the TLS handshake failed: {}{}", tls_->error_text(),
+			                 (PostQuantum::required == settings_.post_quantum)
+			                     ? " (post_quantum = required: maybe the server can't do that)"
+			                     : ""));
 		}
 		catch (...)
 		{
@@ -197,6 +209,41 @@ void Session::continue_handshake() noexcept
 		}
 		return;
 	}
+}
+
+/** @brief TLS is up. Version 3 sends HELLO together with the end of the handshake. */
+void Session::start_login() noexcept
+{
+	server_.protocol = tls_->version().value_or(proto::Version::v2);
+	server_.key_exchange = tls_->key_exchange().value_or(KeyExchange::x25519);
+	incoming_->set_version(server_.protocol);
+	phase_ = Phase::tun_config_wait;
+	phase_timer_.start(timings_.tun_config_ms);
+	if (proto::Version::v3 == server_.protocol)
+	{
+		try
+		{
+			hello_ = own_hello(software_version());
+			if (Err::ok != add_reserved(hello_) || Err::ok != sender_->send_control({ 0, hello_ }))
+			{
+				lose("HELLO could not be sent");
+				return;
+			}
+		}
+		catch (...)
+		{
+			lose("HELLO could not be sent");
+			return;
+		}
+	}
+	flush();
+}
+
+/** @return What the server answers a login with, for logs. */
+const char* Session::login_reply() const noexcept
+{
+	return ctrl::to_string((proto::Version::v3 == server_.protocol) ? ctrl::Type::welcome
+	                                                                : ctrl::Type::tun_config);
 }
 
 void Session::on_control(const ctrl::Message& message, ctrl::Channel /*channel*/)
@@ -217,12 +264,16 @@ void Session::on_control(const ctrl::Message& message, ctrl::Channel /*channel*/
 	}
 }
 
-/** @brief Before TUN_CONFIG (SRD/docs/02-protocol.md §4.4): only AUTH_FAILED is fatal. */
+/** @brief Before TUN_CONFIG or WELCOME only AUTH_FAILED is fatal (SRD/docs/02-protocol.md §4.4). */
 void Session::on_tun_config_wait(const ctrl::Message& message)
 {
-	if (const auto* const config = std::get_if<TunConfig>(&message.body))
+	if (const auto* const config = std::get_if<TunConfig>(&message.body)) // only in version 2
 	{
 		accept_tun_config(*config);
+		return;
+	}
+	if (on_welcome(message))
+	{
 		return;
 	}
 	if (const auto* const error = std::get_if<ctrl::Error>(&message.body))
@@ -240,7 +291,40 @@ void Session::on_tun_config_wait(const ctrl::Message& message)
 		lose(std::format("the server closed the session: {}", ctrl::to_string(close->reason)));
 		return;
 	}
-	on_protocol_error(std::format("{} before TUN_CONFIG", ctrl::to_string(ctrl::type_of(message.body))));
+	on_protocol_error(std::format("{} before {}", ctrl::to_string(ctrl::type_of(message.body)),
+	                              login_reply()));
+}
+
+/**
+ * @brief Handles WELCOME (SRD/docs/02-protocol.md §4.6).
+ * @return Whether the message was one.
+ */
+bool Session::on_welcome(const ctrl::Message& message)
+{
+	if (const auto* const unsupported = std::get_if<ctrl::Unsupported>(&message.body);
+	    nullptr != unsupported && ctrl::Type::welcome == unsupported->type)
+	{
+		const std::string field = std::format("field {:#06x}", unsupported->field);
+
+		(void)sender_->send_control({ 0, ctrl::Error{ ctrl::Code::unsupported, field } });
+		(void)sender_->send_control({ 0, ctrl::Close{ ctrl::Code::unsupported } });
+		lose(std::format("the server needs something this client doesn't know: WELCOME {}", field));
+		return true;
+	}
+	const auto* const welcome = std::get_if<Welcome>(&message.body);
+
+	if (nullptr == welcome)
+	{
+		return false;
+	}
+	if (0 != message.request_id || !is_answer(*welcome, hello_))
+	{
+		on_protocol_error("WELCOME doesn't answer HELLO");
+		return true;
+	}
+	server_.software_version = welcome->software_version;
+	accept_tun_config(welcome->tunnel);
+	return true;
 }
 
 void Session::accept_tun_config(const TunConfig& config)
@@ -260,7 +344,8 @@ void Session::accept_tun_config(const TunConfig& config)
 	                                           settings_.rekey_interval_s, now());
 	phase_timer_.stop();
 	ticker_.start(timings_.tick_ms, timings_.tick_ms);
-	logger_.info("TUN_CONFIG: {}/{}, mtu {}", text_of(config.tun_ip), config.prefix_len, config.mtu);
+	logger_.info("{}: {}/{}, mtu {}", login_reply(), text_of(config.tun_ip), config.prefix_len,
+	             config.mtu);
 	if (settings_.udp_enabled)
 	{
 		if (Err::ok == open_udp())
@@ -272,7 +357,7 @@ void Session::accept_tun_config(const TunConfig& config)
 		logger_.warn("no UDP socket: using TCP");
 	}
 	phase_ = Phase::running;
-	events_.established(config_, DataTransport::tcp);
+	events_.established(config_, DataTransport::tcp, server_);
 }
 
 /** @brief Opens the UDP socket once. Keys and counters stay when UDP goes off and on. */
@@ -312,6 +397,11 @@ void Session::on_valid(ctrl::Channel channel)
 
 void Session::on_packet(std::span<const std::uint8_t> packet)
 {
+	if (Phase::tun_config_wait == phase_ && proto::Version::v3 == server_.protocol)
+	{
+		on_protocol_error("a packet before WELCOME");
+		return;
+	}
 	if (Phase::running != phase_ || Err::io != outgoing_.write(packet))
 	{
 		return; // before START_DATA the packet is dropped
@@ -388,7 +478,7 @@ void Session::switch_done(bool udp_wanted, bool applied, std::string_view reason
 			logger_.warn("UDP was refused ({}): using TCP", reason);
 		}
 		phase_ = Phase::running;
-		events_.established(config_, control_->transport());
+		events_.established(config_, control_->transport(), server_);
 		return;
 	}
 	if (!applied)

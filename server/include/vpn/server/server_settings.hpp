@@ -7,6 +7,7 @@
 
 #include "vpn/error.hpp"
 #include "vpn/file_error.hpp"
+#include "vpn/key_exchange.hpp"
 #include "vpn/log.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/tun_config.hpp"
@@ -30,6 +31,7 @@ struct ServerSettings
 	TunConfig::Ip4 public_address{}; /**< Required. */
 	std::uint32_t max_clients = 250;
 	std::uint32_t workers = 0; /**< 1 to MAX_WORKERS, or 0 for default_workers(). */
+	PostQuantum post_quantum = PostQuantum::optional; /**< Of the TLS key exchange. */
 
 	// [network]
 	TunConfig::Ip4 subnet{ 10, 8, 0, 0 }; /**< A /24, with a zero last octet. */

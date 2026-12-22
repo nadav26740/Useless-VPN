@@ -303,7 +303,8 @@ worker::SessionsResult ServerEngine::session_rows(std::uint64_t query)
 
 		    result.rows.push_back({ session.name(), *session.key(), data.tun_ip, data.tun_ip6,
 		                            peer_text(data), data.transport, session.since(),
-		                            data.counters.rx_packets, data.counters.tx_packets });
+		                            data.counters.rx_packets, data.counters.tx_packets,
+		                            session.peer() });
 	    });
 	return result;
 }

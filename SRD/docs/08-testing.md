@@ -10,8 +10,9 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_packet.cpp` | Header encode/decode, PacketCodec | 10-byte layout big-endian, nonce = 4 zero bytes + counter, reserved flag bits → reject, in-place seal/open gives the same bytes as out-of-place |
 | `test_replay.cpp` | ReplayWindow | In order, duplicate, out of order within 2048, too old, large jump, update only on success |
 | `test_keys.cpp` | SessionKeys | Counters, rekey derivation, server send switch only after the first packet under the new key, old key dropped `KEY_GRACE` after that, threshold on sent and received counters, keys never derived twice |
-| `test_tls_session.cpp` | TLS login over in-memory pairs | Both keys seen, unknown and changed host key fail before the client sends its certificate, missing or non-Ed25519 certificate fails, expired dates accepted, wrong ALPN fails, exporter equal on both sides |
-| `test_control_msg.cpp` | All 12 control message types | Encode/decode round trip, TUN_CONFIG in all four feature combinations, wrong payload_len → error, types 0x03 and 0x0E and above → error |
+| `test_tls_session.cpp` | TLS login over in-memory pairs | Both keys seen, unknown and changed host key fail before the client sends its certificate, missing or non-Ed25519 certificate fails, expired dates accepted, wrong ALPN fails, the newest common protocol version is used in all four pairs of old and new, a version that wasn't offered fails, exporter equal on both sides |
+| `test_control_msg.cpp` | All 12 control message types | Encode/decode round trip, TUN_CONFIG in all four feature combinations, wrong payload_len → error, types 0x03 and 0x0E and above → error in version 2. In version 3: unknown types reported with their request_id, TUN_CONFIG unknown, HELLO and WELCOME known |
+| `test_hello.cpp` | HELLO and WELCOME fields | Exact bytes, any order, missing and repeated fields, unknown fields ignored, unknown critical fields named, every cut and wrong size → error, reserved values random and ignored, the server's choice and the client's check of it |
 | `test_framing.cpp` | TcpFramer, UdpFramer | A frame split byte by byte, two frames in one read, len 0 and len > 4096 → error, session_id prefix |
 | `test_buffer.cpp` | BufferPool | Exhaustion returns NULL, release/acquire reuse, headroom respected |
 | `test_ini.cpp` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
@@ -32,6 +33,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_rate_limit.cpp` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
 | `test_admin_proto.cpp` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
 | `test_offload.cpp` | `vpn/offload.hpp` | Checksums against a slow RFC 1071 reference, partial checksum completion, splitting like `tcp_gso_segment` (lengths, IDs, sequence, FIN/PSH/CWR), split(coalesce(x)) = x for IPv4 and IPv6, every field that must stop joining, bad checksums never joined, the 64 KB limit. The same for UDP datagrams, plus the ID rule with and without DF, no joining without a checksum, the limit of 64 datagrams |
+| `test_net_engine.cpp` (session start) | The client against a hand-driven server of version 3 or 2 | HELLO only in version 3 and only once, both versions reach a session over TCP and UDP, every wrong answer to HELLO (also a packet, TUN_CONFIG, an unknown type, a choice that wasn't offered, an unknown critical field) loses the connection with the right ERROR, a missing WELCOME times out, unknown messages are ignored in version 3 only |
+| `test_server_session.cpp` (session start) | The server against clients of version 3 and 2 | WELCOME or TUN_CONFIG, a newer client's extra offers are ignored, only HELLO may come first, `hello_wait` holds the handshake slot and times out, a key revoked before HELLO, a second HELLO, an unknown request gets `ERROR UNSUPPORTED` in version 3 and ends a version 2 session |
 | `test_net_engine.cpp` (offload tests) | The client's tun0 with offloads | A super-packet from tun0 reaches the server as segments, and the server's segments of one TCP read reach tun0 in one write, over TCP and UDP |
 | `test_network_setup.cpp` (client and server) | Opening the TUN with offloads | Offloads by default, none when the setting is off, plain TUN when the kernel refuses (with the reason), a tun0 kept across a reconnect keeps them |
 | `test_tun_offload.cpp` | TunRouter and ClientReceiver with offloads, on a fake vpns0 that carries virtio-net headers | A super-packet reaches the client as segments, a partial checksum is completed, UFO and bad checksum positions are dropped, a UDP super-packet reaches the client as datagrams, TCP and UDP joined in one burst keep their order, a refused UDP write stops only UDP joining, a UDP burst and the TCP frames of one read become one write, other packets get an empty header, a refused write falls back to segments and stops joining |
@@ -48,7 +51,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 - **Timings:** `NetTimings` shortens the client's QUIET, DEAD and rekey probe interval. The server's test options (SRD/docs/07-test-server.md) are set in `EngineSetup`.
 
 The test checks:
-- The handshake completes and TUN_CONFIG arrives, with the pushed DNS list when one is configured.
+- Both sides report the same key exchange: X25519MLKEM768 when OpenSSL has it, X25519 with `post_quantum = off` on the server. A client with `required` never connects to that server.
+- The handshake completes in protocol version 3 and WELCOME arrives, with the pushed DNS list when one is configured.
 - Packets flow both ways over TCP, and over UDP through the relay.
 - With `--no-tun`, a ping to the server's address gets its reply.
 - An idle session stays up for 3 × `DEAD`, because the client's HEARTBEATs get PONGs. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD`.
@@ -69,12 +73,26 @@ It changes nothing outside its scratch folder: every path in the install manifes
 
 `load_clients` starts the real `vpn-server` (test mode `--no-root --no-tun`, `max_clients` set to the number of clients) and runs N clients against it from one thread. The clients speak the protocol with vpn_common's TLS, framing and packet codec, so no TUN device is needed. Client *i* connects from 127.0.0.(2 + *i*), so the per-address limit sees N addresses. `ctest` runs it with 20 clients and a 10 s soak (label `load`); the full run is 100 clients and 60 s. The checks:
 - **Handshake limits (G13):** of 6 idle connections from one address, the 6th is closed before TLS. Of 20 from different addresses, 16 are taken and 4 are closed. When they are abandoned, the server's `pending` count returns to 0.
-- **Logins:** every client logs in, gets TUN_CONFIG with its own address, registers UDP and gets UDP_PROBE_PONG. `vpnserverctl sessions` lists N sessions, all on UDP.
+- **Logins:** every client logs in with protocol version 3, gets WELCOME with its own address, registers UDP and gets UDP_PROBE_PONG. `vpnserverctl sessions` lists N sessions, all on UDP.
 - **`max_clients`:** client N + 1 is closed before TLS.
 - **Soak:** every client pings the server's tunnel address through its session (EchoTun answers), and every ping is answered. Every client rekeys once, and the server's packets arrive under the new key. No session is lost.
 - **Shutdown:** after `vpnserverctl shutdown`, every client gets CLOSE SHUTDOWN and the server exits with 0.
 
 It also reports the login times, the ping round trips, and the server's memory and CPU from `/proc`. `12-performance.md` §2 has the results. The server dies with the tool (`PR_SET_PDEATHSIG`). SIGINT and SIGTERM stop it and delete its folder, and each run deletes the folders of earlier runs that were killed with SIGKILL.
+
+## 2d. Old and new programs together (`tests/compat`, no root)
+
+`tests/compat/run.sh <build> [<old build>]` checks that a program of this version works with one of an old release. `tests/compat/build_old.sh v0.5.0 <folder>` builds that release from its git tag. There are four pairs: new client with new server, new with old, old with new, and old with old, which shows whether a failure is about the pair at all. `ctest` runs only new with new (test `compat.versions`), or every pair with `-DVPN_OLD_BUILD=<folder>/build`.
+
+Each pair gets its own real `vpn-server` (test mode `--no-root --no-tun`). Its user and bundle are made by that version's `vpnserverctl`, and imported by the client version's `vpnctl`. `compat_client` then runs the client's real network code (`NetEngine`), with a socket pair as tun0. The same source file is compiled into the old release's build, so the old client is that release's own code. The checks:
+- Login with a bundle from the other version. Two new programs use protocol 3, every other pair protocol 2.
+- Pings over TCP, over UDP after `udp_enabled = true`, and over TCP again after `false`.
+- New programs report the best key exchange that the machine's OpenSSL has, also with v0.5.0 on the other side, which takes OpenSSL's defaults.
+- An idle session stays up for longer than `DEAD`, so HEARTBEAT and UDP_PROBE are answered, and at least two UDP rekeys happen, after which data still flows.
+- The client's CLOSE ends the server's session. A deleted user gets AUTH_FAILED, which the client treats as fatal.
+- The server exits with 0, and no sanitizer reported anything.
+
+`vpn-client` itself needs root, so its upgrade is tested in §3.
 
 ## 3. End to end (`tests/e2e/run.sh`, root, network namespaces)
 
@@ -111,6 +129,27 @@ Namespaces: `vpn-srv` (server), `vpn-cli1` and `vpn-cli2` (two clients), and `vp
 - `ip_forward` and `nft list ruleset` in `vpn-srv` are identical before start and after `vpnserverctl shutdown`.
 - `kill -9` the server, then `vpn-server --cleanup` → the forwarding values, the nft table and vpns0 are restored or removed.
 
+### Upgrade end to end (`tests/e2e/run_compat.sh`, root)
+
+`sudo tests/e2e/run_compat.sh <build> <old build>` uses the namespaces of `run.sh` and the old build of §2d. Keys, bundle and configs are made once, by the old programs:
+- Old client and old server: RUNNING, data over UDP.
+- The server is replaced by the new one: the old client reconnects by itself, with protocol 2.
+- The client is replaced by the new one, with the same files: protocol 3, no fingerprint question.
+- The server goes back to the old one: the new client reconnects by itself, with protocol 2.
+- After each client's SIGTERM the routes, firewall and `resolv.conf` are as before, and every program exits with 0.
+
+## 3b. Server image (`tests/docker/run.sh`, Docker)
+
+`sudo tests/docker/run.sh <image> <build> [<old image>]` starts the image with the `docker run` options of `docs/docker.md` on a Docker network of its own, and connects `compat_client` (§2d) to the container's address. The server has its real TUN device and nftables rules here. The checks:
+- The unpacked image takes at most 30 MB.
+- Without `VPN_PUBLIC_ADDRESS`, or with a wrong one, the container ends with a message that says so.
+- With an old image: that one starts on new volumes and makes a user, then it is killed. The new image starts on the same volumes, `vpnserver` has the same uid and gid, and the old bundle still logs in.
+- `create_user`, `docker cp` and `rm` as in `docs/docker.md` §4; pings over TCP and UDP.
+- The image's OpenSSL has ML-KEM, and a client with ML-KEM gets it.
+- The server runs as `vpnserver`, users survive `docker restart`, and `docker stop` gives exit code 0.
+
+`docker/collect-root.sh`, which picks the image's files, also fails the build when a library is missing or a program doesn't start with only these files.
+
 ## 4. Quality gates (every phase)
 
 - The build has zero warnings with the flags in `CMakeLists.txt`, and `clang-tidy` is clean.
@@ -134,12 +173,14 @@ Every push to any branch and every pull request runs two workflows on GitHub's U
 | Workflow | Job | What it runs |
 |---|---|---|
 | `ci.yml` | `test` (g++ and clang++) | Debug build with ASan and UBSan, warnings are errors; `ctest` without the `root` label (unit, integration, install, fuzz replay, short load test) |
+| | `post-quantum` | The same with g++ in an Ubuntu 26.04 container, whose OpenSSL 3.5 has ML-KEM. The other jobs test the programs without it |
 | | `root` | Debug build; `sudo ctest -L root`, then `sudo tests/e2e/run.sh` and `sudo tests/e2e/run_server.sh`. The runner has passwordless `sudo` and network namespaces. On failure the end-to-end logs are kept as an artifact |
+| | `compat` | Builds v0.5.0 from its tag, then runs `tests/compat/run.sh` with every pair and `sudo tests/e2e/run_compat.sh` |
 | | `tidy` | `cmake --build build --target tidy` with Ubuntu's clang-tidy |
 | | `release-build` | Release build, warnings are errors, and `ctest` |
-| | `docker` | Builds the server image from the `Dockerfile` without pushing it |
+| | `docker` | Builds the server image and the one of v0.5.0 without pushing them, then runs `tests/docker/run.sh` (§3b) |
 | `fuzz.yml` | `fuzz` | Each libFuzzer target for 60 s from its corpus (clang, ASan, UBSan). A crash fails the job and keeps its input as an artifact |
 
-Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image goes to `ghcr.io/nadav26740/useless-vpn` tagged `<version>` and `latest`, and the same image, saved with `docker save` as `useless-vpn-server-v<version>-docker-amd64.tar.gz`, goes on the GitHub Release with its SHA-256 sum.
+Releases (`release.yml`) run only for a pushed tag `v<version>`, which must equal the `project(... VERSION ...)` in `CMakeLists.txt`. The job builds and tests that commit in Release, then publishes a GitHub Release with `useless-vpn-v<version>-ubuntu24.04-x86_64.tar.gz` (the `cmake --install` tree for the prefix `/usr/local`, with the polkit rule under `usr/share`) and its SHA-256 sum. After that, the server image is built without any cache, so that it has the latest Ubuntu packages, and tested with `tests/docker/run.sh`. It goes to `ghcr.io/nadav26740/useless-vpn` tagged `<version>` and `latest`, and the same image, saved with `docker save` as `useless-vpn-server-v<version>-docker-amd64.tar.gz`, goes on the GitHub Release with its SHA-256 sum.
 
 ProVerif isn't installed on the runners, so its models run only on a developer machine. The quality gates of §4 still hold before each commit; CI checks them again.

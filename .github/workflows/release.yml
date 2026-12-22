@@ -81,7 +81,26 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
-      - id: push
+      # The image has no package manager: its libraries are only as new as this build. So nothing
+      # comes from an older build's cache.
+      - name: Build the image with today's Ubuntu packages
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          pull: true
+          no-cache: true
+          load: true
+          build-args: JOBS=4
+          tags: useless-vpn:candidate
+      - name: Test the image (tests/docker/run.sh)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS
+          sudo modprobe -a nf_tables tun
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j "$(nproc)" --target vpnctl compat_client
+          tests/docker/run.sh useless-vpn:candidate build
+      - id: push # the layers of the build above, from this job's builder
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -89,7 +108,6 @@ jobs:
           build-args: JOBS=4
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
       - name: Attach the image to the GitHub Release
         # The pushed image itself (pulled by digest), tagged like docker/release-image.sh does,
         # so `docker load` gives useless-vpn:<version> and useless-vpn:latest.

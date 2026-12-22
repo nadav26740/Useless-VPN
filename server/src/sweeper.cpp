@@ -26,11 +26,12 @@ void Sweeper::sweep(std::uint64_t now_ms)
 	sessions_.for_each(
 	    [now_ms](ServerSession& session)
 	    {
-		    if (ServerSession::State::handshake == session.state())
+		    if (ServerSession::State::handshake == session.state() ||
+		        ServerSession::State::hello_wait == session.state())
 		    {
 			    if (proto::HANDSHAKE_TIMEOUT_MS <= now_ms - session.started_ms())
 			    {
-				    session.end(Ending::quiet, ctrl::Code::timeout);
+				    session.end(Ending::close, ctrl::Code::timeout); // silent before TLS is up
 			    }
 			    return;
 		    }

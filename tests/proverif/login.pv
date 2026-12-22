@@ -3,13 +3,26 @@
    public key to be secret, so it has its own model, login_hiding.pv. *)
 
 (* The client is connected only to the server whose key it knows, in a session that server
-   accepted with the same exporter secret: so they derive the same UDP keys. *)
-query pc: pkey, ps: pkey, k: key;
-	inj-event(ClientConnected(pc, ps, k)) ==> inj-event(ServerAccepts(pc, ps, k)).
+   accepted with the same exporter secret, so they derive the same UDP keys. Both also use the
+   same protocol version, and the server saw exactly the HELLO that the client sent. *)
+query pc: pkey, ps: pkey, k: key, v: bitstring, h: bitstring;
+	inj-event(ClientConnected(pc, ps, k, v, h)) ==> inj-event(ServerAccepts(pc, ps, k, v, h)).
+
+(* No downgrade: a client that offers version 3 never ends up with version 2, because the server
+   knows both. Old clients run beside it. *)
+query v: bitstring; event(ClientVersion(OFFER_3_2, v)) ==> v = V3.
+
+(* Nor does a client that offers both groups end up without ML-KEM, which the server prefers. *)
+query g1: bitstring; event(ClientKeyExchange(GROUPS_BOTH, g1)) ==> g1 = X25519MLKEM768.
 
 (* The server accepts the honest client's key only when that client ran this session with it. *)
-query ps: pkey, k: key;
-	inj-event(ServerAccepts(pk(skA), ps, k)) ==> inj-event(ClientSentCert(pk(skA), ps, k)).
+query ps: pkey, k: key, v: bitstring, h: bitstring;
+	inj-event(ServerAccepts(pk(skA), ps, k, v, h)) ==> inj-event(ClientSentCert(pk(skA), ps, k)).
+
+(* The HELLO that the server acts on is the honest client's. *)
+query ps: pkey, k: key, h: bitstring;
+	inj-event(ServerAccepts(pk(skA), ps, k, V3, h)) ==>
+		inj-event(ClientSentHello(pk(skA), ps, k, h)).
 
 (* A forged AUTH_FAILED can't make the client terminate. *)
 query pc: pkey, ps: pkey;
@@ -32,4 +45,5 @@ process
 	out(c, pk(skS));
 	out(c, pk(skA));
 	out(c, skE);
-	((!client(skA, pk(skS), false)) | (!server(skS, false)))
+	((!client(skA, pk(skS), OFFER_3_2, GROUPS_BOTH, false)) |
+	 (!client(skA, pk(skS), OFFER_2, GROUPS_X, false)) | (!server(skS, false)))

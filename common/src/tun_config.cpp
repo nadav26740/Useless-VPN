@@ -17,15 +17,15 @@ constexpr std::size_t FIXED_SIZE = 12; // everything up to and including the fea
 constexpr std::size_t IP6_SIZE = 17;
 constexpr std::size_t IP4_SIZE = 4;
 
-bool is_valid(const TunConfig& config)
+} // namespace
+
+bool is_valid(const TunConfig& config) noexcept
 {
 	return TunConfig::PREFIX_LEN == config.prefix_len && proto::MIN_MTU <= config.mtu &&
 	       proto::MAX_MTU >= config.mtu && TunConfig::MAX_DNS >= config.dns.size() &&
 	       (!config.tun_ip6 ||
 	        (1 <= config.tun_ip6->prefix_len && 128 >= config.tun_ip6->prefix_len));
 }
-
-} // namespace
 
 Err encode(const TunConfig& config, std::vector<std::uint8_t>& out)
 {

@@ -58,7 +58,10 @@ public:
 	IncomingModule(const IncomingModule&) = delete;
 	IncomingModule& operator=(const IncomingModule&) = delete;
 
-	/** @param session_id From TUN_CONFIG: datagrams with another one are dropped. */
+	/** @param version From ALPN, once TLS is up. It decides which messages over TCP are known. */
+	void set_version(proto::Version version) noexcept;
+
+	/** @param session_id From TUN_CONFIG or WELCOME: datagrams with another one are dropped. */
 	void set_session_id(std::uint32_t session_id) noexcept;
 
 	/**
@@ -88,6 +91,7 @@ private:
 	PacketCodec& codec_;
 	IIncomingSink& sink_;
 	TcpFramer framer_;
+	proto::Version version_ = proto::Version::v2;
 	std::uint32_t session_id_ = 0;
 	bool stopped_ = false;
 	std::uint64_t dropped_ = 0;

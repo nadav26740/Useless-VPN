@@ -45,7 +45,8 @@ NAME="useless-vpn-server-v${VERSION}-docker-${ARCH}"
 mkdir -p dist
 
 echo "release-image: building useless-vpn:${VERSION} for linux/${ARCH} (${REVISION})"
-docker build \
+# Fresh packages every time: the image's libraries are only as new as this build.
+docker build --pull --no-cache \
 	--platform "linux/${ARCH}" \
 	--build-arg JOBS="${JOBS}" \
 	--label org.opencontainers.image.version="${VERSION}" \

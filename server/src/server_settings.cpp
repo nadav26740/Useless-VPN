@@ -118,6 +118,14 @@ const std::array KEYS{
 		     s.workers = 0;
 		     return v.empty() || number(s.workers, v, 1, proto::MAX_WORKERS);
 	     } },
+	Key{ "server", "post_quantum",
+	     [](ServerSettings& s, const std::string& v)
+	     {
+		     const auto mode = parse_post_quantum(v);
+
+		     s.post_quantum = mode.value_or(s.post_quantum);
+		     return mode.has_value();
+	     } },
 	Key{ "network", "subnet",
 	     [](ServerSettings& s, const std::string& v) { return subnet(s.subnet, v); } },
 	Key{ "network", "mtu",

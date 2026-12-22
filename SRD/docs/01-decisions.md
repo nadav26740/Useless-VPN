@@ -13,15 +13,19 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | P5 | UDP packet header | flags 1 B, key_id 1 B, counter 8 B = 10 B, with a 4 B session_id in front. The header is AEAD associated data. key_id alone selects the key |
 | P6 | Flags byte | bit0 = 1 tunnel data, 0 control. Bits 1–7 are reserved and must be 0 |
 | P7 | Replay | UDP only: 64-bit counter per key and direction, plus a 2048-packet sliding window, updated only after the AEAD check succeeds. TCP relies on TLS, so a delayed control message can't be rejected |
-| P8 | Control messages | 12 types: HEARTBEAT, PONG, TUN_CONFIG, REKEY, REKEY_ACK, UDP_REGISTER, UDP_REGISTER_ACK, UDP_PROBE, UDP_PROBE_PONG, FALLBACK_NOTICE, ERROR, CLOSE |
+| P8 | Control messages | Version 2 has 12 types: HEARTBEAT, PONG, TUN_CONFIG, REKEY, REKEY_ACK, UDP_REGISTER, UDP_REGISTER_ACK, UDP_PROBE, UDP_PROBE_PONG, FALLBACK_NOTICE, ERROR, CLOSE. Version 3 has HELLO and WELCOME instead of TUN_CONFIG (P18) |
 | P9 | Rekey | Client starts it on its own interval (default 300 s) or near the counter limit. TCP uses a TLS key update. UDP uses fresh X25519 keys sent over TLS, with a 10 s grace window. The server switches its send key only after the first client packet under the new key |
-| P10 | tun0 address | Assigned by the server in TUN_CONFIG after client authentication, together with the session_id. IPv4 always, IPv6 optional |
+| P10 | tun0 address | Assigned by the server in TUN_CONFIG (version 3: WELCOME) after client authentication, together with the session_id. IPv4 always, IPv6 optional |
 | P11 | Settings changes | Only `tunnel.udp_enabled` affects the server. Turning it on is confirmed by UDP_REGISTER_ACK plus a probe. Every other setting is client-local. The MTU is pushed by the server in TUN_CONFIG, and liveness timings are fixed (review R1) |
 | P12 | Switching to UDP | UDP_REGISTER → ACK, probe, then switch. On failure, fall back to TCP, log it and notify the server |
 | P13 | Bad UDP packets | `udp_silent_drop` is on by default: invalid UDP packets are dropped without counting as failures |
 | P14 | ERROR message | An ERROR with a non-zero request_id refuses only that request, and the session continues. An ERROR with request_id 0 is fatal and is followed by CLOSE |
 | P15 | Timings | As in `02-protocol.md` §10: 10 s connect, handshake and TUN_CONFIG timeouts. Passive liveness: 10 s quiet → HEARTBEAT/UDP_PROBE, 30 s → lost or fallback. Server idle 40 s. 300 s default rekey with 10 s grace. Backoff 1 s to 60 s |
-| P16 | Labels | Prefix `useless-vpn-v2`, see `02` §4.5. ALPN `useless-vpn/2` carries the protocol version |
+| P16 | Labels | Prefix `useless-vpn-v2`, see `02` §4.5. ALPN carries the protocol version (P17) |
+| P17 | Protocol versions | The client offers ALPN `useless-vpn/3` and `useless-vpn/2`, the server picks the newest both know. Version 2 stays as v0.5.0 speaks it, so old and new programs work together in both directions. Dropping it needs the owner's approval (owner, 2026-12-22) |
+| P18 | Session start | Version 3 opens with HELLO and WELCOME inside TLS: software version, features, UDP ciphers, rekey methods, limits, and the tunnel settings that TUN_CONFIG had. They are lists of numbered fields. Unknown fields are ignored unless marked critical. The client offers, the server chooses. The software version is only shown, never acted on. Reserved random values keep "ignore what you don't know" tested (`02` §4.6; owner, 2026-12-22) |
+| P19 | Frozen formats | The TCP frame, UDP datagram and packet layouts, the control header, ERROR, CLOSE and the field format never change. Everything else is negotiated (`02` §4.7; owner, 2026-12-22) |
+| P20 | Post-quantum key exchange | `post_quantum = optional`, `required` or `off` on each side, default `optional`: TLS uses X25519MLKEM768 when both sides have it, else X25519. `required` refuses a peer without it. No retry with weaker settings. OpenSSL 3.0 stays the minimum, ML-KEM needs 3.5 at run time. This replaces the earlier plan of requiring it with no fallback. The UDP rekey stays X25519 for now: its new keys also depend on the old ones, which come from the TLS secret. Post-quantum host and client keys come later, with their own design (`02` §4.1; owner, 2026-12-22) |
 
 ## Client behaviour
 
@@ -53,7 +57,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | I2 | Memory and objects | Classes and abstract interfaces. `std::unique_ptr` and containers own all dynamic memory |
 | I3 | Networking | libuv |
 | I4 | Client threads | 2 threads: main (user input, signals, control socket, system events) and network (one libuv loop) |
-| I5 | Crypto | OpenSSL: TLS 1.3, AES-256-GCM, X25519, Ed25519, SHA-256, HKDF |
+| I5 | Crypto | OpenSSL: TLS 1.3, AES-256-GCM, X25519, X25519MLKEM768 (P20), Ed25519, SHA-256, HKDF |
 | I6 | OS networking | Routes via netlink (libmnl), DNS via /etc/resolv.conf, firewall rules as text via libnftables |
 | I7 | Config | INI `key = value`, saved atomically. Saving keeps comments, blank lines and order |
 | I8 | Build | CMake ≥ 3.20, dependencies found through pkg-config |
@@ -87,6 +91,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | S17 | Shared code | `vpn_os` holds the TUN, netlink, nftables, sysctl and state-file helpers. `vpn_loop` holds the Bridge and the LineServer. Both programs use them |
 | S18 | TUN offloads | `vpns0` is opened with `IFF_VNET_HDR` and TCP and UDP offloads (`TUN_F_CSUM`, `TSO4`, `TSO6`, `TSO_ECN`, `USO4`, `USO6`) when `tun_offload = true` (default). A read can be a TCP or UDP super-packet of up to 64 KB, which the worker cuts into MTU-sized packets before sealing. Consecutive TCP segments, or UDP datagrams of one size, of one flow from clients are joined into one write. On the wire nothing changes, so no protocol change, and the client has them or not on its own (C14). A kernel that refuses the offloads gets plain queues, and one without the UDP offloads (before Linux 6.2) only the TCP ones (warning in the log) |
 | S19 | UDP socket offloads | With `udp_offload = true` (default) every worker's UDP socket has `UDP_GRO`, and `ServerSender` joins each client's datagrams of a burst into `UDP_SEGMENT` messages (C15). A GRO read of many datagrams sends on what they made every 64 datagrams, as a read without GRO would. No protocol change. A kernel without them gets the old path and a warning in the log |
+| S20 | Server image | Built on Ubuntu 26.04 (OpenSSL 3.5). The final image is `FROM scratch` with `vpn-server`, `vpnserverctl`, the libraries they load and a static busybox for the entrypoint. No package manager, so security fixes arrive by rebuilding the image. Alpine was rejected: its C library (musl) would need a second build and its own tests (owner, 2026-12-22, unit 46) |
 
 ## Deferred
 

@@ -8,12 +8,12 @@
 # vpn-server; use `docker exec <container> vpnserverctl ...` to manage users.
 
 # ---- build ------------------------------------------------------------------
-# Ubuntu 24.04 ships g++ 13, the minimum for <format>.
-FROM ubuntu:24.04 AS build
+# Ubuntu 26.04 ships OpenSSL 3.5, the first version with ML-KEM (post-quantum key exchange).
+FROM ubuntu:26.04 AS build
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
-		build-essential cmake pkg-config \
+		build-essential cmake pkg-config busybox-static \
 		libuv1-dev libssl-dev libmnl-dev libnftables-dev \
 	&& rm -rf /var/lib/apt/lists/*
 
@@ -24,26 +24,21 @@ COPY . .
 # Warnings don't fail this build: the Debug build with -Werror is where they are caught.
 ARG JOBS=2
 RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DVPN_BUILD_TESTS=OFF -DVPN_WERROR=OFF \
-	&& cmake --build /build -j "${JOBS}" --target vpn-server vpnserverctl
+	&& cmake --build /build -j "${JOBS}" --target vpn-server vpnserverctl \
+	&& docker/collect-root.sh /build/server/vpn-server /build/cli/vpnserverctl /image
 
 # ---- runtime ----------------------------------------------------------------
-FROM ubuntu:24.04
+# No base image: only the two programs, the libraries they load and a static busybox for the
+# entrypoint. There is no package manager, so security fixes come with a rebuilt image.
+FROM scratch
 
 LABEL org.opencontainers.image.title="useless-vpn server" \
 	org.opencontainers.image.source="https://github.com/nadav26740/Useless-VPN" \
 	org.opencontainers.image.licenses="Apache-2.0"
 
-RUN apt-get update \
-	&& apt-get install -y --no-install-recommends \
-		libuv1t64 libssl3t64 libmnl0 libnftables1 \
-	&& rm -rf /var/lib/apt/lists/* \
-	&& useradd --system --no-create-home --shell /usr/sbin/nologin vpnserver \
-	&& mkdir -p /etc/vpnserver/clients/bundles /var/lib/vpnserver /run/vpnserver
+ENV PATH=/usr/local/bin:/usr/bin:/bin
 
-COPY --from=build /build/server/vpn-server /build/cli/vpnserverctl /usr/local/bin/
-COPY config/server.conf.example /usr/local/share/useless-vpn/server.conf.example
-COPY LICENSE /usr/local/share/doc/useless-vpn/LICENSE
-COPY docker/entrypoint.sh /usr/local/bin/vpn-entrypoint
+COPY --from=build /image/ /
 
 # Keys, users and server.conf; and the state file used to undo changes after a crash.
 VOLUME ["/etc/vpnserver", "/var/lib/vpnserver"]

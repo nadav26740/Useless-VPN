@@ -6,6 +6,7 @@ One libFuzzer target per parser of untrusted input (`SRD/docs/08-testing.md`).
 |---|---|---|
 | `framer` | `TcpFramer` | Same frames and same failure point as a reference parser, for any cut of the stream |
 | `control_msg` | `ctrl::decode` | A decoded message encodes back to the same bytes |
+| `control_msg_v3` | `ctrl::decode` in protocol version 3, with the fields of HELLO and WELCOME | Legal values; encoding and decoding again gives the same message; unknown messages are reported, not refused |
 | `tun_config` | TUN_CONFIG payload | Legal values; encodes back to the same bytes |
 | `packet` | `pull_session_id`, `PacketCodec::open` | A sealed packet opens exactly when its header and body are untouched |
 | `replay` | `ReplayWindow` | Agrees with a model that remembers every counter |

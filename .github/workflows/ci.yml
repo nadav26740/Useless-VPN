@@ -42,6 +42,29 @@ jobs:
       - name: Test (no root)
         run: ctest --test-dir build -j "$(nproc)" --label-exclude root
 
+  # Ubuntu 24.04 has OpenSSL 3.0. This job runs the same tests with one that has ML-KEM.
+  post-quantum:
+    name: Debug build and tests (OpenSSL 3.5)
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $DEPS git ca-certificates
+      - uses: actions/checkout@v5
+      - name: Build and test (as a normal user, like the other jobs)
+        run: |
+          openssl version
+          useradd --create-home tester
+          chown -R tester .
+          runuser -u tester -- sh -ec '
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+            cmake --build build -j "$(nproc)" -- -k
+            test x25519mlkem768 = "$(build/tests/compat_client --key-exchange)"
+            ctest --test-dir build -j "$(nproc)" --label-exclude root'
+
   root:
     name: Root tests and end to end
     runs-on: ubuntu-24.04
@@ -71,6 +94,41 @@ jobs:
         with:
           name: e2e-logs
           path: e2e-logs.tar.gz
+          if-no-files-found: ignore
+
+  compat:
+    name: Old and new programs together
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OLD_VERSION: v0.5.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get the old release's sources
+        run: git fetch --depth=1 origin tag "$OLD_VERSION"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS nftables iproute2 iputils-ping python3
+      - name: Build the old release (Debug)
+        run: tests/compat/build_old.sh "$OLD_VERSION" build-old
+      - name: Build (Debug)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j "$(nproc)" --target vpn-server vpn-client vpnctl vpnserverctl compat_client
+      - name: Every pair of client and server (tests/compat/run.sh)
+        run: tests/compat/run.sh build build-old/build
+      - name: Upgrade end to end (tests/e2e/run_compat.sh)
+        if: success() || failure()
+        run: sudo tests/e2e/run_compat.sh build build-old/build
+      - name: Keep the end-to-end logs
+        if: failure()
+        run: sudo tar -czf compat-logs.tar.gz --ignore-failed-read /tmp/uvpn-e2e-logs.* && sudo chown "$USER" compat-logs.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: compat-logs
+          path: compat-logs.tar.gz
           if-no-files-found: ignore
 
   tidy:
@@ -106,9 +164,11 @@ jobs:
         run: ctest --test-dir build-release -j "$(nproc)" --label-exclude root
 
   docker:
-    name: Server Docker image builds
+    name: Server Docker image
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      OLD_VERSION: v0.5.0
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
@@ -116,7 +176,35 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: false
+          pull: true
+          load: true
+          tags: useless-vpn:ci
           build-args: JOBS=4
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Get the old release's sources
+        run: |
+          git fetch --depth=1 origin tag "$OLD_VERSION"
+          mkdir old-src
+          git archive "$OLD_VERSION" | tar -x -C old-src
+      - name: Build the old release's image
+        uses: docker/build-push-action@v6
+        with:
+          context: old-src
+          load: true
+          tags: useless-vpn:old
+          build-args: JOBS=4
+          cache-from: type=gha,scope=old-image
+          cache-to: type=gha,mode=max,scope=old-image
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS
+      - name: Build the test client
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j "$(nproc)" --target vpnctl compat_client
+      - name: Load the kernel modules
+        run: sudo modprobe -a nf_tables tun
+      - name: Size, first start, old volumes and a real client (tests/docker/run.sh)
+        run: tests/docker/run.sh useless-vpn:ci build useless-vpn:old

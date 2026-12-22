@@ -19,6 +19,7 @@
 #include "vpn/client/sender.hpp"
 #include "vpn/client/transport.hpp"
 #include "vpn/crypto.hpp"
+#include "vpn/hello.hpp"
 #include "vpn/keys.hpp"
 #include "vpn/log.hpp"
 #include "vpn/loop/uv.hpp"
@@ -43,8 +44,9 @@ public:
 	ISessionEvents(const ISessionEvents&) = delete;
 	ISessionEvents& operator=(const ISessionEvents&) = delete;
 
-	/** @brief TUN_CONFIG arrived and the transport is chosen. */
-	virtual void established(const TunConfig& config, DataTransport transport) = 0;
+	/** @brief TUN_CONFIG or WELCOME arrived and the transport is chosen. */
+	virtual void established(const TunConfig& config, DataTransport transport,
+	                         const PeerInfo& server) = 0;
 
 	/** @brief A `tunnel.udp_enabled` change ended. */
 	virtual void setting_result(bool applied, std::string_view reason) = 0;
@@ -70,7 +72,7 @@ public:
 	{
 		tcp_connect,
 		tls,
-		tun_config_wait,
+		tun_config_wait, /**< For TUN_CONFIG in version 2, WELCOME in version 3. */
 		transport_select,
 		running,
 		ended
@@ -153,7 +155,10 @@ private:
 	void on_connected(Err result) noexcept;
 	void on_tcp_bytes(std::span<const std::uint8_t> bytes) noexcept;
 	void continue_handshake() noexcept;
+	void start_login() noexcept;
 	void on_tun_config_wait(const ctrl::Message& message);
+	bool on_welcome(const ctrl::Message& message);
+	[[nodiscard]] const char* login_reply() const noexcept;
 	void accept_tun_config(const TunConfig& config);
 	Err open_udp();
 	void on_phase_timeout() noexcept;
@@ -183,6 +188,8 @@ private:
 	std::unique_ptr<IncomingModule> incoming_;
 	std::unique_ptr<ControlModule> control_;
 	TunConfig config_;
+	PeerInfo server_;
+	Hello hello_; // what was offered, to check WELCOME
 	loop::Timer phase_timer_;
 	loop::Timer ticker_;
 };

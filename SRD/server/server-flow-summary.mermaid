@@ -7,9 +7,9 @@ flowchart TD
 
     subgraph Conn["2. Per connection (worker that accepted it)"]
         B1["Acceptor: max_clients, handshakes in progress, per-IP rate. Over a limit: close before TLS"] --> B2["TLS 1.3, 10 s. The client must present a certificate and prove its key"]
-        B2 --> B3["Login: key in this worker's authorized snapshot?"]
+        B2 --> B3["Login: key in this worker's authorized snapshot? Version 3: then read HELLO and choose"]
         B3 --> B4["SessionRegistry claim: pinned IP, held lease, or lowest free (+ IPv6). Same key live: take over, old one gets CLOSE NORMAL"]
-        B4 --> B5["Derive the UDP keys once, send TUN_CONFIG: IPs, session_id, MTU, DNS"]
+        B4 --> B5["Derive the UDP keys once, send TUN_CONFIG or WELCOME: IPs, session_id, MTU, DNS"]
     end
 
     subgraph Runtime["3. Runtime (worker loop)"]

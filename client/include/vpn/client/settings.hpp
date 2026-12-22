@@ -11,6 +11,7 @@
 #include "vpn/error.hpp"
 #include "vpn/file_error.hpp"
 #include "vpn/ini.hpp"
+#include "vpn/key_exchange.hpp"
 #include "vpn/log.hpp"
 #include "vpn/tun_config.hpp"
 
@@ -37,6 +38,7 @@ struct Settings
 	bool tun_offload = true; /**< TCP and UDP offloads on tun0 (vpn/offload.hpp), if the kernel has them. */
 	bool udp_offload = true; /**< UDP GSO and GRO on the UDP socket (vpn/os/udp_io.hpp), likewise. */
 	std::uint32_t rekey_interval_s = 300;
+	PostQuantum post_quantum = PostQuantum::optional; /**< Of the TLS key exchange. */
 	LogLevel log_level = LogLevel::info;
 	std::string log_file; /**< Empty: stderr. */
 	std::string client_key = "/etc/vpnclient/client_key";

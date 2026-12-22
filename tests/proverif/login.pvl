@@ -4,9 +4,10 @@
    this file and that one into the file ProVerif reads. tests/proverif/README.md lists what the
    model leaves out.
 
-   TLS 1.3 is reduced to what the login depends on: an ephemeral Diffie-Hellman exchange, a
-   handshake secret bound to both hellos, encrypted certificates, and CertificateVerify signatures
-   over the transcript. Finished messages, ALPN, cipher suites and the TLS key update are left out. *)
+   TLS 1.3 is reduced to what the login depends on: an ephemeral Diffie-Hellman exchange, with or
+   without ML-KEM next to it, a handshake secret bound to both hellos, encrypted certificates, and CertificateVerify signatures
+   over the transcript. The ALPN offer and the server's choice are part of that transcript. Finished
+   messages, cipher suites and the TLS key update are left out. *)
 
 free c: channel.
 
@@ -26,12 +27,20 @@ const g: G [data].
 fun exp(G, exponent): G.
 equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
 
+(* ML-KEM-768: a public key, and a ciphertext and shared secret made from it with fresh randomness *)
+type kemkey.
+fun kem_pk(kemkey): bitstring.
+fun kem_ct(bitstring, bitstring): bitstring.
+fun kem_ss(bitstring, bitstring): key.
+reduc forall d: kemkey, r: bitstring; decaps(kem_ct(kem_pk(d), r), d) = kem_ss(kem_pk(d), r).
+
 (* AEAD: TLS records and AES-256-GCM UDP packets *)
 fun senc(bitstring, key): bitstring.
 reduc forall m: bitstring, k: key; sdec(senc(m, k), k) = m.
 
 (* Key schedule *)
 fun dh(G): key.                    (* a shared secret as key material *)
+fun hybrid(key, key): key.         (* X25519MLKEM768: both shared secrets together *)
 fun kdf_expand(key, bitstring): key.   (* HKDF-Expand, and the TLS key schedule *)
 fun salt(key, key): key.           (* SHA256(old_c2s || old_s2c) *)
 fun extract(key, key): key.        (* HKDF-Extract(salt, shared secret) *)
@@ -41,7 +50,18 @@ const L_S_HS, L_C_HS, L_S_AP, L_C_AP, L_EXPORTER: bitstring.
 const L_C2S0, L_S2C0, L_C2S1, L_S2C1: bitstring.
 
 (* Control messages *)
-const TUN_CONFIG_T, ERROR_T, REKEY_T, REKEY_ACK_T, AUTH_FAILED_C: bitstring.
+const HELLO_T, WELCOME_T, TUN_CONFIG_T, ERROR_T, REKEY_T, REKEY_ACK_T, AUTH_FAILED_C: bitstring.
+
+(* Protocol versions (§4.1): what a client offers in ALPN, and what the server picks. *)
+const OFFER_3_2, OFFER_2, V3, V2: bitstring.
+
+(* Key exchange (§4.1): the groups a client offers, and the one the server picks. *)
+const GROUPS_BOTH, GROUPS_X, X25519MLKEM768, X25519, NO_SHARE: bitstring.
+
+(* HELLO and WELCOME (§4.6): h stands for everything the client offers, chosen(h) for the server's
+   choices, which the client checks. Version 2 has no HELLO. *)
+fun chosen(bitstring): bitstring.
+const NO_HELLO: bitstring.
 
 (* Long-term keys: the server's host key and one honest client's key. *)
 free skS: skey [private].
@@ -55,14 +75,19 @@ table authorized(pkey).
 
 event HostKeyRejected(pkey, pkey).          (* client key, key the server showed *)
 event ClientSentCert(pkey, pkey, key).      (* client key, server key, exporter PRK *)
-event ClientConnected(pkey, pkey, key).     (* TUN_CONFIG arrived *)
+event ClientSentHello(pkey, pkey, key, bitstring).   (* what it offered *)
+(* TUN_CONFIG or WELCOME arrived: version, and the client's offer *)
+event ClientConnected(pkey, pkey, key, bitstring, bitstring).
+event ClientVersion(bitstring, bitstring).  (* ALPN offer, version used *)
+event ClientKeyExchange(bitstring, bitstring).   (* groups offered, group used *)
 event ClientAuthFailed(pkey, pkey).
-event ServerAccepts(pkey, pkey, key).       (* the key is in authorized_clients *)
+(* The key is in authorized_clients: version, and the HELLO it got *)
+event ServerAccepts(pkey, pkey, key, bitstring, bitstring).
 event ServerRejected(pkey, pkey).
 event ClientRekeyed(pkey, pkey, key, key).  (* client key, server key, new c2s, new s2c *)
 event ServerRekeyed(pkey, pkey, key, key).
 
-(* The client after TUN_CONFIG: a tunnel packet under key 0, one UDP rekey, then a tunnel packet
+(* The client after TUN_CONFIG or WELCOME: a tunnel packet under key 0, one UDP rekey, then a tunnel packet
    under key 1. With leak_old, it then gives the key-0 keys away. *)
 let client_running(skC: skey, pkS: pkey, k_c_ap: key, k_s_ap: key, prk: key, leak_old: bool) =
 	let c2s0 = kdf_expand(prk, L_C2S0) in
@@ -79,32 +104,53 @@ let client_running(skC: skey, pkS: pkey, k_c_ap: key, k_s_ap: key, prk: key, lea
 	out(c, senc(udp_c1, c2s1));
 	if leak_old then out(c, (c2s0, s2c0)); 0.
 
+(* The client reads the server's first message. *)
+let client_reply(skC: skey, pkS: pkey, ms: key, prk: key, offer: bitstring, version: bitstring,
+                 h: bitstring, leak_old: bool) =
+	in(c, first: bitstring);
+	let msg = sdec(first, kdf_expand(ms, L_S_AP)) in
+	if msg = (ERROR_T, AUTH_FAILED_C) then
+		event ClientAuthFailed(pk(skC), pkS); 0
+	else
+	let tun = (if version = V3 then (let (=WELCOME_T, =chosen(h), t: bitstring) = msg in t)
+	           else (let (=TUN_CONFIG_T, t: bitstring) = msg in t)) in
+		event ClientVersion(offer, version);
+		event ClientConnected(pk(skC), pkS, prk, version, h);
+		client_running(skC, pkS, kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk, leak_old).
+
 (* A client whose known_hosts holds pkS for this server. A missing entry ends the handshake the
    same way as a different key, before the client shows its own certificate (§4.2). *)
-let client(skC: skey, pkS: pkey, leak_old: bool) =
+let client(skC: skey, pkS: pkey, offer: bitstring, groups: bitstring, leak_old: bool) =
 	new nc: bitstring;
 	new x: exponent;
 	let gx = exp(g, x) in
-	out(c, (nc, gx));
-	in(c, (ns: bitstring, gy: G, server_flight: bitstring));
-	let hello = (nc, gx, ns, gy) in
-	let ms = kdf_expand(dh(exp(gy, x)), hello) in
-	let (pkx: pkey, sig_s: bitstring) = sdec(server_flight, kdf_expand(ms, L_S_HS)) in
+	new dk: kemkey;
+	let ek = (if groups = GROUPS_BOTH then kem_pk(dk) else NO_SHARE) in
+	out(c, (nc, gx, ek, offer, groups));
+	in(c, (ns: bitstring, gy: G, ct: bitstring, group: bitstring, server_flight: bitstring));
+	let hello = (nc, gx, ek, offer, groups, ns, gy, ct, group) in
+	if group = X25519 || (group = X25519MLKEM768 && groups = GROUPS_BOTH) then
+	let shared = (if group = X25519 then dh(exp(gy, x))
+	              else (let ss = decaps(ct, dk) in hybrid(dh(exp(gy, x)), ss))) in
+	let ms = kdf_expand(shared, hello) in
+	let (version: bitstring, pkx: pkey, sig_s: bitstring) = sdec(server_flight, kdf_expand(ms, L_S_HS)) in
 	if pkx <> pkS then
 		event HostKeyRejected(pk(skC), pkx); 0
-	else if verify(sig_s, (hello, pkx), pkx) then
+	else if verify(sig_s, (hello, version, pkx), pkx) then
+		if version = V2 || (version = V3 && offer = OFFER_3_2) then
 		let prk = kdf_expand(ms, L_EXPORTER) in
+		event ClientKeyExchange(groups, group);
 		event ClientSentCert(pk(skC), pkS, prk);
-		out(c, senc((pk(skC), sign((hello, pkS, pk(skC)), skC)), kdf_expand(ms, L_C_HS)));
-		in(c, first: bitstring);
-		let msg = sdec(first, kdf_expand(ms, L_S_AP)) in
-		let (=TUN_CONFIG_T, tun: bitstring) = msg in
-			event ClientConnected(pk(skC), pkS, prk);
-			client_running(skC, pkS, kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk, leak_old)
-		else if msg = (ERROR_T, AUTH_FAILED_C) then
-			event ClientAuthFailed(pk(skC), pkS); 0.
+		out(c, senc((pk(skC), sign((hello, version, pkS, pk(skC)), skC)), kdf_expand(ms, L_C_HS)));
+		new h_new: bitstring;
+		let h = (if version = V3 then h_new else NO_HELLO) in
+		if version = V3 then
+			event ClientSentHello(pk(skC), pkS, prk, h);
+			out(c, senc((HELLO_T, h), kdf_expand(ms, L_C_AP)));
+			client_reply(skC, pkS, ms, prk, offer, version, h, leak_old)
+		else client_reply(skC, pkS, ms, prk, offer, version, h, leak_old).
 
-(* The server's session after TUN_CONFIG. Only the honest client is sent the secret packets:
+(* The server's session after TUN_CONFIG or WELCOME. Only the honest client is sent the secret packets:
    the attacker's own sessions may read whatever is sent to them.
 
    With attacker_rekey false, the server answers REKEY only in the honest client's sessions.
@@ -135,23 +181,39 @@ let server_running(pkc: pkey, pks: pkey, k_c_ap: key, k_s_ap: key, prk: key, att
 (* The server: TLS needs a client certificate whose key signed the transcript, and then the key
    must be in authorized_clients (§4.3). *)
 let server(skServer: skey, attacker_rekey: bool) =
-	in(c, (nc: bitstring, gx: G));
+	in(c, (nc: bitstring, gx: G, ek: bitstring, offer: bitstring, groups: bitstring));
 	new ns: bitstring;
 	new y: exponent;
 	let gy = exp(g, y) in
-	let hello = (nc, gx, ns, gy) in
-	let ms = kdf_expand(dh(exp(gx, y)), hello) in
-	out(c, (ns, gy, senc((pk(skServer), sign((hello, pk(skServer)), skServer)), kdf_expand(ms, L_S_HS))));
+	new r: bitstring;
+	let group = (if groups = GROUPS_BOTH then X25519MLKEM768 else X25519) in
+	let ct = (if groups = GROUPS_BOTH then kem_ct(ek, r) else NO_SHARE) in
+	let shared = (if groups = GROUPS_BOTH then hybrid(dh(exp(gx, y)), kem_ss(ek, r))
+	              else dh(exp(gx, y))) in
+	let hello = (nc, gx, ek, offer, groups, ns, gy, ct, group) in
+	let version = (if offer = OFFER_3_2 then V3 else V2) in
+	let ms = kdf_expand(shared, hello) in
+	out(c, (ns, gy, ct, group, senc((version, pk(skServer), sign((hello, version, pk(skServer)), skServer)),
+	                   kdf_expand(ms, L_S_HS))));
 	in(c, client_flight: bitstring);
 	let (pkc: pkey, sig_c: bitstring) = sdec(client_flight, kdf_expand(ms, L_C_HS)) in
-	if verify(sig_c, (hello, pk(skServer), pkc), pkc) then
+	if verify(sig_c, (hello, version, pk(skServer), pkc), pkc) then
 	let prk = kdf_expand(ms, L_EXPORTER) in
 	get authorized(=pkc) in
-		event ServerAccepts(pkc, pk(skServer), prk);
 		new tun: bitstring;
-		out(c, senc((TUN_CONFIG_T, tun), kdf_expand(ms, L_S_AP)));
-		server_running(pkc, pk(skServer), kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk,
-		               attacker_rekey)
+		if version = V3 then (
+			in(c, first: bitstring);
+			let (=HELLO_T, h: bitstring) = sdec(first, kdf_expand(ms, L_C_AP)) in
+			event ServerAccepts(pkc, pk(skServer), prk, V3, h);
+			out(c, senc((WELCOME_T, chosen(h), tun), kdf_expand(ms, L_S_AP)));
+			server_running(pkc, pk(skServer), kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk,
+			               attacker_rekey)
+		) else (
+			event ServerAccepts(pkc, pk(skServer), prk, V2, NO_HELLO);
+			out(c, senc((TUN_CONFIG_T, tun), kdf_expand(ms, L_S_AP)));
+			server_running(pkc, pk(skServer), kdf_expand(ms, L_C_AP), kdf_expand(ms, L_S_AP), prk,
+			               attacker_rekey)
+		)
 	else
 		event ServerRejected(pkc, pk(skServer));
 		out(c, senc((ERROR_T, AUTH_FAILED_C), kdf_expand(ms, L_S_AP))); 0.
