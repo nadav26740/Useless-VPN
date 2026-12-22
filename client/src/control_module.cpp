@@ -149,7 +149,14 @@ void ControlModule::on_message(const ctrl::Message& message, std::uint64_t now_m
 		    }
 		    else
 		    {
-			    // TUN_CONFIG again, or a message only the client sends
+			    if constexpr (std::is_same_v<Body, ctrl::Unsupported>)
+			    {
+				    if (0 == body.field)
+				    {
+					    return; // an unknown message, from a newer server
+				    }
+			    }
+			    // TUN_CONFIG or WELCOME again, or a message only the client sends
 			    (void)send_tcp({ 0, ctrl::Error{ ctrl::Code::protocol_error, {} } });
 			    (void)send_tcp({ 0, ctrl::Close{ ctrl::Code::protocol_error } });
 			    lose(std::format("protocol error: unexpected {}",

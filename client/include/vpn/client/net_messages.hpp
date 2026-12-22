@@ -9,6 +9,7 @@
 #include "vpn/client/settings.hpp"
 #include "vpn/control_msg.hpp"
 #include "vpn/crypto.hpp"
+#include "vpn/hello.hpp"
 #include "vpn/loop/bridge.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/tun_config.hpp"
@@ -116,11 +117,12 @@ struct FingerprintRequest
 	crypto::PublicKey server_pub{};
 };
 
-/** TUN_CONFIG arrived and the transport is chosen. */
+/** TUN_CONFIG or WELCOME arrived and the transport is chosen. */
 struct SessionEstablished
 {
 	TunConfig config;
 	DataTransport transport = DataTransport::tcp;
+	PeerInfo server{};
 };
 
 /** Result of APPLY_SETTING for `tunnel.udp_enabled`. */

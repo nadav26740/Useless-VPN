@@ -5,7 +5,7 @@
 It goes through these phases:
 
 1. **Handshake limits (G13):** 6 idle connections from one address (5 are taken, the 6th is closed before TLS), then 20 from different addresses (16 are taken, 4 are closed).
-2. **Logins:** every client logs in over TLS, gets TUN_CONFIG, registers UDP and gets a UDP_PROBE_PONG. At most 8 log in at a time, and a refused client retries after 500 ms.
+2. **Logins:** every client logs in over TLS, gets WELCOME, registers UDP and gets a UDP_PROBE_PONG. At most 8 log in at a time, and a refused client retries after 500 ms.
 3. **max_clients:** the server's `max_clients` is the number of clients, so one more client is closed before TLS.
 4. **Soak:** every client pings the server's tunnel address through its session and rekeys once.
 5. **Shutdown:** `vpnserverctl shutdown`. Every client must get CLOSE SHUTDOWN, and the server must exit with 0.

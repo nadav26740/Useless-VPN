@@ -14,15 +14,22 @@
 namespace vpn::proto
 {
 
-/** TLS ALPN name. It carries the protocol version. */
-inline constexpr std::string_view ALPN = "useless-vpn/2";
-
 /** Protocol versions. ALPN picks one per connection. */
 enum class Version : std::uint8_t
 {
 	v2 = 2, /**< What v0.5.0 speaks. It never changes. */
 	v3 = 3  /**< Starts with HELLO and WELCOME, and tolerates unknown messages. */
 };
+
+/**
+ * @brief The TLS ALPN name of a protocol version.
+ * @param version One of the listed versions.
+ * @return Its name.
+ */
+[[nodiscard]] constexpr std::string_view alpn(Version version) noexcept
+{
+	return (Version::v3 == version) ? "useless-vpn/3" : "useless-vpn/2";
+}
 
 inline constexpr std::uint16_t DEFAULT_TCP_PORT = 443;
 inline constexpr std::uint16_t DEFAULT_UDP_PORT = 52550;

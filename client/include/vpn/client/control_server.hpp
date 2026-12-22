@@ -48,6 +48,7 @@ struct ClientStatus
 	PacketCounters counters;
 	std::uint64_t reconnects = 0;
 	std::optional<std::chrono::system_clock::time_point> since; /**< Entered RUNNING; none if not. */
+	std::optional<PeerInfo> peer; /**< The server of this session. None while not running. */
 };
 
 /** The reply to `set`. */

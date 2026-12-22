@@ -13,7 +13,7 @@ flowchart TD
 
     subgraph Connect["2. Connect (network thread, Session phases)"]
         C1["Main sends CONNECT: settings, key owner, known_hosts entry. Load client_key (0600, root).<br/>Phase tcp_connect: TCP to server_ip:tcp_port, 10 s"] --> C2{"Connected?"}
-        C2 -- Yes --> C3["Phase tls: TLS 1.3 handshake, ALPN useless-vpn/2, 10 s"]
+        C2 -- Yes --> C3["Phase tls: TLS 1.3 handshake, ALPN offers useless-vpn/3 and /2, 10 s"]
         C3 --> C5{"Verify callback: known_hosts entry passed with CONNECT?"}
         C5 -- Yes --> C17{"Server key matches it?"}
         C17 -- No --> C18("Post FATAL: HOST KEY CHANGED")
@@ -22,11 +22,11 @@ flowchart TD
         C20 -- Yes --> C1
         C17 -- Yes --> C21["TLS sends the client certificate"]
         C21 --> C4{"Handshake done?"}
-        C4 -- Yes --> C15["Phase tun_config_wait, 10 s"]
+        C4 -- Yes --> C15["Version 3: send HELLO with the last handshake message.<br/>Phase tun_config_wait, 10 s"]
         C15 --> C6{"First control message"}
         C6 -- "ERROR AUTH_FAILED" --> C23("Post FATAL: AUTH_FAILED")
-        C6 -- "Other ERROR, CLOSE, EOF, timeout" --> C24("Post CONNECTION_LOST")
-        C6 -- TUN_CONFIG --> C16["Derive the UDP keys once from the TLS exporter, key_id 0"]
+        C6 -- "Anything else, EOF, timeout" --> C24("Post CONNECTION_LOST")
+        C6 -- "Version 2: TUN_CONFIG. Version 3: WELCOME that answers HELLO" --> C16["Derive the UDP keys once from the TLS exporter, key_id 0"]
         C16 --> C7{"udp_enabled and UDP socket opens?"}
         C7 -- Yes --> C8["Phase transport_select: UDP_REGISTER over TCP"] --> C9{"UDP_REGISTER_ACK?"}
         C9 -- Yes --> C11["UDP_PROBE over UDP, wait for UDP_PROBE_PONG, 3 s"] --> C12{"Pong received?"}

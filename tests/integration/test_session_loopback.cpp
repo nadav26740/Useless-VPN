@@ -15,6 +15,7 @@
 #include "vpn/server/server_engine.hpp"
 #include "vpn/server/udp_steering.hpp"
 #include "vpn/unique_fd.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -632,6 +633,8 @@ TEST(a_tcp_session_carries_data_both_ways)
 	ASSERT_TRUE(client::DataTransport::tcp == up->transport);
 	ASSERT_EQ(TunConfig::PREFIX_LEN, up->config.prefix_len);
 	ASSERT_EQ(1400, up->config.mtu);
+	ASSERT_TRUE(proto::Version::v3 == up->server.protocol);
+	ASSERT_EQ(software_version(), std::string_view(up->server.software_version));
 	ASSERT_TRUE(lab.exchange(client));
 	ASSERT_EQ(0U, lab.relay->tunnel_count(true));
 
@@ -647,6 +650,8 @@ TEST(a_tcp_session_carries_data_both_ways)
 	ASSERT_TRUE(lab.client_key == rows[0].key);
 	ASSERT_TRUE(server::Transport::tcp == rows[0].transport);
 	ASSERT_TRUE(1 <= rows[0].rx_packets && 1 <= rows[0].tx_packets);
+	ASSERT_TRUE(proto::Version::v3 == rows[0].client.protocol);
+	ASSERT_EQ(software_version(), std::string_view(rows[0].client.software_version));
 }
 
 TEST(a_udp_session_carries_data_over_udp)

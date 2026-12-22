@@ -42,7 +42,8 @@ public:
 	 * @param session The session it came from.
 	 * @param message The decoded message.
 	 * @return What the session does next. A message the server never receives, or one that
-	 *         doesn't belong on TCP, is a protocol error.
+	 *         doesn't belong on TCP, is a protocol error. An unknown request of version 3 gets
+	 *         `ERROR UNSUPPORTED`, and another unknown message is ignored.
 	 */
 	ControlResult on_tcp(DataSession& session, const ctrl::Message& message);
 

@@ -18,28 +18,34 @@ using BioPtr = std::unique_ptr<BIO, ossl::Deleter<BIO_free>>;
 
 constexpr long MAX_CERT_BYTES = 4096; // ours are far smaller, and strangers can send them too
 
-/** The ALPN name as a TLS list: a length byte, then the name. */
+/** Every protocol version, newest first. */
+constexpr std::array VERSIONS{ proto::Version::v3, proto::Version::v2 };
+
+constexpr std::size_t ALPN_ENTRY_SIZE = 1 + proto::alpn(proto::Version::v2).size();
+
+/** The ALPN names of VERSIONS as a TLS list: for each one a length byte, then the name. */
 constexpr auto ALPN_LIST = []
 {
-	std::array<std::uint8_t, 1 + proto::ALPN.size()> list{};
+	std::array<std::uint8_t, VERSIONS.size() * ALPN_ENTRY_SIZE> list{};
+	auto* out = list.begin();
 
-	list[0] = static_cast<std::uint8_t>(proto::ALPN.size());
-	std::copy(proto::ALPN.begin(), proto::ALPN.end(), list.begin() + 1);
+	for (const proto::Version version : VERSIONS)
+	{
+		const std::string_view name = proto::alpn(version);
+
+		*out++ = static_cast<std::uint8_t>(name.size());
+		out = std::copy(name.begin(), name.end(), out);
+	}
 	return list;
 }();
 
-int select_alpn(SSL* /*ssl*/, const unsigned char** out, unsigned char* out_len,
-                const unsigned char* in, unsigned int in_len, void* /*unused*/) noexcept
+/** @return The TLS list of the versions up to newest: ALPN_LIST, or its end. */
+std::span<const std::uint8_t> alpn_list(proto::Version newest) noexcept
 {
-	unsigned char* selected = nullptr;
+	const auto* const first = std::ranges::find(VERSIONS, newest);
 
-	if (OPENSSL_NPN_NEGOTIATED != SSL_select_next_proto(&selected, out_len, ALPN_LIST.data(),
-	                                                    ALPN_LIST.size(), in, in_len))
-	{
-		return SSL_TLSEXT_ERR_ALERT_FATAL;
-	}
-	*out = selected;
-	return SSL_TLSEXT_ERR_OK;
+	return std::span(ALPN_LIST).subspan(static_cast<std::size_t>(first - VERSIONS.begin()) *
+	                                    ALPN_ENTRY_SIZE);
 }
 
 /**
@@ -55,18 +61,29 @@ void clear_errors() noexcept
 	}
 }
 
-bool alpn_agreed(const SSL* ssl) noexcept
+/** @return The version both sides agreed on, or nullopt if it is none of those up to newest. */
+std::optional<proto::Version> agreed_version(const SSL* ssl, proto::Version newest) noexcept
 {
 	const unsigned char* name = nullptr;
 	unsigned int len = 0;
 
 	SSL_get0_alpn_selected(ssl, &name, &len);
-	return std::equal(proto::ALPN.begin(), proto::ALPN.end(), name, name + len);
+	for (const proto::Version version : VERSIONS)
+	{
+		const std::string_view own = proto::alpn(version);
+
+		if (newest >= version && std::equal(own.begin(), own.end(), name, name + len))
+		{
+			return version;
+		}
+	}
+	return std::nullopt;
 }
 
 /** @brief Applies SRD/docs/02-protocol.md §4.1, except for the certificate check. */
-bool configure(SSL_CTX* ctx, const TlsCert& own) noexcept
+bool configure(SSL_CTX* ctx, const TlsCert& own, proto::Version newest) noexcept
 {
+	const std::span<const std::uint8_t> protocols = alpn_list(newest);
 	std::uint64_t options = SSL_OP_NO_TICKET;
 
 #ifdef SSL_OP_NO_RX_CERTIFICATE_COMPRESSION // OpenSSL 3.2: don't let strangers make us decompress
@@ -77,41 +94,44 @@ bool configure(SSL_CTX* ctx, const TlsCert& own) noexcept
 	SSL_CTX_set_mode(ctx, SSL_MODE_NO_AUTO_CHAIN); // send exactly one certificate
 	SSL_CTX_set_max_cert_list(ctx, MAX_CERT_BYTES);
 	SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
-	SSL_CTX_set_alpn_select_cb(ctx, select_alpn, nullptr);
 
 	// SSL_CTX_set_alpn_protos is the one that returns 0 on success.
 	return 1 == SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) &&
 	       1 == SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) &&
 	       1 == SSL_CTX_set_num_tickets(ctx, 0) && 1 == SSL_CTX_set_max_early_data(ctx, 0) &&
-	       0 == SSL_CTX_set_alpn_protos(ctx, ALPN_LIST.data(), ALPN_LIST.size()) &&
+	       0 == SSL_CTX_set_alpn_protos(ctx, protocols.data(),
+	                                    static_cast<unsigned int>(protocols.size())) &&
 	       1 == SSL_CTX_use_certificate(ctx, own.cert.get()) &&
 	       1 == SSL_CTX_use_PrivateKey(ctx, own.key.get());
 }
 
 } // namespace
 
-TlsContext::TlsContext(Token /*token*/, TlsRole role, ossl::SslCtxPtr ctx) noexcept
-    : role_(role), ctx_(std::move(ctx))
+TlsContext::TlsContext(Token /*token*/, TlsRole role, proto::Version newest,
+                       ossl::SslCtxPtr ctx) noexcept
+    : role_(role), newest_(newest), ctx_(std::move(ctx))
 {
 }
 
-std::unique_ptr<TlsContext> TlsContext::create(TlsRole role, const crypto::SecretKey& seed)
+std::unique_ptr<TlsContext> TlsContext::create(TlsRole role, const crypto::SecretKey& seed,
+                                               proto::Version newest)
 {
 	const auto own = make_tls_cert(seed);
 	ossl::SslCtxPtr ctx(
 	    SSL_CTX_new((TlsRole::client == role) ? TLS_client_method() : TLS_server_method()));
 
-	if (!own || nullptr == ctx || !configure(ctx.get(), *own))
+	if (!own || nullptr == ctx || !configure(ctx.get(), *own, newest))
 	{
 		return nullptr;
 	}
 	SSL_CTX_set_cert_verify_callback(ctx.get(), TlsSession::verify_callback, nullptr);
-	return std::make_unique<TlsContext>(Token{}, role, std::move(ctx));
+	SSL_CTX_set_alpn_select_cb(ctx.get(), TlsSession::select_alpn, nullptr);
+	return std::make_unique<TlsContext>(Token{}, role, newest, std::move(ctx));
 }
 
-TlsSession::TlsSession(Token /*token*/, ossl::SslPtr ssl,
+TlsSession::TlsSession(Token /*token*/, ossl::SslPtr ssl, proto::Version newest,
                        const std::optional<crypto::PublicKey>& host_key) noexcept
-    : expected_key_(host_key), ssl_(std::move(ssl))
+    : newest_(newest), expected_key_(host_key), ssl_(std::move(ssl))
 {
 }
 
@@ -136,10 +156,29 @@ std::unique_ptr<TlsSession> TlsSession::create(const TlsContext& context,
 		SSL_set_accept_state(ssl.get());
 	}
 
-	auto session = std::make_unique<TlsSession>(Token{}, std::move(ssl), host_key);
+	auto session =
+	    std::make_unique<TlsSession>(Token{}, std::move(ssl), context.newest_, host_key);
 
 	return (1 == SSL_set_app_data(session->ssl_.get(), session.get())) ? std::move(session)
 	                                                                   : nullptr;
+}
+
+/** @brief Server: picks the newest version that both sides know. */
+int TlsSession::select_alpn(SSL* ssl, const unsigned char** out, unsigned char* out_len,
+                            const unsigned char* in, unsigned int in_len, void* /*unused*/) noexcept
+{
+	const auto* const session = static_cast<const TlsSession*>(SSL_get_app_data(ssl));
+	const std::span<const std::uint8_t> own = alpn_list(session->newest_);
+	unsigned char* selected = nullptr;
+
+	if (OPENSSL_NPN_NEGOTIATED != SSL_select_next_proto(&selected, out_len, own.data(),
+	                                                    static_cast<unsigned int>(own.size()), in,
+	                                                    in_len))
+	{
+		return SSL_TLSEXT_ERR_ALERT_FATAL;
+	}
+	*out = selected;
+	return SSL_TLSEXT_ERR_OK;
 }
 
 int TlsSession::verify_callback(X509_STORE_CTX* store, void* /*unused*/) noexcept
@@ -163,7 +202,8 @@ bool TlsSession::accept_peer(const X509_STORE_CTX* store) noexcept
 	const auto key = tls_cert_key(X509_STORE_CTX_get0_cert(store));
 
 	// A peer that ignores the ALPN extension gets this far, so it is checked here.
-	if (!key || 1 != sk_X509_num(X509_STORE_CTX_get0_untrusted(store)) || !alpn_agreed(ssl_.get()))
+	version_ = agreed_version(ssl_.get(), newest_);
+	if (!key || 1 != sk_X509_num(X509_STORE_CTX_get0_untrusted(store)) || !version_)
 	{
 		return false;
 	}
@@ -371,6 +411,11 @@ TlsState TlsSession::state() const noexcept
 const std::optional<crypto::PublicKey>& TlsSession::peer_key() const noexcept
 {
 	return peer_key_;
+}
+
+std::optional<proto::Version> TlsSession::version() const noexcept
+{
+	return peer_key_ ? version_ : std::nullopt;
 }
 
 std::optional<crypto::PublicKey> TlsSession::offered_host_key() const noexcept

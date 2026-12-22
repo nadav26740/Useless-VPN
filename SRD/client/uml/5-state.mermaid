@@ -10,9 +10,9 @@ stateDiagram-v2
         [*] --> tcp_connect
         tcp_connect --> tls : connected
         tls --> [*] : server not in known_hosts, handshake failed on purpose
-        tls --> tun_config_wait : server key matches, client certificate sent
-        tun_config_wait --> transport_select : TUN_CONFIG, UDP keys derived, udp_enabled
-        tun_config_wait --> [*] : TUN_CONFIG, TCP
+        tls --> tun_config_wait : server key matches, client certificate sent, HELLO in version 3
+        tun_config_wait --> transport_select : TUN_CONFIG or WELCOME, UDP keys derived, udp_enabled
+        tun_config_wait --> [*] : TUN_CONFIG or WELCOME, TCP
         transport_select --> [*] : UDP, or TCP after a refused or failed switch
     }
 

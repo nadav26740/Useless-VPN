@@ -3,11 +3,13 @@
  * @brief One worker with a real TCP listener and TLS clients over loopback: Acceptor,
  *        ServerSession, SessionControl and Sweeper together.
  */
+#include "test_util.hpp"
 #include "unit/server/data_path_fixture.hpp"
 #include "vpn/server/acceptor.hpp"
 #include "vpn/server/server_session.hpp"
 #include "vpn/server/session_control.hpp"
 #include "vpn/server/sweeper.hpp"
+#include "vpn/version.hpp"
 
 #include <cerrno>
 #include <fcntl.h>
@@ -82,16 +84,21 @@ struct Peer
 	std::vector<ctrl::Message> messages;
 	std::vector<Bytes> packets;
 	bool eof = false;
+	std::optional<Hello> hello; // sent when TLS is up; nothing: never
+	bool hello_sent = false;
 
 	/**
 	 * @param server The worker's listener.
 	 * @param host_key The worker's key.
 	 * @param seed_byte Fills the client's seed.
 	 * @param speak_tls false: connect and send nothing.
+	 * @param newest The newest protocol version the client knows.
 	 */
 	Peer(const sockaddr_in& server, const crypto::PublicKey& host_key, std::uint8_t seed_byte,
-	     bool speak_tls = true)
+	     bool speak_tls = true, proto::Version newest = proto::Version::v3)
 	{
+		hello = own_hello("1.2.3");
+		ASSERT_EQ(Err::ok, add_reserved(*hello));
 		fill_seed(seed, seed_byte);
 		ASSERT_EQ(Err::ok, crypto::ed25519_public(seed, key));
 		fd.reset(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
@@ -101,7 +108,7 @@ struct Peer
 		{
 			return;
 		}
-		context = TlsContext::create(TlsRole::client, seed);
+		context = TlsContext::create(TlsRole::client, seed, newest);
 		ASSERT_TRUE(nullptr != context);
 		tls = TlsSession::create(*context, host_key);
 		ASSERT_TRUE(nullptr != tls);
@@ -156,6 +163,12 @@ struct Peer
 		{
 			(void)tls->handshake();
 		}
+		if (TlsState::open == tls->state() && proto::Version::v3 == tls->version() && hello &&
+		    !hello_sent)
+		{
+			hello_sent = true;
+			send({ 0, *hello });
+		}
 		std::size_t got = 0;
 
 		while (TlsState::open == tls->state() && Err::ok == tls->read(bytes, got))
@@ -172,7 +185,7 @@ struct Peer
 				}
 				ctrl::Message message;
 
-				ASSERT_EQ(Err::ok, ctrl::decode(frame.content, message));
+				ASSERT_EQ(Err::ok, ctrl::decode(frame.content, message, *tls->version()));
 				messages.push_back(std::move(message));
 			}
 		}
@@ -211,12 +224,24 @@ struct Peer
 		return (messages.end() == found) ? nullptr : &*found;
 	}
 
-	/** @return The TUN_CONFIG, or nullptr. */
+	/** @return The WELCOME, or nullptr. */
+	[[nodiscard]] const Welcome* welcome() const
+	{
+		const ctrl::Message* const message = find(ctrl::Type::welcome);
+
+		return (nullptr == message) ? nullptr : std::get_if<Welcome>(&message->body);
+	}
+
+	/** @return The settings in TUN_CONFIG or WELCOME, or nullptr. */
 	[[nodiscard]] const TunConfig* config() const
 	{
 		const ctrl::Message* const message = find(ctrl::Type::tun_config);
 
-		return (nullptr == message) ? nullptr : std::get_if<TunConfig>(&message->body);
+		if (nullptr != message)
+		{
+			return std::get_if<TunConfig>(&message->body);
+		}
+		return (nullptr == welcome()) ? nullptr : &welcome()->tunnel;
 	}
 
 	/** @return Whether the session ended with `ERROR <code>` (request_id 0), then `CLOSE <code>`. */
@@ -343,9 +368,10 @@ struct Worker
 
 	/** @brief Makes a client: an authorized one unless `name` is empty. */
 	std::unique_ptr<Peer> peer(std::uint8_t seed_byte, const std::string& name = "alice",
-	                           bool speak_tls = true)
+	                           bool speak_tls = true,
+	                           proto::Version newest = proto::Version::v3)
 	{
-		auto made = std::make_unique<Peer>(tcp_address, host_key, seed_byte, speak_tls);
+		auto made = std::make_unique<Peer>(tcp_address, host_key, seed_byte, speak_tls, newest);
 
 		if (!name.empty())
 		{
@@ -379,6 +405,30 @@ struct Worker
 		return run_until([&peer] { return nullptr != peer.config(); }, { &peer });
 	}
 
+	/** @return The last session that hasn't ended, or nullptr. */
+	const server::ServerSession* only_session()
+	{
+		const server::ServerSession* found = nullptr;
+
+		sessions.for_each([&found](server::ServerSession& session) { found = &session; });
+		return found;
+	}
+
+	/** @brief Runs until a client that waits has finished TLS and the server knows its key. */
+	bool reach_hello_wait(Peer& peer)
+	{
+		peer.hello.reset();
+		return run_until(
+		    [this]
+		    {
+			    const server::ServerSession* const session = only_session();
+
+			    return nullptr != session &&
+			           server::ServerSession::State::hello_wait == session->state();
+		    },
+		    { &peer });
+	}
+
 	/** @brief Lets a few rounds pass. */
 	void settle(std::initializer_list<Peer*> peers)
 	{
@@ -398,12 +448,15 @@ struct Worker
 TEST(a_client_logs_in_and_gets_tun_config)
 {
 	Worker worker;
-	auto alice = worker.peer(1);
+	auto alice = worker.peer(1, "alice", true, proto::Version::v2);
 
 	ASSERT_TRUE(worker.log_in(*alice));
 	const TunConfig& config = *alice->config();
 
 	ASSERT_EQ(0U, alice->find(ctrl::Type::tun_config)->request_id);
+	ASSERT_TRUE(nullptr == alice->welcome());
+	ASSERT_TRUE(proto::Version::v2 == worker.only_session()->peer().protocol);
+	ASSERT_EQ(std::string(), worker.only_session()->peer().software_version);
 	ASSERT_TRUE(CLIENT_IP == config.tun_ip);
 	ASSERT_EQ(TunConfig::PREFIX_LEN, config.prefix_len);
 	ASSERT_EQ(CLIENT_SLOT, server::slot_of(config.session_id));
@@ -418,6 +471,145 @@ TEST(a_client_logs_in_and_gets_tun_config)
 	ASSERT_EQ(0U, worker.registry.handshake_count());
 	ASSERT_TRUE(nullptr != worker.table[CLIENT_SLOT]);
 	ASSERT_EQ(config.session_id, worker.table[CLIENT_SLOT]->session_id);
+}
+
+TEST(a_version_3_client_gets_welcome)
+{
+	Worker worker;
+	auto alice = worker.peer(1);
+
+	alice->hello->udp_ciphers.insert(alice->hello->udp_ciphers.begin(), UdpCipher{ 9 });
+	alice->hello->features = 0xFF; // from a newer client
+	ASSERT_TRUE(worker.log_in(*alice));
+	ASSERT_TRUE(nullptr != alice->welcome());
+	const Welcome& welcome = *alice->welcome();
+
+	ASSERT_EQ(1U, alice->messages.size());
+	ASSERT_EQ(0U, alice->messages[0].request_id);
+	ASSERT_TRUE(is_answer(welcome, *alice->hello));
+	ASSERT_EQ(0U, welcome.features);
+	ASSERT_EQ(software_version(), std::string_view(welcome.software_version));
+	ASSERT_TRUE(CLIENT_IP == welcome.tunnel.tun_ip);
+	ASSERT_EQ(CLIENT_SLOT, server::slot_of(welcome.tunnel.session_id));
+	ASSERT_EQ(1400U, welcome.tunnel.mtu);
+	ASSERT_TRUE(server::client_ip6(SUBNET6, CLIENT_SLOT) == *welcome.tunnel.tun_ip6);
+	ASSERT_EQ(1U, welcome.tunnel.dns.size());
+	ASSERT_EQ(1U, worker.ups.size());
+	ASSERT_EQ(0U, worker.registry.handshake_count());
+	ASSERT_TRUE(proto::Version::v3 == worker.only_session()->peer().protocol);
+	ASSERT_EQ(std::string("1.2.3"), worker.only_session()->peer().software_version);
+}
+
+TEST(a_client_waiting_for_hello_holds_its_handshake_and_times_out)
+{
+	Worker worker;
+	auto alice = worker.peer(1);
+
+	ASSERT_TRUE(worker.reach_hello_wait(*alice));
+	ASSERT_EQ(1U, worker.registry.handshake_count());
+	ASSERT_EQ(0U, worker.registry.session_count());
+	ASSERT_TRUE(alice->messages.empty());
+	worker.sweeper.sweep(worker.only_session()->started_ms() + proto::HANDSHAKE_TIMEOUT_MS - 1);
+	ASSERT_EQ(1U, worker.sessions.size());
+	worker.sweeper.sweep(worker.only_session()->started_ms() + proto::HANDSHAKE_TIMEOUT_MS);
+	ASSERT_EQ(0U, worker.sessions.size());
+	ASSERT_EQ(0U, worker.registry.handshake_count());
+	ASSERT_TRUE(worker.run_until([&] { return alice->eof; }, { alice.get() }));
+	ASSERT_TRUE(alice->closed_with(ctrl::Code::timeout));
+	ASSERT_TRUE(worker.ups.empty() && worker.downs.empty()); // it never was up
+}
+
+TEST(a_key_revoked_before_hello_is_refused)
+{
+	Worker worker;
+	auto alice = worker.peer(1);
+
+	ASSERT_TRUE(worker.reach_hello_wait(*alice));
+	worker.sessions.set_authorized({});
+	ASSERT_TRUE(worker.run_until([&] { return alice->eof; }, { alice.get() }));
+	ASSERT_TRUE(alice->refused_with(ctrl::Code::revoked));
+	ASSERT_TRUE(worker.ups.empty());
+}
+
+TEST(only_hello_may_come_first)
+{
+	const Bytes packet = ipv4(CLIENT_IP, { 1, 1, 1, 1 }, 1);
+	const auto refused_with = [](ctrl::Code code, const std::function<void(Peer&)>& send_first)
+	{
+		Worker worker;
+		auto alice = worker.peer(1);
+
+		ASSERT_TRUE(worker.reach_hello_wait(*alice));
+		send_first(*alice);
+		ASSERT_TRUE(worker.run_until([&] { return alice->eof; }, { alice.get() }));
+		ASSERT_TRUE(worker.ups.empty());
+		ASSERT_EQ(0U, worker.registry.session_count());
+		return alice->refused_with(code);
+	};
+	using enum ctrl::Code;
+
+	ASSERT_TRUE(refused_with(protocol_error,
+	                         [&](Peer& p) { p.send_frame(proto::FRAME_DATA, packet); }));
+	ASSERT_TRUE(refused_with(protocol_error, [](Peer& p) { p.send({ 1, ctrl::Heartbeat{} }); }));
+	ASSERT_TRUE(refused_with(protocol_error, [](Peer& p) { p.send({ 1, own_hello("1") }); }));
+	// An empty WELCOME, an unknown type, HELLO without its required fields, and HELLO with an
+	// unknown critical field.
+	ASSERT_TRUE(refused_with(protocol_error, [](Peer& p)
+	                         { p.send_frame(proto::FRAME_CONTROL, from_hex("11000000000000")); }));
+	ASSERT_TRUE(refused_with(protocol_error, [](Peer& p)
+	                         { p.send_frame(proto::FRAME_CONTROL, from_hex("20000000000000")); }));
+	ASSERT_TRUE(refused_with(protocol_error, [](Peer& p)
+	                         { p.send_frame(proto::FRAME_CONTROL, from_hex("10000000000000")); }));
+	ASSERT_TRUE(refused_with(unsupported, [](Peer& p)
+	                         { p.send_frame(proto::FRAME_CONTROL,
+		                                    from_hex("1000000000000490010000")); }));
+	ASSERT_TRUE(refused_with(unsupported,
+	                         [](Peer& p)
+	                         {
+		                         Hello hello = own_hello("1");
+
+		                         hello.udp_ciphers = { UdpCipher{ 9 } };
+		                         p.send({ 0, hello });
+	                         }));
+}
+
+TEST(a_second_hello_is_a_protocol_error)
+{
+	Worker worker;
+	auto alice = worker.peer(1);
+
+	ASSERT_TRUE(worker.log_in(*alice));
+	alice->send({ 0, *alice->hello });
+	ASSERT_TRUE(worker.run_until([&] { return alice->eof; }, { alice.get() }));
+	ASSERT_TRUE(alice->refused_with(ctrl::Code::protocol_error));
+}
+
+TEST(unknown_messages_end_only_version_2_sessions)
+{
+	const Bytes request = from_hex("20000000070000"); // type 0x20, request_id 7
+	const Bytes notice = from_hex("20000000000000");
+	Worker worker;
+	auto alice = worker.peer(1);
+	auto bob = worker.peer(2, "bob", true, proto::Version::v2);
+
+	ASSERT_TRUE(worker.log_in(*alice));
+	ASSERT_TRUE(worker.log_in(*bob));
+	alice->send_frame(proto::FRAME_CONTROL, notice);
+	alice->send_frame(proto::FRAME_CONTROL, request);
+	alice->send({ 8, ctrl::Heartbeat{} });
+	ASSERT_TRUE(worker.run_until([&] { return nullptr != alice->reply(8, ctrl::Type::pong); },
+	                             { alice.get(), bob.get() }));
+	const ctrl::Message* const refused = alice->reply(7, ctrl::Type::error);
+
+	ASSERT_TRUE(nullptr != refused);
+	ASSERT_TRUE(ctrl::Code::unsupported == std::get<ctrl::Error>(refused->body).code);
+	ASSERT_EQ(3U, alice->messages.size()); // WELCOME, ERROR, PONG: the notice got no answer
+	ASSERT_EQ(2U, worker.registry.session_count());
+
+	bob->send_frame(proto::FRAME_CONTROL, request);
+	ASSERT_TRUE(worker.run_until([&] { return bob->eof; }, { alice.get(), bob.get() }));
+	ASSERT_TRUE(bob->refused_with(ctrl::Code::protocol_error));
+	ASSERT_EQ(1U, worker.registry.session_count());
 }
 
 TEST(an_unknown_key_gets_auth_failed)

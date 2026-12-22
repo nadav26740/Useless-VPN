@@ -217,7 +217,7 @@ vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]
 
 | Command | Needs a running client | Does |
 |---|---|---|
-| `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since |
+| `status` | yes | state, transport, tunnel addresses, packet and byte counters, connected since, protocol version, server version |
 | `get <key>` | yes | prints one setting |
 | `get` | yes | prints every setting, one `key=value` per line |
 | `set <key> <value>` | yes | changes and saves one setting |

@@ -178,6 +178,7 @@ private:
 
 	std::optional<DataTransport> transport_;
 	std::optional<TunConfig> tun_;
+	std::optional<PeerInfo> peer_; // the server of the last session
 	PacketCounters counters_; // the last STATS
 	std::uint64_t reconnects_ = 0;
 	std::chrono::system_clock::time_point running_since_; // the last entry into RUNNING

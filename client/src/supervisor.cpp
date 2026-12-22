@@ -406,6 +406,7 @@ void Supervisor::on_established(const net::SessionEstablished& established)
 	}
 	tun_ = established.config;
 	transport_ = established.transport;
+	peer_ = established.server;
 	send(net::StartData{ network_->tun_fd(), network_->tun_offload() });
 	backoff_.reset();
 	set_state(ClientState::running);
@@ -747,6 +748,7 @@ ClientStatus Supervisor::status() const
 	{
 		status.transport = transport_;
 		status.since = running_since_;
+		status.peer = peer_;
 	}
 	if (nullptr != network_ && network_->active())
 	{

@@ -6,8 +6,8 @@ flowchart TD
 
     subgraph Connect["2. Connect (network thread, Session)"]
         C1["TCP connect to server"] --> C2["TLS 1.3: check the server key against known_hosts in the verify callback"]
-        C2 --> C3["Send the client certificate, wait for TUN_CONFIG"]
-        C3 --> C5["TUN_CONFIG: tun0 IPv4 (+ IPv6), session_id, MTU, DNS. Derive the UDP keys"]
+        C2 --> C3["Send the client certificate and HELLO, wait for WELCOME (version 2: only TUN_CONFIG)"]
+        C3 --> C5["WELCOME or TUN_CONFIG: tun0 IPv4 (+ IPv6), session_id, MTU, DNS. Derive the UDP keys"]
         C5 --> C4["Pick transport: UDP if enabled and register + probe OK, else TCP"]
     end
 

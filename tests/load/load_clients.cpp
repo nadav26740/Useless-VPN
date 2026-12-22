@@ -655,7 +655,7 @@ public:
 		idle,
 		connecting,
 		handshake,
-		registering, // TUN_CONFIG came, UDP_REGISTER sent
+		registering, // WELCOME came, UDP_REGISTER sent
 		probing,     // UDP_REGISTER_ACK came, UDP_PROBE sent
 		running,
 		refused, // closed by the server before TLS
@@ -681,6 +681,7 @@ public:
 		framer_ = std::make_unique<TcpFramer>();
 		output_.clear();
 		got_server_bytes_ = false;
+		hello_sent_ = false;
 		state_ = tcp_ ? State::connecting : State::failed;
 		if (!tcp_)
 		{
@@ -918,6 +919,18 @@ private:
 			flush();
 			return;
 		case TlsState::open:
+			if (!hello_sent_)
+			{
+				hello_sent_ = true;
+				Hello hello = own_hello("load-test");
+
+				if (Err::ok != add_reserved(hello))
+				{
+					fail("no randomness for HELLO");
+					return;
+				}
+				send_tcp({ 0, hello });
+			}
 			break;
 		case TlsState::closed:
 			end_connection();
@@ -960,7 +973,7 @@ private:
 		{
 			return; // the session uses UDP: nothing is expected here
 		}
-		if (Err::ok != ctrl::decode(frame.content, message))
+		if (Err::ok != ctrl::decode(frame.content, message, proto::Version::v3))
 		{
 			fail("an undecodable control message");
 			return;
@@ -969,17 +982,17 @@ private:
 		           message.body);
 	}
 
-	void on_message(std::uint32_t /*id*/, const TunConfig& config)
+	void on_message(std::uint32_t /*id*/, const Welcome& welcome)
 	{
 		crypto::SecretKey secret;
 
 		if (State::handshake != state_ || Err::ok != tls_->take_udp_secret(secret) ||
 		    Err::ok != keys_.install_initial(secret))
 		{
-			fail("TUN_CONFIG at the wrong time, or no UDP keys");
+			fail("WELCOME at the wrong time, or no UDP keys");
 			return;
 		}
-		config_ = config;
+		config_ = welcome.tunnel;
 		udp_ = connect_from(SOCK_DGRAM, source_, shared_.udp_port);
 		if (!udp_)
 		{
@@ -1220,6 +1233,7 @@ private:
 	Bytes output_;
 	State state_ = State::idle;
 	bool got_server_bytes_ = false;
+	bool hello_sent_ = false;
 	TunConfig config_;
 	std::uint32_t request_ = 0;
 	std::uint32_t attempts_ = 0;

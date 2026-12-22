@@ -1,8 +1,12 @@
 # ProVerif models of the login
 
 A symbolic model of the login, the first UDP keys and the UDP rekey (`SRD/docs/02-protocol.md`
-§4, §4.5 and §7), checked with [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.05.
-The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`. Each model takes a few seconds.
+§4 and §7), checked with [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.05.
+The goals it checks are G1–G8 in `SRD/docs/13-threat-model.md`. Each model takes about 10 seconds.
+
+The server knows protocol versions 3 and 2. New clients, which offer both, and old ones, which offer
+only 2, run side by side with the same key. `login.pv` shows that a new client always gets version 3,
+and that both sides agree on the version and on the contents of HELLO (G16).
 
 | File | Attacker | Every query must be |
 |---|---|---|
@@ -19,7 +23,8 @@ be false.
 
 The models were also checked against broken variants, by hand. A client that skips the
 host-key check fails G1, G3 and G8, and a server that skips the client's CertificateVerify fails
-G2. A client signature without the transcript still passes: it is only ever sent encrypted to
+G2. If the ALPN offer is left out of the
+transcript, the query that a new client gets version 3 fails. A client signature without the transcript still passes: it is only ever sent encrypted to
 the pinned server, so the attacker never sees one it could replay.
 
 ## Running
@@ -39,7 +44,8 @@ Without CMake: `cat login.pvl login.pv > /some/dir/login_all.pv && proverif /som
 
 - **TLS 1.3 is abstracted** to a Diffie-Hellman exchange, a key schedule bound to both hellos,
   encrypted certificates and CertificateVerify signatures over the transcript. Finished messages,
-  ALPN, version and cipher negotiation, HelloRetryRequest and the TLS key update are left out.
+  cipher negotiation, HelloRetryRequest and the TLS key update are left out.
+  ALPN is modelled as part of the transcript.
   TLS 1.3 itself has been analysed in depth elsewhere; the model checks how useless-vpn uses it.
 - **X25519** is an ideal Diffie-Hellman group. The code's check that refuses an all-zero shared
   secret is not modelled.
@@ -59,4 +65,6 @@ Without CMake: `cat login.pvl login.pv > /some/dir/login_all.pv && proverif /som
   assumes the attacker doesn't already know the key from elsewhere: telling two known keys apart
   is not checked. The other models give the attacker every public key, so that authentication
   doesn't rest on the key being secret.
+- **HELLO and WELCOME** are abstract: one term for the offer, and a function of it for the server's
+  choices. The field format has its own unit tests and fuzz target.
 - **Availability** is not modelled: an active attacker can always drop messages.

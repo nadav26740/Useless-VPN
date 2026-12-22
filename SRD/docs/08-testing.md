@@ -10,7 +10,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_packet.cpp` | Header encode/decode, PacketCodec | 10-byte layout big-endian, nonce = 4 zero bytes + counter, reserved flag bits → reject, in-place seal/open gives the same bytes as out-of-place |
 | `test_replay.cpp` | ReplayWindow | In order, duplicate, out of order within 2048, too old, large jump, update only on success |
 | `test_keys.cpp` | SessionKeys | Counters, rekey derivation, server send switch only after the first packet under the new key, old key dropped `KEY_GRACE` after that, threshold on sent and received counters, keys never derived twice |
-| `test_tls_session.cpp` | TLS login over in-memory pairs | Both keys seen, unknown and changed host key fail before the client sends its certificate, missing or non-Ed25519 certificate fails, expired dates accepted, wrong ALPN fails, exporter equal on both sides |
+| `test_tls_session.cpp` | TLS login over in-memory pairs | Both keys seen, unknown and changed host key fail before the client sends its certificate, missing or non-Ed25519 certificate fails, expired dates accepted, wrong ALPN fails, the newest common protocol version is used in all four pairs of old and new, a version that wasn't offered fails, exporter equal on both sides |
 | `test_control_msg.cpp` | All 12 control message types | Encode/decode round trip, TUN_CONFIG in all four feature combinations, wrong payload_len → error, types 0x03 and 0x0E and above → error in version 2. In version 3: unknown types reported with their request_id, TUN_CONFIG unknown, HELLO and WELCOME known |
 | `test_hello.cpp` | HELLO and WELCOME fields | Exact bytes, any order, missing and repeated fields, unknown fields ignored, unknown critical fields named, every cut and wrong size → error, reserved values random and ignored, the server's choice and the client's check of it |
 | `test_framing.cpp` | TcpFramer, UdpFramer | A frame split byte by byte, two frames in one read, len 0 and len > 4096 → error, session_id prefix |
@@ -33,6 +33,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_rate_limit.cpp` | RateLimiter | 6th handshake from one IP in 10 s refused, the window slides, pruning |
 | `test_admin_proto.cpp` | Admin line protocol | Every command in `10` §6, `OK count=` + `ROW` framing, bad command |
 | `test_offload.cpp` | `vpn/offload.hpp` | Checksums against a slow RFC 1071 reference, partial checksum completion, splitting like `tcp_gso_segment` (lengths, IDs, sequence, FIN/PSH/CWR), split(coalesce(x)) = x for IPv4 and IPv6, every field that must stop joining, bad checksums never joined, the 64 KB limit. The same for UDP datagrams, plus the ID rule with and without DF, no joining without a checksum, the limit of 64 datagrams |
+| `test_net_engine.cpp` (session start) | The client against a hand-driven server of version 3 or 2 | HELLO only in version 3 and only once, both versions reach a session over TCP and UDP, every wrong answer to HELLO (also a packet, TUN_CONFIG, an unknown type, a choice that wasn't offered, an unknown critical field) loses the connection with the right ERROR, a missing WELCOME times out, unknown messages are ignored in version 3 only |
+| `test_server_session.cpp` (session start) | The server against clients of version 3 and 2 | WELCOME or TUN_CONFIG, a newer client's extra offers are ignored, only HELLO may come first, `hello_wait` holds the handshake slot and times out, a key revoked before HELLO, a second HELLO, an unknown request gets `ERROR UNSUPPORTED` in version 3 and ends a version 2 session |
 | `test_net_engine.cpp` (offload tests) | The client's tun0 with offloads | A super-packet from tun0 reaches the server as segments, and the server's segments of one TCP read reach tun0 in one write, over TCP and UDP |
 | `test_network_setup.cpp` (client and server) | Opening the TUN with offloads | Offloads by default, none when the setting is off, plain TUN when the kernel refuses (with the reason), a tun0 kept across a reconnect keeps them |
 | `test_tun_offload.cpp` | TunRouter and ClientReceiver with offloads, on a fake vpns0 that carries virtio-net headers | A super-packet reaches the client as segments, a partial checksum is completed, UFO and bad checksum positions are dropped, a UDP super-packet reaches the client as datagrams, TCP and UDP joined in one burst keep their order, a refused UDP write stops only UDP joining, a UDP burst and the TCP frames of one read become one write, other packets get an empty header, a refused write falls back to segments and stops joining |
@@ -49,7 +51,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 - **Timings:** `NetTimings` shortens the client's QUIET, DEAD and rekey probe interval. The server's test options (SRD/docs/07-test-server.md) are set in `EngineSetup`.
 
 The test checks:
-- The handshake completes and TUN_CONFIG arrives, with the pushed DNS list when one is configured.
+- The handshake completes in protocol version 3 and WELCOME arrives, with the pushed DNS list when one is configured.
 - Packets flow both ways over TCP, and over UDP through the relay.
 - With `--no-tun`, a ping to the server's address gets its reply.
 - An idle session stays up for 3 × `DEAD`, because the client's HEARTBEATs get PONGs. With `--drop-heartbeats`, the client reports CONNECTION_LOST after `DEAD`.
@@ -70,7 +72,7 @@ It changes nothing outside its scratch folder: every path in the install manifes
 
 `load_clients` starts the real `vpn-server` (test mode `--no-root --no-tun`, `max_clients` set to the number of clients) and runs N clients against it from one thread. The clients speak the protocol with vpn_common's TLS, framing and packet codec, so no TUN device is needed. Client *i* connects from 127.0.0.(2 + *i*), so the per-address limit sees N addresses. `ctest` runs it with 20 clients and a 10 s soak (label `load`); the full run is 100 clients and 60 s. The checks:
 - **Handshake limits (G13):** of 6 idle connections from one address, the 6th is closed before TLS. Of 20 from different addresses, 16 are taken and 4 are closed. When they are abandoned, the server's `pending` count returns to 0.
-- **Logins:** every client logs in, gets TUN_CONFIG with its own address, registers UDP and gets UDP_PROBE_PONG. `vpnserverctl sessions` lists N sessions, all on UDP.
+- **Logins:** every client logs in with protocol version 3, gets WELCOME with its own address, registers UDP and gets UDP_PROBE_PONG. `vpnserverctl sessions` lists N sessions, all on UDP.
 - **`max_clients`:** client N + 1 is closed before TLS.
 - **Soak:** every client pings the server's tunnel address through its session (EchoTun answers), and every ping is answered. Every client rekeys once, and the server's packets arrive under the new key. No session is lost.
 - **Shutdown:** after `vpnserverctl shutdown`, every client gets CLOSE SHUTDOWN and the server exits with 0.

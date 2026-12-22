@@ -8,6 +8,7 @@
 
 #include "vpn/control_msg.hpp"
 #include "vpn/crypto.hpp"
+#include "vpn/hello.hpp"
 #include "vpn/loop/bridge.hpp"
 #include "vpn/server/data_session.hpp"
 #include "vpn/server/server_session.hpp"
@@ -100,6 +101,7 @@ struct SessionRow
 	std::chrono::system_clock::time_point since{};
 	std::uint64_t rx_packets = 0;
 	std::uint64_t tx_packets = 0;
+	PeerInfo client{};
 };
 
 struct SessionsResult

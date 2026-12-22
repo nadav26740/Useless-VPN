@@ -61,6 +61,7 @@ struct FakeActions final : public client::ControlActions
 		status.since = std::chrono::sys_days{ std::chrono::year{ 2026 } / 12 / 18 } +
 		               std::chrono::hours{ 9 } + std::chrono::minutes{ 30 } +
 		               std::chrono::milliseconds{ 5750 };
+		status.peer = PeerInfo{ proto::Version::v3, "0.9.6" };
 		done(status);
 	}
 
@@ -326,7 +327,8 @@ TEST(status_has_every_field)
 
 	ASSERT_EQ(Lines{ "OK state=RUNNING transport=udp tun_ip=10.8.0.2/24 tun_ip6=fd00:8::2/64 "
 	                 "server=203.0.113.10 rx_packets=11 tx_packets=22 dropped=3 reconnects=4 "
-	                 "rx_bytes=1500 tx_bytes=2600 since=2026-12-18T09:30:05Z" },
+	                 "rx_bytes=1500 tx_bytes=2600 since=2026-12-18T09:30:05Z "
+	                 "protocol=3 server_version=0.9.6" },
 	          f.ask("status"));
 }
 
@@ -337,7 +339,7 @@ TEST(status_without_a_tunnel_says_none)
 	status.state = client::ClientState::reconnecting;
 	ASSERT_EQ(std::string("state=RECONNECTING transport=none tun_ip=none tun_ip6=none "
 	                      "server=0.0.0.0 rx_packets=0 tx_packets=0 dropped=0 reconnects=0 "
-	                      "rx_bytes=0 tx_bytes=0 since=none"),
+	                      "rx_bytes=0 tx_bytes=0 since=none protocol=none server_version=none"),
 	          ControlServer::status_text(status));
 }
 

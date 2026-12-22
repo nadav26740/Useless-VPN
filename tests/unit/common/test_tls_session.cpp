@@ -37,9 +37,10 @@ crypto::PublicKey public_of(std::uint8_t value)
 }
 
 std::unique_ptr<TlsSession> make_session(TlsRole role, std::uint8_t seed,
-                                         const std::optional<crypto::PublicKey>& host_key = {})
+                                         const std::optional<crypto::PublicKey>& host_key = {},
+                                         proto::Version newest = proto::Version::v3)
 {
-	const auto context = TlsContext::create(role, seed_of(seed));
+	const auto context = TlsContext::create(role, seed_of(seed), newest);
 
 	ASSERT_TRUE(nullptr != context);
 	auto session = TlsSession::create(*context, host_key);
@@ -60,7 +61,7 @@ std::unique_ptr<TlsSession> make_server()
 struct RawOptions
 {
 	const char* key_type = "ED25519"; // nullptr: no certificate
-	std::string_view alpn = proto::ALPN;
+	std::string_view alpn = proto::alpn(proto::Version::v2);
 	int max_version = TLS1_3_VERSION;
 	bool expired = false;
 	bool extra_cert = false;
@@ -559,9 +560,43 @@ TEST(expired_certificates_are_accepted)
 	ASSERT_EQ(TlsState::open, server->state());
 }
 
+TEST(the_newest_common_version_is_used)
+{
+	using enum proto::Version;
+	const auto agreed = [](proto::Version client_newest, proto::Version server_newest)
+	{
+		const auto client =
+		    make_session(TlsRole::client, CLIENT_SEED, public_of(SERVER_SEED), client_newest);
+		const auto server = make_session(TlsRole::server, SERVER_SEED, {}, server_newest);
+
+		ASSERT_TRUE(!client->version() && !server->version());
+		connect(*client, *server);
+		ASSERT_EQ(TlsState::open, client->state());
+		ASSERT_TRUE(client->version().has_value() && client->version() == server->version());
+		return *client->version();
+	};
+
+	ASSERT_TRUE(v3 == agreed(v3, v3));
+	ASSERT_TRUE(v2 == agreed(v3, v2));
+	ASSERT_TRUE(v2 == agreed(v2, v3));
+	ASSERT_TRUE(v2 == agreed(v2, v2));
+}
+
+TEST(a_version_that_was_not_offered_is_refused)
+{
+	const RawPeer raw_server(TlsRole::server, { .alpn = proto::alpn(proto::Version::v3) });
+	const auto client = make_session(TlsRole::client, CLIENT_SEED, {}, proto::Version::v2);
+
+	connect(*client, raw_server);
+	ASSERT_EQ(TlsState::failed, client->state());
+	ASSERT_TRUE(!client->version());
+	ASSERT_EQ(0, raw_server.received(SSL3_MT_CERTIFICATE));
+}
+
 TEST(alpn_is_required)
 {
 	assert_refused_by_both({ .alpn = "useless-vpn/1" });
+	assert_refused_by_both({ .alpn = "useless-vpn/4" });
 	assert_refused_by_both({ .alpn = "" });
 }
 

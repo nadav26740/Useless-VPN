@@ -46,12 +46,14 @@ One `Bridge` per worker connects it to main.
 ## 3. Connecting (worker)
 
 1. **Accept.** Check `max_clients`, `handshakes_in_progress` and `RateLimiter`. If any check fails, close the TCP connection before TLS. The client retries later.
-2. **TLS handshake** within 10 s (`02` §4).
-3. **Login, in one callback:** check the client's key against the worker's snapshot and install the session. Nothing can revoke the key in between. If it isn't authorized, send `ERROR AUTH_FAILED` + `CLOSE`.
+2. **TLS handshake** within 10 s (`02` §4). ALPN picks protocol version 3 or 2.
+3. **Check the client's key** against the worker's snapshot. If it isn't authorized, send `ERROR AUTH_FAILED` + `CLOSE`, without reading its HELLO.
+   - **Version 2:** steps 4 and 5 follow in the same callback, so nothing can revoke the key in between.
+   - **Version 3:** the session waits in the state `hello_wait` for HELLO (`02` §4.6), usually already in the same TCP read. It keeps its handshake slot, and the 10 s still count from the accept: then `CLOSE TIMEOUT`. If SET_AUTHORIZED removes the key meanwhile, the session ends with `ERROR REVOKED`. After HELLO the server makes its choices, and steps 4 and 5 follow in one callback.
 4. **Claim a slot:** `SessionRegistry::claim(key, worker)` returns the slot, its **generation** and the session_id.
    - If the same key has a live session, the new session takes over its slot and address at once, with a new generation. The old owner's worker is told to end the old session, which gets `CLOSE NORMAL`. The new session doesn't wait for it.
    - With no free address: `ERROR NO_ADDRESS` + `CLOSE`.
-5. **Send TUN_CONFIG** (`02` §6.1) and post SESSION_UP.
+5. **Send TUN_CONFIG** (`02` §6.1) or **WELCOME** (`02` §4.6) and post SESSION_UP.
 
 When a session ends, it calls `SessionRegistry::release(slot, generation)`. An old generation is ignored, so a replaced session can't remove the route of the new one.
 

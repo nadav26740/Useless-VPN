@@ -34,9 +34,10 @@ constexpr std::array SOCKET_COMMANDS{
 	SocketCommand{ "fingerprint", 1, 1 }, SocketCommand{ "watch", 0, 0 },
 };
 
-/** `status` fields that are counters: numbers in JSON. */
-constexpr std::array<std::string_view, 6> COUNTERS{ "rx_packets", "tx_packets", "dropped",
-	                                                "reconnects", "rx_bytes",   "tx_bytes" };
+/** `status` fields that are numbers in JSON. */
+constexpr std::array<std::string_view, 7> NUMBERS{ "rx_packets", "tx_packets", "dropped",
+	                                               "reconnects", "rx_bytes",   "tx_bytes",
+	                                               "protocol" };
 
 /** What `status` and `get` print for a value that isn't there. */
 constexpr std::string_view NONE = "none";
@@ -76,7 +77,7 @@ std::optional<std::uint64_t> parse_number(std::string_view text)
 	return value;
 }
 
-/** @brief `status` as JSON: `none` is null, counters are numbers, everything else a string. */
+/** @brief `status` as JSON: `none` is null, NUMBERS are numbers, everything else a string. */
 vpn::json::Object status_json(std::string_view reply_text)
 {
 	vpn::json::Object object;
@@ -90,7 +91,7 @@ vpn::json::Object status_json(std::string_view reply_text)
 		{
 			object.null(key);
 		}
-		else if (number && COUNTERS.end() != std::ranges::find(COUNTERS, key))
+		else if (number && NUMBERS.end() != std::ranges::find(NUMBERS, key))
 		{
 			object.number(key, *number);
 		}

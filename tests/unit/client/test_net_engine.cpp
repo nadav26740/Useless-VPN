@@ -11,6 +11,7 @@
 #include "vpn/keyfile.hpp"
 #include "vpn/offload.hpp"
 #include "vpn/unique_fd.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -142,12 +143,14 @@ struct FakeServer
 	bool answer_register = true;
 	bool answer_probes = true;
 	TunConfig config{ CLIENT_IP, TunConfig::PREFIX_LEN, SESSION_ID, 1400, {}, { { 9, 9, 9, 9 } } };
+	std::optional<Hello> hello;
+	std::function<bool()> first_answer; // sends something else than WELCOME when it returns true
 
-	FakeServer()
+	explicit FakeServer(proto::Version newest = proto::Version::v3)
 	{
 		EXPECT_EQ(Err::ok, crypto::random_bytes(seed.span()));
 		EXPECT_EQ(Err::ok, crypto::ed25519_public(seed, key));
-		context = TlsContext::create(TlsRole::server, seed);
+		context = TlsContext::create(TlsRole::server, seed, newest);
 		EXPECT_TRUE(nullptr != context);
 		EXPECT_EQ(0, ::listen(listener.get(), 4));
 	}
@@ -209,7 +212,7 @@ struct FakeServer
 				}
 				ctrl::Message message;
 
-				ASSERT_EQ(Err::ok, ctrl::decode(frame.content, message));
+				ASSERT_EQ(Err::ok, ctrl::decode(frame.content, message, *tls->version()));
 				on_message(message);
 			}
 		}
@@ -230,13 +233,50 @@ struct FakeServer
 
 		ASSERT_EQ(Err::ok, tls->take_udp_secret(secret));
 		ASSERT_EQ(Err::ok, keys.install_initial(secret));
-		send({ 0, config });
+		if (proto::Version::v2 == tls->version())
+		{
+			send({ 0, config });
+		}
+	}
+
+	/** @return WELCOME for the client's HELLO. */
+	Welcome welcome()
+	{
+		Welcome answer;
+
+		EXPECT_TRUE(hello && Err::ok == choose(*hello, answer));
+		EXPECT_EQ(Err::ok, add_reserved(answer));
+		answer.software_version = "7.8.9";
+		answer.tunnel = config;
+		return answer;
+	}
+
+	void on_hello(const ctrl::Message& message)
+	{
+		ASSERT_EQ(1U, messages.size()); // the first message, and the only one
+		ASSERT_EQ(0U, message.request_id);
+		hello = std::get<Hello>(message.body);
+		if (!refuse_login && (!first_answer || !first_answer()))
+		{
+			send({ 0, welcome() });
+		}
+	}
+
+	/** @brief Sends a control message of raw bytes. */
+	void send_raw(const char* hex)
+	{
+		ASSERT_EQ(Err::ok, tls->write(frame_of(proto::FRAME_CONTROL, test::from_hex(hex))));
+		flush();
 	}
 
 	void on_message(const ctrl::Message& message)
 	{
 		messages.push_back(message);
-		if (std::holds_alternative<ctrl::Heartbeat>(message.body))
+		if (std::holds_alternative<Hello>(message.body))
+		{
+			on_hello(message);
+		}
+		else if (std::holds_alternative<ctrl::Heartbeat>(message.body))
 		{
 			send({ message.request_id, ctrl::Pong{} });
 		}
@@ -547,6 +587,99 @@ TEST(a_tcp_session_is_established)
 	ASSERT_TRUE(server.config == up->config);
 	ASSERT_TRUE(DataTransport::tcp == up->transport);
 	ASSERT_TRUE(nullptr == server.find(ctrl::Type::udp_register));
+	ASSERT_TRUE(proto::Version::v3 == up->server.protocol);
+	ASSERT_EQ(std::string("7.8.9"), up->server.software_version);
+	ASSERT_EQ(software_version(), std::string_view(server.hello->software_version));
+}
+
+TEST(a_version_2_server_gets_no_hello)
+{
+	FakeServer server(proto::Version::v2);
+	Client client;
+	const net::SessionEstablished* const up = client.establish(server, true);
+
+	ASSERT_TRUE(nullptr != up);
+	ASSERT_TRUE(server.config == up->config);
+	ASSERT_TRUE(DataTransport::udp == up->transport);
+	ASSERT_TRUE(proto::Version::v2 == up->server.protocol);
+	ASSERT_EQ(std::string(), up->server.software_version);
+	ASSERT_TRUE(!server.hello);
+	server.send_raw("20000000000000"); // unknown in version 2: a protocol error
+	ASSERT_TRUE(nullptr != client.wait_for<net::ConnectionLost>(&server));
+}
+
+TEST(only_a_proper_welcome_opens_a_session)
+{
+	// Every wrong answer to HELLO loses the connection. The client then tells the server why,
+	// unless the server ended the session.
+	const auto refused_with = [](const std::function<void(FakeServer&)>& answer)
+	{
+		FakeServer server;
+		Client client;
+
+		server.first_answer = [&]
+		{
+			answer(server);
+			return true;
+		};
+		client.connect(server, server.key, false);
+		EXPECT_TRUE(nullptr != client.wait_for<net::ConnectionLost>(&server));
+		client.settle(server);
+		EXPECT_TRUE(nullptr == client.event<net::SessionEstablished>());
+		EXPECT_TRUE(nullptr == client.event<net::Fatal>());
+		const ctrl::Message* const error = server.find(ctrl::Type::error);
+
+		EXPECT_TRUE((nullptr == error) == (nullptr == server.find(ctrl::Type::close)));
+		return (nullptr == error) ? ctrl::Code::normal : std::get<ctrl::Error>(error->body).code;
+	};
+	using enum ctrl::Code;
+
+	ASSERT_TRUE(protocol_error == refused_with(
+	                                  [](FakeServer& s)
+	                                  {
+		                                  Welcome wrong = s.welcome();
+
+		                                  wrong.features = 1; // never offered
+		                                  s.send({ 0, wrong });
+	                                  }));
+	ASSERT_TRUE(protocol_error == refused_with([](FakeServer& s) { s.send({ 1, s.welcome() }); }));
+	ASSERT_TRUE(protocol_error == refused_with([](FakeServer& s) { s.send({ 0, ctrl::Pong{} }); }));
+	ASSERT_TRUE(protocol_error ==
+	            refused_with([](FakeServer& s) { s.send_packet(ipv4(CLIENT_IP, 1)); }));
+	ASSERT_TRUE(protocol_error == refused_with([](FakeServer& s) { s.send({ 0, s.config }); }));
+	ASSERT_TRUE(protocol_error ==
+	            refused_with([](FakeServer& s) { s.send_raw("20000000000000"); }));
+	ASSERT_TRUE(unsupported ==
+	            refused_with([](FakeServer& s) { s.send_raw("1100000000000490010000"); }));
+	ASSERT_TRUE(normal == refused_with([](FakeServer& s)
+	                                   { s.send({ 0, ctrl::Error{ unsupported, {} } }); }));
+}
+
+TEST(a_missing_welcome_times_out)
+{
+	FakeServer server;
+	Client client;
+
+	server.first_answer = [] { return true; };
+	client.connect(server, server.key, false);
+	const net::ConnectionLost* const lost = client.wait_for<net::ConnectionLost>(&server);
+
+	ASSERT_TRUE(nullptr != lost);
+	ASSERT_EQ(std::string("no WELCOME from the server"), lost->reason);
+}
+
+TEST(unknown_messages_are_ignored_in_version_3)
+{
+	FakeServer server;
+	Client client;
+
+	ASSERT_TRUE(nullptr != client.establish(server, false));
+	server.send_raw("20000000000000");
+	server.send_raw("20000000070000");
+	client.settle(server);
+	ASSERT_TRUE(nullptr == client.event<net::ConnectionLost>());
+	server.send({ 0, server.welcome() }); // a second WELCOME isn't unknown
+	ASSERT_TRUE(nullptr != client.wait_for<net::ConnectionLost>(&server));
 }
 
 TEST(a_udp_session_is_established)

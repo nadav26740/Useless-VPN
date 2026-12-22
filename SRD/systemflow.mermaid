@@ -6,7 +6,7 @@ flowchart TD
         S1 --> S2 --> S3
     end
 
-    subgraph Login["2. Login: TLS 1.3 over TCP, ALPN useless-vpn/2, no resumption or 0-RTT"]
+    subgraph Login["2. Login: TLS 1.3 over TCP, ALPN useless-vpn/3 or /2, no resumption or 0-RTT"]
         Busy{"Server: under max_clients and the handshake limits?"}
         Busy -- No --> Refuse("Close before TLS: client retries with backoff")
         Busy -- Yes --> Hello["ClientHello / ServerHello: ephemeral X25519 key shares"]
@@ -21,9 +21,11 @@ flowchart TD
         ClientCert["Client sends its certificate + CertificateVerify, encrypted. Only now does the server learn who it is"]
         ClientCert --> Allow{"Server: key in authorized_clients?"}
         Allow -- No --> AuthFailed("ERROR AUTH_FAILED + CLOSE: fatal for the client")
-        Allow -- Yes --> Replace["Same key online? End the old session with CLOSE NORMAL, take over its address"]
+        Allow -- "Yes, version 2" --> Replace
+        Allow -- "Yes, version 3" --> HelloMsg["HELLO from the client, sent with its last handshake message: version, features, UDP ciphers, rekey methods.<br/>The server picks from the offer, or ERROR UNSUPPORTED + CLOSE"]
+        HelloMsg --> Replace["Same key online? End the old session with CLOSE NORMAL, take over its address"]
         Replace --> Assign["Assign the address, derive the UDP keys once:<br/>PRK = TLS exporter 'EXPORTER-useless-vpn-v2 udp'<br/>c2s, s2c = HKDF-Expand(PRK, label || key_id 0)"]
-        Assign --> TunConfig["TUN_CONFIG: tun_ip, session_id, MTU, optional IPv6 and DNS"]
+        Assign --> TunConfig["TUN_CONFIG (version 2) or WELCOME with the choices (version 3): tun_ip, session_id, MTU, optional IPv6 and DNS"]
         TunConfig --> Apply["Client: connected. Set up tun0, routes, DNS, kill switch"]
     end
 

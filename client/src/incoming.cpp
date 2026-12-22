@@ -10,6 +10,11 @@ IncomingModule::IncomingModule(TlsSession& tls, PacketCodec& codec, IIncomingSin
 {
 }
 
+void IncomingModule::set_version(proto::Version version) noexcept
+{
+	version_ = version;
+}
+
 void IncomingModule::set_session_id(std::uint32_t session_id) noexcept
 {
 	session_id_ = session_id;
@@ -73,7 +78,7 @@ void IncomingModule::on_frame(const Frame& frame)
 	}
 	ctrl::Message message;
 
-	if (Err::ok != ctrl::decode(frame.content, message))
+	if (Err::ok != ctrl::decode(frame.content, message, version_))
 	{
 		sink_.on_protocol_error("a bad control message");
 		return;

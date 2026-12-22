@@ -77,6 +77,13 @@ struct Welcome
 	std::optional<ReservedField> reserved;
 };
 
+/** What is known about the other side of a session, for logs and status. */
+struct PeerInfo
+{
+	proto::Version protocol = proto::Version::v2;
+	std::string software_version; /**< Empty in version 2, or when the peer didn't send it. */
+};
+
 /**
  * @brief Checks a software version.
  * @param text 1 to 32 characters from [0-9A-Za-z.+-].

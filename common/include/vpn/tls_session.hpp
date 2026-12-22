@@ -12,6 +12,7 @@
 #include "vpn/crypto.hpp"
 #include "vpn/error.hpp"
 #include "vpn/openssl_ptr.hpp"
+#include "vpn/protocol.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,20 +50,24 @@ class TlsContext
 	};
 
 public:
-	TlsContext(Token token, TlsRole role, ossl::SslCtxPtr ctx) noexcept;
+	TlsContext(Token token, TlsRole role, proto::Version newest, ossl::SslCtxPtr ctx) noexcept;
 
 	/**
 	 * @brief Creates a context.
 	 * @param role Own side of the connection.
 	 * @param seed Ed25519 seed of the own host or client key. Only OpenSSL keeps a copy.
+	 * @param newest The newest protocol version to agree on. Older ones stay possible. Only tests
+	 *        change it, to play an old program.
 	 * @return The context, or nullptr when OpenSSL fails.
 	 */
-	static std::unique_ptr<TlsContext> create(TlsRole role, const crypto::SecretKey& seed);
+	static std::unique_ptr<TlsContext> create(TlsRole role, const crypto::SecretKey& seed,
+	                                          proto::Version newest = proto::Version::v3);
 
 private:
 	friend class TlsSession;
 
 	TlsRole role_;
+	proto::Version newest_;
 	ossl::SslCtxPtr ctx_;
 };
 
@@ -78,7 +83,7 @@ public:
 	/** Largest plaintext of one TLS record (RFC 8446 §5.1). Bigger writes make several records. */
 	static constexpr std::size_t MAX_RECORD = 16384;
 
-	TlsSession(Token token, ossl::SslPtr ssl,
+	TlsSession(Token token, ossl::SslPtr ssl, proto::Version newest,
 	           const std::optional<crypto::PublicKey>& host_key) noexcept;
 	~TlsSession() = default;
 
@@ -180,6 +185,12 @@ public:
 	[[nodiscard]] const std::optional<crypto::PublicKey>& peer_key() const noexcept;
 
 	/**
+	 * @brief The protocol version that ALPN picked, protected by the handshake.
+	 * @return The version, or nullopt if the handshake never finished.
+	 */
+	[[nodiscard]] std::optional<proto::Version> version() const noexcept;
+
+	/**
 	 * @brief The host key that was refused. The server has **not** proven that it owns this key.
 	 * @return The key in the states unknown_host_key and host_key_changed, otherwise nullopt.
 	 */
@@ -191,6 +202,8 @@ public:
 private:
 	friend class TlsContext;
 
+	static int select_alpn(SSL* ssl, const unsigned char** out, unsigned char* out_len,
+	                       const unsigned char* in, unsigned int in_len, void* unused) noexcept;
 	static int verify_callback(X509_STORE_CTX* store, void* unused) noexcept;
 	bool accept_peer(const X509_STORE_CTX* store) noexcept;
 	[[nodiscard]] Err check_open() const noexcept;
@@ -198,6 +211,8 @@ private:
 
 	TlsState state_ = TlsState::handshake;
 	bool udp_secret_taken_ = false;
+	proto::Version newest_;
+	std::optional<proto::Version> version_; /**< Set before the peer is accepted. */
 	std::optional<crypto::PublicKey> expected_key_;
 	std::optional<crypto::PublicKey> offered_key_; /**< In the certificate, not yet proven. */
 	std::optional<crypto::PublicKey> peer_key_;
