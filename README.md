@@ -161,7 +161,7 @@ No other libraries are needed. CI builds on Ubuntu 24.04 (g++ 13 and clang 18), 
 | Fuzzing | clang with libFuzzer |
 | clang-tidy target | `clang-tidy` and `run-clang-tidy` |
 
-**Prebuilt files.** The tarball of a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) is built for Ubuntu 24.04 on x86_64 and needs only the runtime libraries: `sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`. The server image on ghcr.io needs Docker on an x86_64 host ([Docker](docs/docker.md)).
+**Prebuilt files.** The tarball of a [GitHub Release](https://github.com/nadav26740/Useless-VPN/releases) is built for Ubuntu 24.04 on x86_64 and needs only the runtime libraries: `sudo apt install libuv1t64 libssl3t64 libmnl0 libnftables1`. The server image on ghcr.io needs Docker on an x86_64 host, or on ARM64 for versions after 0.9.6 ([Docker](docs/docker.md)).
 
 ### Prerequisites
 

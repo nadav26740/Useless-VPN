@@ -4,7 +4,7 @@ The `Dockerfile` builds a server-only image on Ubuntu 26.04 (OpenSSL 3.5), so th
 
 ## 1. Build the image
 
-Every version tag also publishes the image for `linux/amd64` as `ghcr.io/nadav26740/useless-vpn:<version>` (and `:latest`). GitHub makes a new package private, so the repo owner must set it to public once (the package's settings on GitHub) before others can pull it. To use it instead of building, `docker pull ghcr.io/nadav26740/useless-vpn:latest` and run that name wherever this guide says `useless-vpn`.
+Every version tag also publishes the image as `ghcr.io/nadav26740/useless-vpn:<version>` (and `:latest`). Versions after 0.9.6 are for `linux/amd64` and `linux/arm64`, and `docker pull` takes the one for the machine's CPU. Up to 0.9.6 there is only `linux/amd64`. GitHub makes a new package private, so the repo owner must set it to public once (the package's settings on GitHub) before others can pull it. To use it instead of building, `docker pull ghcr.io/nadav26740/useless-vpn:latest` and run that name wherever this guide says `useless-vpn`.
 
 ### On the server itself
 
@@ -30,14 +30,14 @@ Building for another CPU (for example `linux/arm64` on an x86 laptop) runs the c
 
 ### From a GitHub Release
 
-Every version tag also attaches the `linux/amd64` image to its GitHub Release, as `useless-vpn-server-v<version>-docker-amd64.tar.gz`. It is the same image as on ghcr.io. Download it and its `.sha256` file, then:
+Every version tag also attaches the images to its GitHub Release, as `useless-vpn-server-v<version>-docker-amd64.tar.gz` and, after 0.9.6, `-docker-arm64.tar.gz`. They are the same images as on ghcr.io. Download the one for the server's CPU and its `.sha256` file, then (for `arm64`, change the names):
 
 ```sh
 sha256sum -c useless-vpn-server-v<version>-docker-amd64.tar.gz.sha256
 docker load -i useless-vpn-server-v<version>-docker-amd64.tar.gz    # tags useless-vpn:<version> and useless-vpn:latest
 ```
 
-To make the same files yourself, for example for `arm64`, run `docker/release-image.sh [amd64|arm64] [JOBS]` from a clean checkout of the release commit. It writes them to `dist/`.
+To make the same files yourself, run `docker/release-image.sh [amd64|arm64] [JOBS]` from a clean checkout of the release commit. It writes them to `dist/`.
 
 ## 2. Prepare the host
 

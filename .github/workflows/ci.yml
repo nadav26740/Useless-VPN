@@ -164,9 +164,17 @@ jobs:
         run: ctest --test-dir build-release -j "$(nproc)" --label-exclude root
 
   docker:
-    name: Server Docker image
-    runs-on: ubuntu-24.04
+    name: Server Docker image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # the CPUs that release.yml publishes the image for
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     env:
       OLD_VERSION: v0.5.0
     steps:
@@ -180,8 +188,8 @@ jobs:
           load: true
           tags: useless-vpn:ci
           build-args: JOBS=4
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
       - name: Get the old release's sources
         run: |
           git fetch --depth=1 origin tag "$OLD_VERSION"
@@ -194,8 +202,8 @@ jobs:
           load: true
           tags: useless-vpn:old
           build-args: JOBS=4
-          cache-from: type=gha,scope=old-image
-          cache-to: type=gha,mode=max,scope=old-image
+          cache-from: type=gha,scope=old-image-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=old-image-${{ matrix.arch }}
       - name: Install dependencies
         run: |
           sudo apt-get update
