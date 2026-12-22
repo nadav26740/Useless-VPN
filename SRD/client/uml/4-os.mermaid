@@ -15,6 +15,8 @@ classDiagram
         +apply_kill_switch(Settings settings, error) Err
         +active() bool
         +tun_fd() int
+        +tun_offload() bool
+        +offload_error() string
         -update(settings, config, error) Err
     }
     note for NetworkSetup "Facade used by Supervisor (05-os-integration.md). Every step is recorded in the state file before it changes anything, and undo is idempotent. setup() order: server route, tun0, /1 routes, DNS, IPv6 routed or blocked, kill switch. With tun0 kept by the kill switch, setup() only updates the address"
@@ -29,7 +31,8 @@ classDiagram
 
     class ITunDevice {
         <<interface>>
-        +open(name, error)* Err
+        +open(name, vnet_header, error)* Err
+        +enable_offload(error)* Err
         +fd()* int
         +set_up(name, mtu, error)* Err
         +add_address(name, address, error)* Err
@@ -37,7 +40,7 @@ classDiagram
         +destroy(name, error)* Err
     }
     class LinuxTun
-    note for LinuxTun "os::open_tun (/dev/net/tun, IFF_TUN | IFF_NO_PI, non-blocking) and os::netlink links and addresses"
+    note for LinuxTun "os::open_tun (/dev/net/tun, IFF_TUN | IFF_NO_PI, IFF_VNET_HDR with offloads, non-blocking) and os::netlink links and addresses"
     LinuxTun ..|> ITunDevice
 
     class IRouteManager {
@@ -47,6 +50,7 @@ classDiagram
         +delete_route(Route route, error)* Err
         +index_of(interface, index, error)* Err
         +name_of(index, interface, error)* Err
+        +host_has_ipv6()* bool
     }
     class NetlinkRoutes
     note for NetlinkRoutes "os::netlink over libmnl. Never touches the original default route: two /1 routes go via tun0"

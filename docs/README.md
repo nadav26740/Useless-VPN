@@ -4,12 +4,13 @@ These guides are for people who build, run and manage useless-vpn. The design an
 
 | Guide | Read it when you want to |
 |---|---|
-| [Install](install.md) | build from source, run the tests and install the binaries |
+| [Install](install.md) | build from source or use the prebuilt files, run the tests and install the binaries |
 | [Server guide](server.md) | set up `vpn-server`, write `server.conf`, add and remove users, use `vpnserverctl` |
 | [Client guide](client.md) | connect with `vpn-client`, import a bundle, use `vpnctl`, change settings while connected |
-| [Docker (server)](docker.md) | build the server image and run it in a container |
+| [Docker (server)](docker.md) | get or build the server image and run it in a container |
 | [Try it on one machine](try-locally.md) | run a server and a client on one Linux host, using a network namespace |
 | [Troubleshooting](troubleshooting.md) | find out why something fails, and undo what a crashed run left behind |
+| [Performance](performance-estimations.md) | see how fast it is, compared with WireGuard and OpenVPN |
 
 ## The parts
 
@@ -30,4 +31,6 @@ The bundle carries the server's host key, so the first connect needs no fingerpr
 
 ## Status
 
-The client and the server are implemented and pass their unit tests. They also pass the end-to-end tests, which run them together as root in network namespaces on one machine: cleanup, crash recovery, the kill switch, NAT and user management. **They haven't been tested between real hosts yet**, and the rest of the full tests (stage 5 in `SRD/TODO.md`) is still open. Expect rough edges on a real host. Run with `-v` and keep the log when something fails.
+The client and the server are implemented and pass their unit tests, the 100-client test and the end-to-end tests. Those run them together as root in network namespaces on one machine: cleanup, crash recovery, the kill switch, NAT and user management. CI also checks that they work with version 0.5.0.
+
+They have run between real hosts too, with a client at home and the server in Docker on AWS EC2, but only in a few tests. **On that link the UDP tunnel was much slower than the TCP one**, which is still open (stage 8 in [`SRD/TODO.md`](../SRD/TODO.md)); see [Troubleshooting](troubleshooting.md#the-udp-tunnel-is-slow). Run with `-v` and keep the log when something fails.

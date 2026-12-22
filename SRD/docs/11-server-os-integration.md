@@ -1,6 +1,6 @@
 # 11 Server OS integration (Linux, main thread)
 
-These are the server-side implementations of the shared `vpn_os` helpers (TUN, netlink, nftables, see `06` §1) plus `SysctlForwarding`, `NftNatTable` and `PrivilegeDropper`. As on the client, every change is recorded in the state file **before** it's made, and every undo step is idempotent.
+These are the server-side implementations of the shared `vpn_os` helpers (TUN, netlink, nftables, see `06` §1) plus `SysctlForwarding`, `NftNatTable` and the privilege drop. As on the client, every change is recorded in the state file **before** it's made, and every undo step is idempotent.
 
 ## 1. Setup order (`ServerNetworkSetup.setup`, as root)
 
@@ -41,7 +41,7 @@ Client-to-client traffic never reaches the kernel. The server forwards it intern
 
 Restoring the forwarding values happens after the drop. Linux gives `CAP_NET_ADMIN` holders root-equivalent access to the network namespace's `net.*` sysctls, so `SysctlForwarding.restore()` works without root. If the write fails anyway (for example EACCES on a hardened kernel), the server logs `error`, keeps that entry in the state file and continues. `vpn-server --cleanup`, run as root, finishes the job.
 
-## 4. Privilege drop (`PrivilegeDropper`, before any other thread exists)
+## 4. Privilege drop (`os::drop_privileges`, before any other thread exists)
 
 This must run in the main thread **before** the workers start, and before anything that starts libuv's thread pool (no `uv_fs_*`, `uv_queue_work` or `uv_getaddrinfo` before it). Capabilities are per thread, and threads created afterwards inherit the dropped set.
 
@@ -76,7 +76,7 @@ nat_table = useless_vpn_nat
 
 `config/vpn-server.service`:
 - `Type=simple`, `ExecStart=/usr/local/bin/vpn-server -c /etc/vpnserver/server.conf`
-- `ExecStopPost=+/usr/local/bin/vpn-server --cleanup` (the `+` runs it with full privileges)
+- `ExecStopPost=+/usr/local/bin/vpn-server --cleanup -c /etc/vpnserver/server.conf` (the `+` runs it with full privileges)
 - `Restart=on-failure`
 - `RuntimeDirectory=vpnserver`, `RuntimeDirectoryMode=0750`, `StateDirectory=vpnserver`
 

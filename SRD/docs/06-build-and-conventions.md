@@ -5,9 +5,12 @@
 ```
 useless-vpn/
 ├── CMakeLists.txt  cmake/VpnTargets.cmake   # build; sources and tests are found automatically
-│                   cmake/VpnInstall.cmake   # install rules for the systemd units and example configs
+│                   cmake/VpnInstall.cmake   # install rules for the units, example configs and polkit rule
+├── Dockerfile           # server image (11, docs/docker.md)
+├── .github/             # CI, releases and the choice of CI jobs (08 §6)
 ├── SRD/                 # requirements and design
-├── config/              # example configs and systemd units
+├── docs/                # user guides
+├── config/              # example configs, systemd units and the polkit rule
 ├── docker/              # server image: entrypoint, collect-root.sh (its files), release-image.sh
 ├── common/              # vpn_common: protocol, crypto, TLS, codecs, files. No libuv
 ├── loop/                # vpn_loop: libuv wrappers, Bridge, LineServer
@@ -43,7 +46,7 @@ Each library has `include/vpn/...` for headers and `src/*.cpp` for code:
 
 | Library | Minimum | Debian / Ubuntu |
 |---|---|---|
-| OpenSSL | 3.0 | `libssl-dev` |
+| OpenSSL | 3.0 (3.5 at run time for post-quantum key exchange, P20) | `libssl-dev` |
 | libuv | 1.44 | `libuv1-dev` |
 | libmnl | 1.0.4 | `libmnl-dev` |
 | libnftables | 1.0 | `libnftables-dev` |
@@ -100,16 +103,21 @@ Warnings are errors. New source and test files need no CMake change. Tests named
 
 ## 5. Modules
 
+The stage is where a module first appeared (`TODO.md`).
+
 | Stage | Library | Headers |
 |---|---|---|
 | 0 | common | `error`, `protocol`, `bytes`, `secret`, `openssl_ptr`, `unique_fd`, `crypto`, `atomic_file` |
 | 0 | loop | `uv` (EventLoop, HandlePtr, Timer) |
-| 1 | common | `log`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `hello`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
-| 1 | loop | `bridge`, `line_server` |
+| 1 | common | `log`, `values`, `file_error`, `ini`, `keyfile`, `bundle`, `buffer`, `framing`, `replay`, `keys`, `packet`, `tun_config`, `control_msg`, `line_proto`, `tls_cert`, `tls_session` |
+| 1 | loop | `bridge`, `line_server`, `stream` |
 | 1 | os | `state_file`, `tun`, `netlink`, `sysctl`, `nft`, `privilege` |
-| 2 | server | `session_registry`, `address_pool`, `rate_limiter`, `server_settings`, `authorized`, `user_manager`, `tun_router`, `client_receiver`, `server_sender`, `udp_steering`, `handover`, `server_network_setup`, `forwarding`, `nat_table` |
+| 2 | server | `session_registry`, `address_pool`, `rate_limiter`, `server_settings`, `authorized`, `authorized_client`, `user_manager`, `slots`, `data_session`, `tun_router`, `client_receiver`, `server_sender`, `udp_steering`, `handover`, `server_network_setup`, `forwarding`, `nat_table` |
 | 2 | client | `settings`, `known_hosts`, `backoff`, `prompt`, `network_setup`, `route`, `dns`, `killswitch` |
-| 3 | server | `acceptor`, `server_session`, `session_control`, `sweeper` |
-| 3 | client | `net_engine`, `establisher`, `transport`, `control_module`, `outgoing`, `incoming`, `sender` |
-| 4 | server | `server_engine`, `server_supervisor`, `admin_server` |
+| 3 | server | `acceptor`, `server_session`, `session_control`, `sweeper`, `worker_messages` |
+| 3 | client | `net_engine`, `net_messages`, `session`, `transport`, `control_module`, `outgoing`, `incoming`, `sender` |
+| 4 | server | `server_engine`, `server_supervisor`, `admin_server`, `test_options`, `echo_tun` |
 | 4 | client | `supervisor`, `control_server` |
+| 6 | common | `version`, `hello`, `key_exchange` |
+| 7 | common, os | `offload`; `tun_io`, `udp_io` |
+| 9 | common | `json` |

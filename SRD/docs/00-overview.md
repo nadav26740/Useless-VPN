@@ -15,8 +15,9 @@ Route all of a Linux machine's IPv4 traffic (and IPv6 when the server assigns an
 The server handles about 100 clients (max 250). It assigns addresses, pushes DNS, NATs client traffic to the internet, and is managed through `vpnserverctl` (users, sessions, kick, reload).
 
 - **Transport:** one TCP connection with TLS 1.3 is always open. It carries the login, control messages and, in TCP mode, data. UDP is optional, for data only, and is used when it's enabled and the server confirms it and a probe succeeds.
-- **Security:** a trust-on-first-use (TOFU) server host key with a known_hosts file, preconfigured client keys with an authorized_clients file on the server, TLS 1.3 for login and TCP, AES-256-GCM for UDP packets, a replay window, and a rekey every 300 s.
-- **Addressing:** the server assigns the client's tun0 address in `TUN_CONFIG` after authentication.
+- **Security:** a trust-on-first-use (TOFU) server host key with a known_hosts file, preconfigured client keys with an authorized_clients file on the server, TLS 1.3 for login and TCP (with post-quantum key exchange when both sides have OpenSSL 3.5), AES-256-GCM for UDP packets, a replay window, and a rekey every 300 s.
+- **Addressing:** the server assigns the client's tun0 address after authentication, in `WELCOME` (protocol version 3) or `TUN_CONFIG` (version 2).
+- **Versions:** the client and the server agree on the protocol version at login, so old and new programs work together (`02` §4.1, §4.7).
 
 ## Threads
 
@@ -49,9 +50,9 @@ They talk only through the shared `Bridge` (`vpn_loop`): mutex-protected command
 
 | Term | Meaning |
 |---|---|
-| Frame | One unit on the wire: a handshake message or an encrypted packet, before transport encapsulation |
+| Frame | TCP only: one unit inside TLS, a length, a type and either a control message or an IP packet (`02` §2) |
 | Encrypted packet | UDP only: 10-byte header (flags, key_id, counter) + ciphertext + 16-byte tag |
-| Data frame | Encrypted packet with flags bit0 = 1, carrying an IP packet |
-| Control frame | Encrypted packet with flags bit0 = 0, carrying a control message |
+| Data | An IP packet: a frame of type 1 on TCP, an encrypted packet with flags bit0 = 1 on UDP |
+| Control message | A frame of type 0 on TCP, an encrypted packet with flags bit0 = 0 on UDP (`02` §6) |
 | c2s / s2c | Client-to-server and server-to-client keys |
 | key_id | 1-byte key generation number, incremented by each rekey |

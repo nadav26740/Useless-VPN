@@ -61,7 +61,7 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | I6 | OS networking | Routes via netlink (libmnl), DNS via /etc/resolv.conf, firewall rules as text via libnftables |
 | I7 | Config | INI `key = value`, saved atomically. Saving keeps comments, blank lines and order |
 | I8 | Build | CMake ≥ 3.20, dependencies found through pkg-config |
-| I9 | Scope | Client, server, shared `common`, `loop` and `os` libraries, `vpnctl`, `vpnserverctl`. The GUI is deferred |
+| I9 | Scope | Client, server, shared `common`, `loop` and `os` libraries, `vpnctl`, `vpnserverctl`. The GUI has its own repo ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)) |
 | I10 | Diagrams | Mermaid: class diagrams and a state diagram |
 | I11 | Control socket format | Text lines |
 | I12 | Full-tunnel routing | Two /1 routes (`0.0.0.0/1`, `128.0.0.0/1`) via tun0. The original default route is never touched |
@@ -91,13 +91,14 @@ Decisions agreed with the project owner. Changing one needs the owner's approval
 | S17 | Shared code | `vpn_os` holds the TUN, netlink, nftables, sysctl and state-file helpers. `vpn_loop` holds the Bridge and the LineServer. Both programs use them |
 | S18 | TUN offloads | `vpns0` is opened with `IFF_VNET_HDR` and TCP and UDP offloads (`TUN_F_CSUM`, `TSO4`, `TSO6`, `TSO_ECN`, `USO4`, `USO6`) when `tun_offload = true` (default). A read can be a TCP or UDP super-packet of up to 64 KB, which the worker cuts into MTU-sized packets before sealing. Consecutive TCP segments, or UDP datagrams of one size, of one flow from clients are joined into one write. On the wire nothing changes, so no protocol change, and the client has them or not on its own (C14). A kernel that refuses the offloads gets plain queues, and one without the UDP offloads (before Linux 6.2) only the TCP ones (warning in the log) |
 | S19 | UDP socket offloads | With `udp_offload = true` (default) every worker's UDP socket has `UDP_GRO`, and `ServerSender` joins each client's datagrams of a burst into `UDP_SEGMENT` messages (C15). A GRO read of many datagrams sends on what they made every 64 datagrams, as a read without GRO would. No protocol change. A kernel without them gets the old path and a warning in the log |
-| S20 | Server image | Built on Ubuntu 26.04 (OpenSSL 3.5). The final image is `FROM scratch` with `vpn-server`, `vpnserverctl`, the libraries they load and a static busybox for the entrypoint. No package manager, so security fixes arrive by rebuilding the image. Alpine was rejected: its C library (musl) would need a second build and its own tests (owner, 2026-12-22, unit 46) |
+| S20 | Server image | Built on Ubuntu 26.04 (OpenSSL 3.5). The final image is `FROM scratch` with `vpn-server`, `vpnserverctl`, the libraries they load and a static busybox for the entrypoint. No package manager, so security fixes arrive by rebuilding the image. Alpine was rejected: its C library (musl) would need a second build and its own tests (owner, 2026-12-22, unit 46). Releases have it for amd64 and arm64 under one tag, each built and tested on its own CPU (owner, 2026-12-22, unit 47) |
 
 ## Deferred
 
 | Item | Status |
 |---|---|
-| GUI | Deferred. It will use the client control socket protocol (`04` §4) |
+| GUI | In its own repo. It runs the client through `pkexec` (C17) and uses `vpnctl --format=json` (C16) |
+| Hybrid UDP rekey, post-quantum host and client keys | Units 22 and 23, later (P20) |
 
 ## Review of 2026-11-30 (simplifications and optimizations)
 

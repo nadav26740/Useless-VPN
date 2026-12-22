@@ -145,6 +145,7 @@ classDiagram
         +Ip4 public_address
         +uint32 max_clients
         +uint32 workers
+        +PostQuantum post_quantum
         +Ip4 subnet
         +uint16 mtu
         +bool ipv6_enabled
@@ -152,6 +153,8 @@ classDiagram
         +string egress_interface
         +vector~Ip4~ dns_servers
         +bool allow_client_to_client
+        +bool tun_offload
+        +bool udp_offload
         +uint32 handshakes_in_progress
         +uint32 handshakes_per_ip
         +uint32 lease_minutes
@@ -165,6 +168,9 @@ classDiagram
         +recover(recovered, error) Err
         +setup(ServerSettings settings, workers, Routing routing, error) Err
         +queue_fds() vector~int~
+        +tun_offload() bool
+        +offload_error() string
+        +forward_drops() vector~string~
         +egress() string
         +teardown(error) Err
     }
@@ -179,7 +185,8 @@ classDiagram
 
     class IServerLinks {
         <<interface>>
-        +open_queues(name, count, queues, error)* Err
+        +open_queues(name, count, vnet_header, queues, error)* Err
+        +enable_offload(queue, error)* Err
         +set_up(name, mtu, error)* Err
         +add_address(name, address, error)* Err
         +delete_link(name, error)* Err
@@ -208,7 +215,7 @@ classDiagram
         +vector~UniqueFd~ sockets
         +uint16 port
     }
-    note for SocketGroup "open_socket_group: one TCP or UDP socket per worker, SO_REUSEPORT, bound in worker order. UDP gets the CBPF filter on the session_id worker byte"
+    note for SocketGroup "open_socket_group: one TCP or UDP socket per worker, SO_REUSEPORT, bound in worker order. UDP gets the CBPF filter on the session_id worker byte, and 4 MiB buffers"
 
     class StateFile {
         <<shared vpn_os>>

@@ -83,13 +83,17 @@ reconnects=0
 rx_bytes=1045210
 tx_bytes=98312
 since=2026-12-18T09:30:05Z
+protocol=3
+server_version=0.9.6
+key_exchange=x25519mlkem768
 ```
 
 Useless VPN is a client and a server for Linux. The server assigns tunnel addresses (IPv4, optional IPv6), pushes DNS, and NATs client traffic to the internet. The client routes all traffic through the tunnel and undoes every change when it stops.
 
 * **Simple user setup.** `vpnserverctl create_user` makes one bundle file, and `vpnctl import` turns it into a working client.
 * **Both ends authenticated.** The client pins the server's host key, like SSH. The server accepts only the Ed25519 keys listed in `authorized_clients`.
-* **Modern crypto.** A TLS 1.3 login with forward secrecy, then AES-256-GCM, with keys renewed every 5 minutes on UDP.
+* **Modern crypto.** A TLS 1.3 login with forward secrecy, then AES-256-GCM, with keys renewed every 5 minutes on UDP. With OpenSSL 3.5 or later on both sides the login also uses post-quantum key exchange (X25519MLKEM768), so traffic recorded today stays secret from a later quantum computer.
+* **Old and new versions work together.** Client and server agree on the protocol version at login, so you can upgrade them in any order. Version 0.5.0 still works with the newest one.
 * **No leaks.** IPv6 goes through the tunnel or is blocked, and an optional kill switch blocks everything else, also while reconnecting.
 * **Clean hosts.** Both programs record each network change before making it, and undo it on exit or after a crash.
 * **Scriptable.** Both programs have a line-based control socket and a command-line tool (`vpnctl`, `vpnserverctl`). `vpnctl --format=json` prints every answer and event as one JSON object per line.
@@ -100,9 +104,10 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 | Client control tool | `vpnctl` | Implemented |
 | Server (about 100 clients, max 250) | `vpn-server` | Implemented, tested as root |
 | Server admin tool | `vpnserverctl` | Implemented |
+| Server Docker image (x86_64, and ARM64 after 0.9.6) | [`ghcr.io/nadav26740/useless-vpn`](docs/docker.md) | Published with every release |
 | Desktop GUI | [Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI) (separate repo) | In progress |
 
-> **Status:** the programs pass their unit tests, and the end-to-end tests ran them together as root in network namespaces (client and server, 2026-12-16). If something fails, run with `-v` and keep the log.
+> **Status:** the unit, root and end-to-end tests pass, and every pull request runs them all in CI. The VPN also ran over the internet, with a client at home and the server on AWS EC2. There the UDP tunnel was still much slower than the TCP one (about 120 against 700 Mbit/s), which is [being looked into](SRD/TODO.md). If something fails, run with `-v` and keep the log.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -126,7 +131,7 @@ Useless VPN is a client and a server for Linux. The server assigns tunnel addres
 <!-- GETTING STARTED -->
 ## Getting Started
 
-Useless VPN runs on Linux only, and you build it from source. Build it on both the server and the client machine.
+Useless VPN runs on Linux only. Build it from source on both the server and the client machine, or use the prebuilt files below.
 
 ### Requirements
 
@@ -157,6 +162,8 @@ No other libraries are needed. CI builds on Ubuntu 24.04 (g++ 13 and clang 18), 
 |---|---|
 | Unit, integration, install and load tests (`ctest`) | Nothing more. No root: the few tests that need it skip themselves |
 | End to end (`tests/e2e`) | Root, network namespaces, `iproute2`, `nftables`, `ping`, `python3`, `unshare` |
+| Old and new versions together (`tests/compat`) | A build of the old release: `tests/compat/build_old.sh` makes it from its git tag |
+| Server image (`tests/docker`) | Docker |
 | Login models | ProVerif; skipped when it isn't installed |
 | Fuzzing | clang with libFuzzer |
 | clang-tidy target | `clang-tidy` and `run-clang-tidy` |
@@ -258,7 +265,7 @@ For scripts and the GUI, `--format=json` prints one JSON object per line, errors
 
 ```console
 $ sudo vpnctl --format=json status
-{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z"}
+{"state":"RUNNING","transport":"udp","tun_ip":"10.8.0.2/24","tun_ip6":null,"server":"203.0.113.10","rx_packets":812,"tx_packets":790,"dropped":0,"reconnects":0,"rx_bytes":1045210,"tx_bytes":98312,"since":"2026-12-18T09:30:05Z","protocol":3,"server_version":"0.9.6","key_exchange":"x25519mlkem768"}
 $ sudo vpnctl --format=json get tunnel.kill_switch
 {"key":"tunnel.kill_switch","value":"true"}
 $ vpnctl --format=json status              # without sudo, on a root-only socket
@@ -274,6 +281,7 @@ _For more, see the documentation:_
 | [Docker (server)](docs/docker.md) | build and run the server in a container |
 | [Try it on one machine](docs/try-locally.md) | server and client on one host, with a network namespace |
 | [Troubleshooting](docs/troubleshooting.md) | when something fails, and cleaning up after a crash |
+| [Performance](docs/performance-estimations.md) | measured speed, compared with WireGuard and OpenVPN |
 | [Security](SECURITY.md) | what is protected, what isn't, how to report a problem |
 | [Design (SRD)](SRD/docs/00-overview.md) | architecture, the wire protocol and the plan |
 
@@ -292,7 +300,10 @@ _For more, see the documentation:_
     - [x] Loopback test without root
     - [x] End-to-end tests in network namespaces, systemd install rules
     - [x] 100-client load test
-- [ ] CI and releases with GitHub Actions: builds, tests (root and end to end included), clang-tidy and fuzzing on every push; binaries and the server image on every version tag
+- [x] CI and releases with GitHub Actions: builds, tests (root and end to end included), clang-tidy and fuzzing on every pull request; binaries and the server image on every version tag
+- [x] Faster data path: TCP and UDP offloads on the TUN devices and the UDP sockets
+- [ ] UDP tunnel as fast as the TCP one on real internet links
+- [x] Version negotiation, so old and new programs work together
 - [ ] Post-quantum cryptography
     - [x] Hybrid TLS key exchange (`X25519MLKEM768`), with OpenSSL 3.5 or later on both sides
     - [ ] Hybrid UDP rekey (X25519 + ML-KEM-768)
@@ -326,9 +337,9 @@ Contributions are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how to 
    ```
 4. Open a pull request and fill in its checklist
 
-GitHub Actions runs the same checks on every push and pull request, plus the root and end-to-end tests and the fuzz targets ([`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) §6). A pull request should be green there too.
+GitHub Actions runs the same checks on every pull request, plus the root and end-to-end tests, the old and new versions together, the server image and the fuzz targets ([`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) §6). A push runs only the jobs that its changes can affect. A pull request should be green there too.
 
-The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first. Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
+The coding rules are in [`SRD/docs/06-build-and-conventions.md`](SRD/docs/06-build-and-conventions.md). The wire format in [`SRD/docs/02-protocol.md`](SRD/docs/02-protocol.md) is normative, so open an issue to discuss any protocol change first.
 
 Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as [`SECURITY.md`](SECURITY.md) explains.
 

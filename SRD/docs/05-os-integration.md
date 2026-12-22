@@ -1,5 +1,7 @@
 # 05 OS integration (Linux, main thread)
 
+The tunnel settings come from TUN_CONFIG in protocol version 2 and from WELCOME in version 3 (`02` §4.6). "TUN_CONFIG" below means either.
+
 All of this lives behind interfaces (`SRD/client/uml/4-os.mermaid`): `ITunDevice`, `IRouteManager`, `IDnsManager` and `IKillSwitch`, with `NetworkSetup` as the facade. Every step records itself in the state file **before** it changes anything, so teardown and crash recovery know exactly what to undo. Every undo step is idempotent: undoing something that isn't there counts as success.
 
 ## 1. Setup order (`NetworkSetup.setup`)
@@ -12,7 +14,7 @@ All of this lives behind interfaces (`SRD/client/uml/4-os.mermaid`): `ITunDevice
 6. IPv6 (§5).
 7. Kill switch if `tunnel.kill_switch = true` (§3).
 
-`teardown(keep_for_kill_switch)` reverses steps 7→1. With `keep = true` (a reconnect with the kill switch on), it keeps everything. `update_address()` replaces the IPv4 address, and the IPv6 address if there is one, on tun0 (`RTM_DELADDR` + `RTM_NEWADDR`), then adds the routes through tun0 again: the kernel drops a device's IPv4 routes with its last IPv4 address. If IPv6 availability changed between sessions, it also switches between the routed and blocked IPv6 setup.
+`teardown(keep_for_kill_switch)` reverses steps 7→1. With `keep = true` (a reconnect with the kill switch on), it keeps everything. The next `setup()` then finds tun0 up and only updates it: it replaces the IPv4 address, and the IPv6 address if there is one, on tun0 (`RTM_DELADDR` + `RTM_NEWADDR`), then adds the routes through tun0 again: the kernel drops a device's IPv4 routes with its last IPv4 address. If IPv6 availability changed between sessions, it also switches between the routed and blocked IPv6 setup.
 
 ## 2. tun0 (`LinuxTun`)
 
@@ -48,7 +50,7 @@ table inet vpnclient_killswitch {
 
 ## 5. IPv6
 
-- **IPv6 assigned** (TUN_CONFIG features bit0 = 1): add `tun_ip6/prefix6_len` to tun0 (`RTM_NEWADDR`, `AF_INET6`), then the routes `::/1` and `8000::/1` via tun0. The server endpoint is IPv4, so no IPv6 host route is needed.
+- **IPv6 assigned:** add `tun_ip6/prefix6_len` to tun0 (`RTM_NEWADDR`, `AF_INET6`), then the routes `::/1` and `8000::/1` via tun0. The server endpoint is IPv4, so no IPv6 host route is needed.
 - **No IPv6 assigned:** add unreachable routes `::/1` and `8000::/1` (`RTN_UNREACHABLE`) via netlink, so IPv6 traffic fails fast instead of leaking. Remove them on teardown. If the host has no IPv6, skip this and record that it was skipped.
 
 ## 6. State file and crash recovery

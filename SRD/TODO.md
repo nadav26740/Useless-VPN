@@ -1,6 +1,6 @@
 # TODO: C++20 rewrite
 
-The rewrite runs in stages on the branch `cpp20`. A unit is done when its tests pass, the build has no warnings, `ctest` is green under ASan and UBSan, and `clang-tidy` is clean. The next stage starts only when the whole stage is merged and passes.
+The rewrite ran in stages on the branch `cpp20`, which is merged; new work goes on a branch from `main`. A unit is done when its tests pass, the build has no warnings, `ctest` is green under ASan and UBSan, and `clang-tidy` is clean. The next stage starts only when the whole stage is merged and passes.
 
 ## Stage 0: foundation
 - [x] CMake, test harness, `.clang-tidy`, base library, libuv wrappers, updated docs
@@ -70,11 +70,9 @@ The namespace benchmarks have no delay and no loss. On a real link (client at ho
     - bursts: with UDP GSO the server sends up to 64 KB at EC2 line rate, which a slower hop may drop, while TCP is paced; try `udp_offload = false`, then pacing
     - server CPU on the instance type during the test
     - note: inside the container, `ss -uanm` needs `-a` (or `'sport = :52550'`), the UDP sockets aren't connected
-- [ ] 35 Document the 4 MiB UDP socket buffers in `03` §3 and `09` §5 (owner to approve)
+- [x] 35 Document the 4 MiB UDP socket buffers in `03` §3 and `09` §1
 - [ ] 36 `cli.vpnctl_offline` (`usage_errors_exit_2`) fails while a `vpn-client` runs on the same machine: `vpnctl status` reaches its control socket and exits 0. Point the test at a socket path that can't exist
 
-## Deferred
-- [ ] GUI: it will use the client control-socket protocol (`SRD/docs/04-config-and-control.md` §4)
 ## Stage 9: core changes for the GUI
 The desktop GUI ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
 - [x] 37 CC5: `status` adds `rx_bytes`, `tx_bytes` (IP bytes inside the tunnel) and `since` (ISO 8601 UTC of the last entry into RUNNING, or `none`), at the end of the reply (`03` §2, `04` §4)
@@ -83,7 +81,7 @@ The desktop GUI ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI
 - [x] 40 Security fix found while doing 39: `logging.file` was runtime-mutable, and the root client opens it with `O_CREAT | O_APPEND`, so with `paths.control_socket_group` any group member could make root append to any file (and `set` saved it to `client.conf`, so it came back after a restart). It is now restart-only (`04` §2, threat model R11), with tests in `test_settings` and `test_supervisor`. The GUI's Settings tab must show it read-only
 
 ## Stage 10: CI and releases
-- [ ] 41 GitHub Actions (`08` §6): `ci.yml` (g++ and clang Debug builds and tests, root and end-to-end tests, clang-tidy, Release build, Docker image build), `fuzz.yml` (60 s per libFuzzer target) on every push and pull request; `release.yml` on a `v*` tag (GitHub Release with the binaries tarball, server image to ghcr.io). Done once every job has passed on GitHub once. Clang found two `-Werror` problems in test code that g++ misses; fixed. On GitHub, clang-tidy 18 and g++ 13 found two more (a clang 18 analyzer false positive on a captured structured binding in `LineServer::broadcast`, a g++ 13 `-Warray-bounds` false positive in `test_echo_tun.cpp`); fixed. 2026-12-18: every job of `ci.yml` and `fuzz.yml` passed on `3b13da9` (root and end-to-end tests included). Open: `release.yml` has not run yet, it needs the first `v*` tag
+- [x] 41 GitHub Actions (`08` §6): `ci.yml` (g++ and clang Debug builds and tests, root and end-to-end tests, clang-tidy, Release build, Docker image build), `fuzz.yml` (60 s per libFuzzer target) on every push and pull request; `release.yml` on a `v*` tag (GitHub Release with the binaries tarball, server image to ghcr.io). Done once every job has passed on GitHub once. Clang found two `-Werror` problems in test code that g++ misses; fixed. On GitHub, clang-tidy 18 and g++ 13 found two more (a clang 18 analyzer false positive on a captured structured binding in `LineServer::broadcast`, a g++ 13 `-Warray-bounds` false positive in `test_echo_tun.cpp`); fixed. 2026-12-18: every job of `ci.yml` and `fuzz.yml` passed on `3b13da9` (root and end-to-end tests included). `release.yml` ran for the first time with `v0.5.0`
 - [x] 47 Server image for ARM64 too (`08` §6): `release.yml` builds and tests amd64 and arm64 on their own runners and publishes both under one tag, `ci.yml` tests both. Done once the arm64 job of `ci.yml` has passed on GitHub; `publish-image` runs first at the next `v*` tag
 - [x] 48 A push runs only the CI jobs that its changes can affect, a pull request all of them (`08` §6): `.github/scripts/select-jobs.sh` and its test. Done once a push on GitHub has skipped jobs as expected
 

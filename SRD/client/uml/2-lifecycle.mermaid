@@ -56,7 +56,7 @@ classDiagram
     class net_Command {
         <<variant>>
         Connect(settings, key_owner, optional host_key)
-        StartData(tun_fd)
+        StartData(tun_fd, tun_offload)
         ApplySetting(key, value)
         Stop(send_close, reason)
         QueryStats(query)
@@ -64,7 +64,7 @@ classDiagram
     class net_Event {
         <<variant>>
         FingerprintRequest(server_ip, key)
-        SessionEstablished(TunConfig, DataTransport)
+        SessionEstablished(TunConfig, DataTransport, PeerInfo)
         SettingResult(key, applied, reason)
         TransportChanged(DataTransport, reason)
         Stats(query, PacketCounters)
@@ -78,7 +78,7 @@ classDiagram
     class ControlServer {
         -LineServer server
         -ControlActions actions
-        +open(path, error) Err
+        +open(path, group, error) Err
         +broadcast(text) void
         +status_text(ClientStatus)$ string
     }
@@ -94,7 +94,7 @@ classDiagram
     note for ControlActions "status answers when STATS comes back; set tunnel.udp_enabled answers after SETTING_RESULT"
     ControlServer --> ControlActions
     Supervisor ..|> ControlActions
-    note for ControlServer "Command table on the shared LineServer. Serves vpnctl and GUI clients (04-config-and-control.md §4). Socket 0600"
+    note for ControlServer "Command table on the shared LineServer. Serves vpnctl and GUI clients (04-config-and-control.md §4). Socket 0600, or 0660 for paths.control_socket_group"
 
     class IFingerprintPrompt {
         <<interface>>

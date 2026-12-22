@@ -27,7 +27,8 @@ A small bug fix, a test or a docs fix needs no issue first.
 
 - `common/`, `loop/`, `os/`: the shared libraries `vpn_common` (protocol, crypto, TLS, codecs), `vpn_loop` (libuv wrappers) and `vpn_os` (TUN, netlink, nftables, sysctl).
 - `client/`, `server/`, `cli/`: `vpn-client`, `vpn-server`, `vpnctl` and `vpnserverctl`.
-- `tests/`: unit, integration, install, load, fuzz, end-to-end and ProVerif tests.
+- `tests/`: unit, integration, install, load, fuzz, compatibility, end-to-end, server image and ProVerif tests, and the benchmarks.
+- `Dockerfile`, `docker/`: the server image. `.github/`: CI and releases.
 - `config/`: example configs, systemd units and the polkit rule that the build installs.
 - `docs/`: user guides. `SRD/`: the requirements, the design and the plan ([`SRD/TODO.md`](SRD/TODO.md)).
 
@@ -62,13 +63,17 @@ sudo tests/e2e/run.sh
 sudo tests/e2e/run_server.sh
 ```
 
-If you change the protocol, the login or a file format, also check that the last release still works with your build. CI does the same:
+If you change the protocol, the login or a file format, also check that v0.5.0, which speaks only protocol version 2, still works with your build. CI does the same:
 
 ```sh
 tests/compat/build_old.sh v0.5.0 build-old
 tests/compat/run.sh build build-old/build
 sudo tests/e2e/run_compat.sh build build-old/build
 ```
+
+If you change the `Dockerfile` or `docker/`, build the image and run `tests/docker/run.sh <image> build`, which needs Docker.
+
+GitHub runs all of this on a pull request. A push to a branch runs only the jobs that its changes can affect, chosen by `.github/scripts/select-jobs.sh`. When a job starts to use other files, change its rule there in the same commit.
 
 [`SRD/docs/08-testing.md`](SRD/docs/08-testing.md) describes every test, the fuzz targets and the ProVerif models. Add or update a test for each behavior you change. A bug fix comes with a test that failed before the fix.
 

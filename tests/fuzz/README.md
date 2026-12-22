@@ -14,6 +14,7 @@ One libFuzzer target per parser of untrusted input (`SRD/docs/08-testing.md`).
 | `ini` | `ini::Document`, client and server settings | A parsed document writes back as text that parses the same |
 | `keys` | bundles, known_hosts lines, base64 keys | Whatever parses writes back as text that parses the same |
 | `authorized` | `AuthorizedClients::parse` | No crash; a failure has a reason |
+| `offload` | virtio-net headers, `GsoSplitter`, `Coalescer` | Every segment has right checksums; whatever is joined splits back into the same segments |
 | `ip_routing` | `source_is_own`, `destination_slot` | Only IPv4 or IPv6 packets match; the server's `.1` is never a client |
 
 ## Regression tests (any compiler)

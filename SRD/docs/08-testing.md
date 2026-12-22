@@ -17,7 +17,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_buffer.cpp` | BufferPool | Exhaustion returns NULL, release/acquire reuse, headroom respected |
 | `test_ini.cpp` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
 | `test_settings.cpp` | Registry | Ranges, the `runtime_mutable` and `needs_server` flags for every key in `04` §2 |
-| `test_liveness.cpp` | LivenessMonitor with an injected clock | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback) |
+| `test_control_module.cpp` | ControlModule with an injected clock: liveness, UDP switch, rekey | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback). Switching to UDP and back, every way it can fail, one switch at a time. Rekey over TCP and UDP, REKEY_FAILED retried, no answer → CONNECTION_LOST |
 | `test_keyfile.cpp` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
 | `test_backoff.cpp` | BackoffPolicy with injected randomness | 1, 2, 4 … 60, 60, each delay 50–100% of that, then reset |
 | `test_ctlproto.cpp` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
@@ -40,7 +40,17 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_tun_offload.cpp` | TunRouter and ClientReceiver with offloads, on a fake vpns0 that carries virtio-net headers | A super-packet reaches the client as segments, a partial checksum is completed, UFO and bad checksum positions are dropped, a UDP super-packet reaches the client as datagrams, TCP and UDP joined in one burst keep their order, a refused UDP write stops only UDP joining, a UDP burst and the TCP frames of one read become one write, other packets get an empty header, a refused write falls back to segments and stops joining |
 | `test_udp_io.cpp` | `os::UdpSender` and `os::UdpReceiver` on loopback | GSO runs arrive as the same datagrams with and without GRO, mixed sizes and peers keep their order, a refused GSO message goes one by one and GSO stops, more than a batch is sent in chunks |
 | `test_server_sender.cpp`, `test_server_session.cpp` (UDP offload tests) | ServerSender with GSO, ClientReceiver with GRO | A GSO burst reaches the client as separate sealed datagrams; 100 datagrams sent with GSO reach vpns0 through GRO in order, none dropped |
-| `test_privilege.cpp` | PrivilegeDropper (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
+| `test_key_exchange.cpp` | `vpn/key_exchange.hpp` | Names of the modes and key exchanges, only a missing ML-KEM is a problem (`02` §4.1) |
+| `test_line_proto.cpp`, `test_values.cpp`, `test_log.cpp`, `test_base.cpp`, `test_uv.cpp` | Small shared parts: text lines, config values, the logger, files and descriptors, the libuv wrappers | Limits, bad input, messages from two threads stay whole, a timer that destroys itself |
+| `test_known_hosts.cpp`, `test_prompt.cpp` | KnownHostsStore and the fingerprint prompts | Keys are saved and never replaced, a malformed file is reported; yes, no, other answers, end of input, one question at a time |
+| `test_supervisor.cpp` | The client's main thread with a fake system and no server | The lifecycles of `03` §4 |
+| `test_slots.cpp`, `test_handover.cpp`, `test_udp_steering.cpp` | Session ids and workers | The worker byte where the UDP filter reads it, each datagram reaches its worker, packets cross threads in order, a full queue drops and counts |
+| `test_tun_router.cpp`, `test_client_receiver.cpp` | The server's data path without offloads | Slot lookup, handover, spoofed and bad packets dropped, client-to-client only when allowed |
+| `test_server_settings.cpp`, `test_user_manager.cpp`, `test_server_engine.cpp`, `test_echo_tun.cpp` | server.conf, users, one worker driven through its bridge, `--no-tun` | The example config is valid, bad values refused, a failed save leaves no bundle, a start failure sends FATAL then STOPPED |
+| `test_vpnserverctl.cpp` | The real vpnserverctl and `vpn-server` (`--no-root --no-tun`) | Every admin command |
+| `test_netlink.cpp`, `test_nft.cpp`, `test_sysctl.cpp`, `test_tun.cpp` | `vpn_os` without root | Requests and replies, errors are readable, missing privileges are reported |
+| `test_network_root.cpp`, `test_network_setup_root.cpp`, `test_server_network_setup_root.cpp` | The same and both NetworkSetups with the real kernel (label `root`, own network namespaces) | TUN, addresses, routes, sysctls, nftables, DNS on temporary files, undo |
+| `test_privilege.cpp` | `os::drop_privileges` (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
 
 ## 2. Integration test (no root): client network thread vs server engine on loopback
 
