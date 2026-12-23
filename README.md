@@ -49,6 +49,7 @@
         <li><a href="#requirements">Requirements</a></li>
         <li><a href="#prerequisites">Prerequisites</a></li>
         <li><a href="#installation">Installation</a></li>
+        <li><a href="#run-the-server-with-docker">Run the server with Docker</a></li>
       </ul>
     </li>
     <li><a href="#usage">Usage</a></li>
@@ -204,6 +205,50 @@ Amazon Linux 2023, RHEL 9 and similar ship g++ 11, which is too old: see [Instal
    ```
 
 The [install guide](docs/install.md) covers the tests, the systemd units and uninstalling.
+
+### Run the server with Docker
+
+The server image needs its settings on the command line. A plain `docker run <image>` stops with `server.conf doesn't exist and VPN_PUBLIC_ADDRESS isn't set`.
+
+1. Load the kernel modules on the host. In its firewall, open TCP 443 and UDP 52550.
+
+   ```sh
+   sudo modprobe -a nf_tables tun
+   ```
+
+2. **Updating?** Check that your volumes `vpnserver-etc` and `vpnserver-state` are there, then remove the old container. That keeps the volumes, with your config, users and server key.
+
+   ```sh
+   sudo docker volume ls
+   sudo docker stop vpn-server && sudo docker rm vpn-server
+   ```
+
+   If you gave the volumes other names, use those in step 3. With an empty volume the server makes a new key, and every client refuses it with `HOST KEY CHANGED`.
+
+3. Start the server. Replace `<VPN Public IP>` with the IPv4 address that clients connect to, and `<image>` with the image's name or ID.
+
+   ```sh
+   sudo docker run -d --name vpn-server --restart unless-stopped \
+     --cap-add NET_ADMIN --device /dev/net/tun \
+     --sysctl net.ipv4.ip_forward=1 \
+     -p 443:443/tcp -p 52550:52550/udp \
+     -e VPN_PUBLIC_ADDRESS=<VPN Public IP> \
+     -v vpnserver-etc:/etc/vpnserver -v vpnserver-state:/var/lib/vpnserver \
+     --log-opt max-size=10m --log-opt max-file=3 \
+     <image>
+   ```
+
+   Add `-v` after the image for a detailed log.
+
+4. Check it. `status` should say `state=RUNNING`.
+
+   ```sh
+   sudo docker logs vpn-server
+   sudo docker exec vpn-server vpnserverctl status
+   sudo docker exec vpn-server vpnserverctl list_users
+   ```
+
+[Docker](docs/docker.md) explains each option, how to get the image, how to add users and how to back up the volume.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
