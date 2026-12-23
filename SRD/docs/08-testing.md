@@ -174,6 +174,8 @@ Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no
 
 - `bench_data_path` (no root): the real client and server data-path modules on one loop, joined by loopback UDP or TCP, with `SOCK_SEQPACKET` pairs as TUN devices. Modes `udp`, `tcp` and `crypto` (seal and open only). `--offload server|client|both` gives that side's TUN offloads: the packets are segments of one TCP flow, written as super-packets where the side has offloads. `--inner udp|udp-gso` makes them datagrams of one UDP flow, sent one by one or as super-packets. It reports packets per second and nanoseconds per packet. It is the input for `perf`, callgrind and `strace -c`.
 - `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
+- `netns_link.sh` (root): the same two programs over a simulated link with delay, loss, a small router queue or a limit for UDP only, compared with kernel WireGuard.
+- `real_link.py`: the UDP and the TCP tunnel between two real hosts in turns, and the same path without a VPN.
 
 A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.
 

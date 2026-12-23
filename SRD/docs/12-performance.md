@@ -64,6 +64,28 @@ What the optimizations changed (TODO units 29–32b):
 
 **A real link** (2026-12-17, client at home, server in Docker on EC2, download): TCP tunnel 700–750 Mbit/s, UDP tunnel about 120 Mbit/s with 4 MiB socket buffers on the client only, and about 4.5 Mbit/s with the kernel's default. `TODO.md` stage 8 has what is ruled out and what to check next.
 
+**A slower link, measured in turns** (2026-12-23, `real_link.py`, a client on another network, nominally 200 Mbit/s and about 150 in practice, the same EC2 server, client build of 2026-12-18, server version not checked, download, 5 s per test). This link is itself the limit, so it can't show the gap above:
+
+| Median, Mbit/s | UDP tunnel | TCP tunnel | TCP without a VPN |
+|---|---|---|---|
+| CUBIC, 5 rounds | 96 | 103 | 114 |
+| BBR, 3 rounds | 112 | 72 | 96 |
+
+- With CUBIC the UDP tunnel reached 86 % of plain TCP, and 94 % of the TCP tunnel (median of the rounds). The larger headers explain about 4 % of the first. The rounds differ a lot: 55 to 107 % of plain TCP.
+- Plain UDP received 100 Mbit/s of 100 sent, and never more than 185 of 200 to 700 sent. Evenly spread datagrams got 9 to 24 % more through than bursts of 64 at the same rate, one run each.
+- The counters of the EC2 instance for exceeded allowances didn't move, and port 443 wasn't much faster than 5201 (129 against 94 to 109).
+
+**Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
+
+| Link | UDP tunnel | TCP tunnel | WireGuard |
+|---|---|---|---|
+| clean | 916 | 916 | 915 |
+| 0.1 % random loss | 290 | 13 | 15 |
+| router queue of 100 packets | 914 | 32 | 30 |
+| UDP limited to 120 Mbit/s | 26 | 916 | 31 |
+
+Delay alone doesn't slow the UDP tunnel. Why it does so much better than WireGuard with loss and with a small queue isn't understood, so don't read it as an advantage yet.
+
 ## 4. Limits
 
 - **One session uses one core.** A session lives on one worker, and a single large transfer keeps that worker near 100% (§3). More workers help with more clients, not with one fast client.

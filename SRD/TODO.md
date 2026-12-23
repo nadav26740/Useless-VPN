@@ -69,6 +69,7 @@ The namespace benchmarks have no delay and no loss. On a real link (client at ho
     - `dropped=` in `vpnserverctl status`: `HandoverQueue` (256 slots) drops when a worker that doesn't own the session reads the packet from vpns0, and `deliver_handover` flushes after every packet; try `workers = 1`
     - bursts: with UDP GSO the server sends up to 64 KB at EC2 line rate, which a slower hop may drop, while TCP is paced; try `udp_offload = false`, then pacing
     - server CPU on the instance type during the test
+    - measured in turns on another, slower link (2026-12-23, `12` §3): no large gap there, UDP tunnel 96 Mbit/s against 103 for TCP. Still open: the same test on the home connection of 2026-12-17, with both sides on the current version
     - note: inside the container, `ss -uanm` needs `-a` (or `'sport = :52550'`), the UDP sockets aren't connected
 - [x] 35 Document the 4 MiB UDP socket buffers in `03` §3 and `09` §1
 - [ ] 36 `cli.vpnctl_offline` (`usage_errors_exit_2`) fails while a `vpn-client` runs on the same machine: `vpnctl status` reaches its control socket and exits 0. Point the test at a socket path that can't exist
