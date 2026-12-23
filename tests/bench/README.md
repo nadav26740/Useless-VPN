@@ -49,3 +49,21 @@ sudo UDP_OFFLOAD=false tests/bench/netns_profile.sh build-prof /tmp/uvpn-prof-no
 ```
 
 For each test it writes the throughput and the CPU that `vpn-server` and `vpn-client` used to `summary.txt`. It also writes the hottest functions of both processes to `<test>.top.txt`.
+
+## `real_link.py` (no root)
+
+It measures a running tunnel between two real hosts with iperf3, over UDP and over TCP in turns, and shows the median of the runs. For each run it also shows the packets that got lost on the way (`path_loss`, with `--server-status`), the drops that each side counted, and the client's CPU. The path loss is a little off when something else uses the tunnel.
+
+```sh
+# On the server: iperf3 on the tunnel address, so the internet can't reach it. With the Docker image
+# that address is in the container's network, which nsenter enters:
+iperf3 -s -B 10.8.0.1
+sudo nsenter -t "$(sudo docker inspect -f '{{.State.Pid}}' vpn-server)" -n iperf3 -s -B 10.8.0.1
+# On the client. sudo only if the client's control socket is root-only.
+sudo tests/bench/real_link.py tunnel 10.8.0.1 --json before.json \
+     --server-status 'ssh ec2 sudo docker exec vpn-server vpnserverctl status'
+# The same path without a VPN: TCP, then UDP at several rates, evenly spread and in bursts of 64.
+tests/bench/real_link.py raw 203.0.113.10
+```
+
+`tunnel` switches `tunnel.udp_enabled` while it runs and sets it back at the end. `--congestion bbr` uses BBR for the test's own TCP, which copes better with random loss than CUBIC. The sending host needs that module.
