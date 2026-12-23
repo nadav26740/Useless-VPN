@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,11 +32,12 @@ struct Options
 {
 	std::optional<std::string> socket;
 	std::optional<Format> format;
+	bool version = false;
 };
 
 /**
- * @brief Reads the options before the command: `-s <path>` and `--format=text|json`, in any order,
- *        each at most once.
+ * @brief Reads the options before the command: `-s <path>`, `--format=text|json` and `--version`, in
+ *        any order, each at most once.
  * @param args All arguments. Receives what follows the options.
  * @param out Receives the options.
  * @return false when an option is wrong or repeated.
@@ -54,12 +56,28 @@ bool parse_options(Args& args, Options& out)
 			out.format = ("--format=json" == args[0]) ? Format::json : Format::text;
 			args = args.subspan(1);
 		}
+		else if ("--version" == args[0] && !out.version)
+		{
+			out.version = true;
+			args = args.subspan(1);
+		}
 		else
 		{
 			return false;
 		}
 	}
 	return true;
+}
+
+/** @brief Prints the version of vpnctl itself. The client's is its own `--version`. */
+int print_version(Format format)
+{
+	if (Format::json == format)
+	{
+		return print(vpn::json::Object().string("version", vpn::software_version())) ? EXIT_OK : EXIT_ERROR;
+	}
+	std::cout << "vpnctl " << vpn::software_version() << '\n';
+	return EXIT_OK;
 }
 
 /**
@@ -73,7 +91,11 @@ int run(Args args, Format& format)
 	const bool parsed = parse_options(args, options);
 
 	format = options.format.value_or(Format::text);
-	if (!parsed || args.empty())
+	if (parsed && options.version && args.empty() && !options.socket)
+	{
+		return print_version(format);
+	}
+	if (!parsed || options.version || args.empty())
 	{
 		return usage(format);
 	}
@@ -100,7 +122,8 @@ int usage(Format format)
 	             "  vpnctl [--format=json] [-s <socket_path>] disconnect | fingerprint accept|reject\n"
 	             "  vpnctl [--format=json] [-s <socket_path>] watch\n"
 	             "  vpnctl [--format=json] keygen <out_path>\n"
-	             "  vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]\n";
+	             "  vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]\n"
+	             "  vpnctl [--format=json] --version\n";
 	if (Format::json == format)
 	{
 		(void)print(vpn::json::Object().string("error", CODE_USAGE).string("text", ""));

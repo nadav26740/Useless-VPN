@@ -1,13 +1,15 @@
 /**
  * @file main.cpp
- * @brief `vpn-client [-c <config>] [-v]` (SRD/docs/04-config-and-control.md §6).
+ * @brief `vpn-client [-c <config>] [-v]` or `--version` (SRD/docs/04-config-and-control.md §6).
  */
 #include "vpn/client/supervisor.hpp"
 #include "vpn/log.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <iostream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,7 +22,8 @@ using vpn::client::ClientOptions;
 
 int usage()
 {
-	(void)std::fputs("usage: vpn-client [-c <config>] [-v]\n", stderr);
+	(void)std::fputs("usage: vpn-client [-c <config>] [-v]\n"
+	                 "       vpn-client --version\n", stderr);
 	return vpn::client::EXIT_FAILED;
 }
 
@@ -61,6 +64,11 @@ int main(int argc, char** argv)
 		const std::vector<std::string_view> args(argv + std::min(argc, 1), argv + argc);
 		ClientOptions options;
 
+		if (1 == args.size() && "--version" == args[0])
+		{
+			std::cout << "vpn-client " << vpn::software_version() << '\n';
+			return 0;
+		}
 		if (!parse(args, options))
 		{
 			return usage();

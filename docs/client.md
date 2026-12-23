@@ -237,6 +237,7 @@ vpnctl [--format=json] import <bundle> [--dir /etc/vpnclient] [--force]
 | `watch` | yes | prints events until Ctrl+C |
 | `keygen <out_path>` | no | makes a key file (0600) and prints the public key line. Refuses to overwrite a file |
 | `import <bundle>` | no | installs a bundle from the server admin |
+| `--version` | no | prints the version of vpnctl. `vpn-client --version` prints the client's |
 
 `-s` defaults to `/run/vpnclient/control.sock`. Options go before the command. Exit codes: 0 on success, 1 when the client refused the command, 2 when the socket can't be reached or the usage is wrong.
 

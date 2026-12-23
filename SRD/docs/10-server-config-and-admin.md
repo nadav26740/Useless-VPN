@@ -166,6 +166,7 @@ This uses the same framing as the client control socket (`04` §4): UTF-8 lines,
 vpnserverctl [-s <socket_path>] status | sessions | reload | list_users | shutdown
 vpnserverctl [-s <socket_path>] kick <b64 pub>
 vpnserverctl [-s <socket_path>] create_user <name> | delete_user <name>
+vpnserverctl --version                  # its own version, without asking the server
 ```
 
 It prints the reply lines without the `OK` and `ROW ` prefixes, as a table for list commands. Exit codes are the same as vpnctl: 0 for OK, 1 for ERR, 2 when it can't connect or the usage is wrong.
@@ -175,6 +176,7 @@ It prints the reply lines without the `OK` and `ROW ` prefixes, as a table for l
 ```
 vpn-server [-c <config>] [-v]           # run in the foreground
 vpn-server --cleanup [-c <config>]      # root: undo a crashed run from the state file, then exit
+vpn-server --version                    # prints `vpn-server <version>`, needs no root
 ```
 
 In Debug builds, the test-mode flags from `07-test-server.md` are also available.

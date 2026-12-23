@@ -6,11 +6,13 @@
 #include "vpn/log.hpp"
 #include "vpn/server/server_supervisor.hpp"
 #include "vpn/values.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <iostream>
 #include <limits>
 #include <optional>
 #include <span>
@@ -28,6 +30,7 @@ int usage()
 	(void)std::fputs("usage:\n"
 	                 "  vpn-server [-c <config>] [-v]\n"
 	                 "  vpn-server --cleanup [-c <config>]\n"
+	                 "  vpn-server --version\n"
 #ifdef VPN_TEST_MODE
 	                 "test flags: --no-udp --drop-heartbeats <n> --blackhole <seconds> --no-root "
 	                 "--no-tun\n"
@@ -108,6 +111,11 @@ int main(int argc, char** argv)
 		ServerOptions options;
 		bool cleanup = false;
 
+		if (1 == args.size() && "--version" == args[0])
+		{
+			std::cout << "vpn-server " << vpn::software_version() << '\n';
+			return 0;
+		}
 		if (!parse(args, options, cleanup))
 		{
 			return usage();

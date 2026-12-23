@@ -49,6 +49,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_tun_router.cpp`, `test_client_receiver.cpp` | The server's data path without offloads | Slot lookup, handover, spoofed and bad packets dropped, client-to-client only when allowed |
 | `test_server_settings.cpp`, `test_user_manager.cpp`, `test_server_engine.cpp`, `test_echo_tun.cpp` | server.conf, users, one worker driven through its bridge, `--no-tun` | The example config is valid, bad values refused, a failed save leaves no bundle, a start failure sends FATAL then STOPPED |
 | `test_vpnserverctl.cpp` | The real vpnserverctl and `vpn-server` (`--no-root --no-tun`) | Every admin command |
+| `test_version.cpp` | `--version` of all four programs | The version from CMake, also as JSON from vpnctl. Refused together with other arguments |
 | `test_netlink.cpp`, `test_nft.cpp`, `test_sysctl.cpp`, `test_tun.cpp` | `vpn_os` without root | Requests and replies, errors are readable, missing privileges are reported |
 | `test_network_root.cpp`, `test_network_setup_root.cpp`, `test_server_network_setup_root.cpp` | The same and both NetworkSetups with the real kernel (label `root`, own network namespaces) | TUN, addresses, routes, sysctls, nftables, DNS on temporary files, undo |
 | `test_privilege.cpp` | `os::drop_privileges` (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |

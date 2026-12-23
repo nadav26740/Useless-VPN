@@ -122,4 +122,4 @@ It restores the forwarding sysctls and removes the NAT table, using `/var/lib/vp
 
 ## Reporting a bug
 
-Include the version or commit, your distribution, the command you ran and the `-v` log of both sides. Report security problems privately, as [`SECURITY.md`](../SECURITY.md) explains.
+Include the version (`vpn-client --version`, `vpn-server --version`) or commit, your distribution, the command you ran and the `-v` log of both sides. Report security problems privately, as [`SECURITY.md`](../SECURITY.md) explains.

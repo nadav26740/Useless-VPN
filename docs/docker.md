@@ -94,6 +94,8 @@ For a look inside, `docker exec -it vpn-server sh` starts a small shell with `ls
 
 ## 5. Update to a new image
 
+`docker exec vpn-server vpn-server --version` prints the running version. Version 0.9.6 and older don't know the option and print their usage instead.
+
 The users, the host key and the config live in the `vpnserver-etc` volume, so a new container keeps them:
 
 ```sh

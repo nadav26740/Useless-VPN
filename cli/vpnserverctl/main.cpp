@@ -4,6 +4,7 @@
  *        printed without the OK and ROW prefixes, lists as a table.
  */
 #include "../common/line_client.hpp"
+#include "vpn/version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -44,7 +45,8 @@ int usage()
 	             "  vpnserverctl [-s <socket_path>] status | sessions | reload | list_users | "
 	             "shutdown\n"
 	             "  vpnserverctl [-s <socket_path>] kick <b64 pub>\n"
-	             "  vpnserverctl [-s <socket_path>] create_user <name> | delete_user <name>\n";
+	             "  vpnserverctl [-s <socket_path>] create_user <name> | delete_user <name>\n"
+	             "  vpnserverctl --version\n";
 	return EXIT_USAGE;
 }
 
@@ -52,6 +54,11 @@ int run(std::span<const std::string_view> args)
 {
 	std::string socket(DEFAULT_SOCKET);
 
+	if (1 == args.size() && "--version" == args[0])
+	{
+		std::cout << "vpnserverctl " << vpn::software_version() << '\n';
+		return EXIT_OK;
+	}
 	if (2 <= args.size() && "-s" == args[0])
 	{
 		socket = args[1];

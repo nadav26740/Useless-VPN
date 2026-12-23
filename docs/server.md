@@ -253,6 +253,7 @@ vpnserverctl [-s <socket_path>] create_user <name> | delete_user <name>
 | `kick <b64 pub>` | ends one session. The client may reconnect |
 | `reload` | re-reads `authorized_clients`. Sessions of removed users end |
 | `shutdown` | stops the server cleanly |
+| `--version` | prints the version of vpnserverctl, also without a server. `vpn-server --version` prints the server's |
 
 `-s` defaults to `/run/vpnserver/admin.sock`. Exit codes: 0 on success, 1 when the server refused the command, 2 when the socket can't be reached or the usage is wrong.
 
