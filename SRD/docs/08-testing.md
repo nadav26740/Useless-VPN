@@ -18,6 +18,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_ini.cpp` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
 | `test_settings.cpp` | Registry | Ranges, the `runtime_mutable` and `needs_server` flags for every key in `04` §2 |
 | `test_control_module.cpp` | ControlModule with an injected clock: liveness, UDP switch, rekey | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback). Switching to UDP and back, every way it can fail, one switch at a time. Rekey over TCP and UDP, REKEY_FAILED retried, no answer → CONNECTION_LOST |
+| `test_udp_counters.cpp` | The client's `Sender` and `UdpTransport` when the kernel refuses datagrams | They count as dropped, not as sent |
 | `test_keyfile.cpp` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
 | `test_backoff.cpp` | BackoffPolicy with injected randomness | 1, 2, 4 … 60, 60, each delay 50–100% of that, then reset |
 | `test_ctlproto.cpp` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |

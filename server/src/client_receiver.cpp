@@ -172,10 +172,12 @@ void ClientReceiver::forward(DataSession& session, BufferPtr packet) noexcept
 	++session.counters.rx_packets;
 	if (destination_slot(bytes, router_.network()))
 	{
-		if (!allow_client_to_client_ || !router_.route(std::move(packet)))
+		if (!allow_client_to_client_)
 		{
 			++session.counters.dropped;
+			return;
 		}
+		(void)router_.route(std::move(packet)); // counts what it drops
 		return;
 	}
 	write_tun(bytes);
@@ -219,7 +221,12 @@ void ClientReceiver::read_burst() noexcept
 
 std::uint64_t ClientReceiver::dropped() const noexcept
 {
-	return dropped_ + ((nullptr == udp_reader_) ? 0 : udp_reader_->dropped());
+	return dropped_ + ((nullptr == udp_reader_) ? 0 : udp_reader_->dropped()) + tun_dropped();
+}
+
+std::uint64_t ClientReceiver::tun_dropped() const noexcept
+{
+	return (nullptr == writer_) ? 0 : writer_->dropped();
 }
 
 } // namespace vpn::server

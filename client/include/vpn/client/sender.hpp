@@ -76,13 +76,13 @@ public:
 	 */
 	Err flush() noexcept;
 
-	/** @return IP packets dropped. */
+	/** @return IP packets dropped before they reached a transport. */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
-	/** @return IP packets queued for the server. */
+	/** @return IP packets sent to the server, without those the UDP socket refused. */
 	[[nodiscard]] std::uint64_t sent() const noexcept;
 
-	/** @return The IP bytes of the packets queued for the server, before framing and sealing. */
+	/** @return The IP bytes of the packets in sent(), before framing and sealing. */
 	[[nodiscard]] std::uint64_t sent_bytes() const noexcept;
 
 private:

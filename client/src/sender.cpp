@@ -96,7 +96,7 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 			++dropped_;
 			return Err::again;
 		}
-		udp_.queue(std::move(packet));
+		udp_.queue(std::move(packet), size);
 		++sent_;
 		sent_bytes_ += size;
 		return Err::ok;
@@ -161,12 +161,12 @@ std::uint64_t Sender::dropped() const noexcept
 
 std::uint64_t Sender::sent() const noexcept
 {
-	return sent_;
+	return sent_ - udp_.unsent();
 }
 
 std::uint64_t Sender::sent_bytes() const noexcept
 {
-	return sent_bytes_;
+	return sent_bytes_ - udp_.unsent_bytes();
 }
 
 } // namespace vpn::client

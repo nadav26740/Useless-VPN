@@ -674,7 +674,7 @@ PacketCounters Session::counters() const noexcept
 
 	counters.rx_packets = outgoing_.written();
 	counters.rx_bytes = outgoing_.written_bytes();
-	counters.dropped = outgoing_.dropped();
+	counters.dropped = outgoing_.dropped() + udp_.dropped();
 	if (nullptr != sender_)
 	{
 		counters.tx_packets = sender_->sent();

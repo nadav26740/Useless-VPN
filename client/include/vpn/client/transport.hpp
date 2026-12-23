@@ -130,8 +130,9 @@ public:
 	/**
 	 * @brief Queues a datagram for the next flush(). A full batch is sent at once.
 	 * @param datagram The finished datagram.
+	 * @param ip_bytes Size of the IP packet in it, 0 for a control message.
 	 */
-	void queue(BufferPtr datagram) noexcept;
+	void queue(BufferPtr datagram, std::size_t ip_bytes = 0) noexcept;
 
 	/** @brief Sends the queued datagrams with sendmmsg. Those that don't fit are dropped. */
 	void flush() noexcept;
@@ -145,6 +146,12 @@ public:
 	/** @return Datagrams dropped: not sent, or truncated on receive. */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
 
+	/** @return IP packets that queue() took and that were never sent. dropped() has them too. */
+	[[nodiscard]] std::uint64_t unsent() const noexcept;
+
+	/** @return The IP bytes of the packets in unsent(). */
+	[[nodiscard]] std::uint64_t unsent_bytes() const noexcept;
+
 	/** @return Whether datagrams are sent with UDP GSO and received with UDP GRO. */
 	[[nodiscard]] bool offload() const noexcept;
 
@@ -153,6 +160,7 @@ private:
 	/** @return false once the transport closed. @p count: datagrams received so far. */
 	bool deliver(BufferPtr datagram, std::size_t count) noexcept;
 	void burst_done() noexcept;
+	void count_unsent(std::size_t ip_bytes) noexcept;
 
 	loop::EventLoop& loop_;
 	BufferPool& pool_;
@@ -164,8 +172,11 @@ private:
 	std::unique_ptr<os::UdpReceiver> receiver_;
 	bool gro_ = false;
 	std::array<BufferPtr, proto::IO_BATCH> queued_;
+	std::array<std::size_t, proto::IO_BATCH> queued_bytes_{}; /**< ip_bytes of each in queued_. */
 	std::size_t queued_count_ = 0;
 	std::uint64_t dropped_ = 0;
+	std::uint64_t unsent_ = 0;
+	std::uint64_t unsent_bytes_ = 0;
 };
 
 } // namespace vpn::client

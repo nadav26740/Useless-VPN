@@ -92,8 +92,11 @@ public:
 	 */
 	void on_datagram(BufferPtr datagram, const sockaddr_in& source, std::uint64_t now_ms) noexcept;
 
-	/** @return Datagrams dropped because no session fits or they aren't authentic. */
+	/** @return Datagrams dropped because no session fits or they aren't authentic, and tun_dropped(). */
 	[[nodiscard]] std::uint64_t dropped() const noexcept;
+
+	/** @return Packets dropped because vpns0 refused them, usually because its queue is full. */
+	[[nodiscard]] std::uint64_t tun_dropped() const noexcept;
 
 	/**
 	 * @brief With offloads, writes the packets joined since the last flush. If the kernel

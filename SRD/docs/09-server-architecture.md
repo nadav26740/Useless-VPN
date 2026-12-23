@@ -86,6 +86,7 @@ When a session ends, it calls `SessionRegistry::release(slot, generation)`. An o
 **Sending** (`ServerSender`)
 - UDP: one `sendmmsg` for the whole burst. With UDP GSO (S19) the datagrams for one client in a row that have the same size (the last may be shorter), up to 64 of them and 64 KB, go as one message with `UDP_SEGMENT` (`os::UdpSender`). If the kernel refuses one (`EIO`, `EINVAL`), its datagrams go one by one and the worker stops joining for good.
 - TCP: check `TCP_HIGH_WATER` **before** `SSL_write`, then one `uv_write` with all the TLS output of the burst. Data frames in a row for the same session are gathered into one TLS record of up to 16 KB (`TlsSession::MAX_RECORD`). The record goes to TLS when a frame for another session comes, when it is full, before a control message or a direct write for that session, and at the flush. If its session has ended by then, the record is dropped.
+- **Counting drops:** `tx_packets` has only the datagrams that the kernel took. Refused ones (a full socket buffer) count in the session's `dropped`. `dropped` in `status` also has packets that a full vpns0 refused, and those that a full handover queue refused, counted once, by the worker that handed them over. Each `status` query logs the parts per worker at `debug`.
 - Control messages use TCP, except UDP_PROBE_PONG.
 
 **With TUN offloads** (decision S18, `vpn/offload.hpp`). Every read and write of `vpns0` starts with a 10-byte virtio-net header. The reads and writes are `TunReader` and `TunWriter` (`vpn/os/tun_io.hpp`), shared with the client (`03` §3).
