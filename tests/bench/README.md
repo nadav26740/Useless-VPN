@@ -66,6 +66,8 @@ sudo tests/bench/real_link.py tunnel 10.8.0.1 --json before.json \
 tests/bench/real_link.py raw 203.0.113.10
 ```
 
+The speed of an internet link can change within a minute, so compare only what was measured in turns. `--direct <public IP>` adds the same path outside the tunnel to every round, as TCP and as UDP at 100 Mbit/s in bursts. It needs a second iperf3 on the server's public address, with its port open. The client routes the server's own address around the tunnel, so the VPN stays connected.
+
 `tunnel` switches `tunnel.udp_enabled` while it runs and sets it back at the end. `--congestion bbr` uses BBR for the test's own TCP, which copes better with random loss than CUBIC. The sending host needs that module.
 
 ## `netns_link.sh` (root)

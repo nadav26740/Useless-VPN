@@ -135,6 +135,23 @@ def measure_tunnel(options, tunnel, transport, direction):
     return row
 
 
+def measure_direct(options, kind, direction):
+    """The same path outside the tunnel: TCP, or UDP at a fixed rate in bursts of 64."""
+    extra = [*DIRECTIONS[direction], "-O", "1"]
+    if "direct-tcp" == kind:
+        if options.congestion:
+            extra += ["-C", options.congestion]
+    else:
+        extra += ["-u", "-l", "1428", "-b", f"{options.direct_rate}M/64"]
+    end = iperf(options.direct, options.port, options.seconds, extra)
+    row = {"transport": kind, "direction": direction}
+    if "direct-tcp" == kind:
+        return {**row, "mbit": end["sum_received"]["bits_per_second"] / 1e6,
+                "retransmits": end["sum_sent"].get("retransmits")}
+    lost = end["sum"]["lost_percent"]
+    return {**row, "mbit": options.direct_rate * (1 - lost / 100), "path_loss": lost}
+
+
 def show(row, names):
     def text(value):
         if value is None:
@@ -152,21 +169,26 @@ def tunnel_command(options):
     if setting not in ("true", "false"):
         raise RuntimeError(f"vpnctl get tunnel.udp_enabled says {setting}")
     rows = []
+    transports = options.transports.split(",")
+    if options.direct:
+        transports += ["direct-tcp", "direct-udp"]
     try:
         for number in range(options.rounds):
-            order = options.transports.split(",")
             # Every second round runs backwards, so that a link that changes slowly hits both.
-            for transport in (order if 0 == number % 2 else order[::-1]):
-                tunnel.use(transport)
+            for transport in (transports if 0 == number % 2 else transports[::-1]):
+                direct = transport.startswith("direct")
+                if not direct:
+                    tunnel.use(transport)
                 for direction in options.directions.split(","):
-                    row = measure_tunnel(options, tunnel, transport, direction)
+                    row = (measure_direct(options, transport, direction) if direct
+                           else measure_tunnel(options, tunnel, transport, direction))
                     rows.append(row)
                     show(row, row)
     finally:
         run([*tunnel.vpnctl, "set", "tunnel.udp_enabled", setting])
     print("\nmedian")
     summary = []
-    for transport in options.transports.split(","):
+    for transport in transports:
         for direction in options.directions.split(","):
             group = [r for r in rows if (transport, direction) == (r["transport"], r["direction"])]
             line = {"transport": transport, "direction": direction}
@@ -218,6 +240,10 @@ def main():
     parser.add_argument("--json", help="write every number to this file")
     parser.add_argument("--rounds", type=int, default=3, help="tunnel only")
     parser.add_argument("--transports", default="udp,tcp", help="tunnel only")
+    parser.add_argument("--direct", metavar="ADDRESS",
+                        help="tunnel only: the server's public address, where another iperf3 "
+                             "listens. Measures the path outside the tunnel in the same turns")
+    parser.add_argument("--direct-rate", type=int, default=100, help="for its UDP, Mbit/s")
     parser.add_argument("--congestion", help="tunnel only: bbr or cubic, for the test's own TCP")
     parser.add_argument("--parallel", type=int, default=1, help="tunnel only: TCP connections")
     parser.add_argument("--interface", default="tun0", help="tunnel only")
