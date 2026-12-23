@@ -72,7 +72,7 @@ The namespace benchmarks have no delay and no loss. On a real link (client at ho
     - measured in turns on another, slower link (2026-12-23, `12` §3): no large gap there, UDP tunnel 96 Mbit/s against 103 for TCP. Still open: the same test on the home connection of 2026-12-17, with both sides on the current version
     - note: inside the container, `ss -uanm` needs `-a` (or `'sport = :52550'`), the UDP sockets aren't connected
 - [x] 35 Document the 4 MiB UDP socket buffers in `03` §3 and `09` §1
-- [ ] 36 `cli.vpnctl_offline` (`usage_errors_exit_2`) fails while a `vpn-client` runs on the same machine: `vpnctl status` reaches its control socket and exits 0. Point the test at a socket path that can't exist
+- [x] 36 `cli.vpnctl_offline` (`usage_errors_exit_2`) fails while a `vpn-client` runs on the same machine: `vpnctl status` reaches its control socket and exits 0. Point the test at a socket path that can't exist
 
 ## Stage 9: core changes for the GUI
 The desktop GUI ([Useless-VPN-GUI](https://github.com/nadav26740/Useless-VPN-GUI)) needs these. The owner approved them on 2026-12-18; their full description is in that repo's `SRD/docs/05-core-changes.md`. Branch `feat/gui-cli-support`. Numbered after stage 8 on the branch `HOTFIX/low-traffic-UDP`.
