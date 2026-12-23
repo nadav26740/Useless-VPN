@@ -67,3 +67,12 @@ tests/bench/real_link.py raw 203.0.113.10
 ```
 
 `tunnel` switches `tunnel.udp_enabled` while it runs and sets it back at the end. `--congestion bbr` uses BBR for the test's own TCP, which copes better with random loss than CUBIC. The sending host needs that module.
+
+## `netns_link.sh` (root)
+
+It runs the tunnel over a simulated link of 1 Gbit/s and 30 ms: clean, with 0.1 % loss, with a small router queue, and with a limit of 120 Mbit/s for UDP only. It measures with `real_link.py`. With `wg` installed it measures kernel WireGuard too.
+
+```sh
+sudo tests/bench/netns_link.sh build-prof /tmp/uvpn-link
+sudo LINKS=shallow UDP_OFFLOAD=false WORKERS=1 CONGESTION=bbr tests/bench/netns_link.sh build-prof /tmp/uvpn-link2
+```
