@@ -108,7 +108,7 @@ The server was limited to 450 Mbit/s in these three, by a pacing of its UDP pack
 - The limit made no difference for one connection, with the client's fix or without it (92 Mbit/s without). That's why the server doesn't pace.
 - One more download over UDP, outside these rounds, reached only 214 Mbit/s. Pings to the router still took 0.1 to 0.5 s at worst in some runs, over both tunnels, though the long ones were rarer than before.
 - Uploads are limited by the link: 77 to 94 Mbit/s over UDP, 59 to 94 over TCP.
-- An `iperf3` upload with 8 connections over UDP was reset in 2 of 18 runs, and in none of 16 over TCP. The tunnel stayed up. The cause isn't known.
+- A few `iperf3` runs ended with `Connection reset by peer`. That's `iperf3`, not the tunnel: its server closes its listening port after every test and opens a new one, and resets a client that connects in between. The same happened over the TCP tunnel and on loopback without a VPN (3 of 150 runs). Wait a second or two between runs.
 
 **Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
 
