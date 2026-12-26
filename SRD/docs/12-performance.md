@@ -110,6 +110,17 @@ The server was limited to 450 Mbit/s in these three, by a pacing of its UDP pack
 - Uploads are limited by the link: 77 to 94 Mbit/s over UDP, 59 to 94 over TCP.
 - A few `iperf3` runs ended with `Connection reset by peer`. That's `iperf3`, not the tunnel: its server closes its listening port after every test and opens a new one, and resets a client that connects in between. The same happened over the TCP tunnel and on loopback without a VPN (3 of 150 runs). Wait a second or two between runs.
 
+**The branch of unit 34 against `main` (0.9.6)** (2026-12-26, builds of the same kind, in turns): `bench_data_path` within 0.5 % in 12 combinations of UDP and TCP, up and down, packet size and offloads (median of 5). 100 clients: server CPU per packet 12.5 against 12.2 us, less than the spread between runs, ping and memory the same. `netns_profile.sh`, average of two runs of 5 s, Mbit/s:
+
+| Test | `main` | Branch |
+|---|---|---|
+| UDP tunnel, TCP up / down | 11 379 / 11 665 | 11 518 / 11 568 |
+| UDP tunnel, 64-byte UDP up / down | 618 / 399 | 620 / 395 |
+| TCP tunnel, TCP up / down | 10 254 / 10 549 | 10 099 / 10 553 |
+| TCP tunnel, 64-byte UDP up / down | 624 / 468 | 627 / 408 |
+
+The last number is an average of 466 and 350. In the slow run one worker read the packets from vpns0 and handed them to the session's worker (`HandoverQueue` in the profile), which costs 23 % loss and more CPU. The kernel's choice of the vpns0 queue decides that, and all 64-byte downloads over the UDP tunnel had it, on `main` too. `netns_link.sh`: 916 Mbit/s for both on a clean link. With 0.1 % loss 206 against 225 (UDP tunnel) and 13 against 17 (TCP tunnel), within the spread.
+
 **Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
 
 | Link | UDP tunnel | TCP tunnel | WireGuard |
