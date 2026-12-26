@@ -13,7 +13,6 @@
 #include "vpn/keyfile.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/server/server_engine.hpp"
-#include "vpn/server/server_settings.hpp"
 #include "vpn/server/udp_steering.hpp"
 #include "vpn/unique_fd.hpp"
 #include "vpn/version.hpp"
@@ -222,7 +221,6 @@ struct Server
 		EXPECT_EQ(Err::ok, bridge.events.attach(loop, [this](worker::Event event)
 		                                        { events.push_back(std::move(event)); }));
 		server::EngineSetup setup;
-		setup.udp_rate_mbit = server::ServerSettings{}.udp_rate_mbit; // paced, as by default
 
 		setup.tcp_fd = tcp.sockets[0].get();
 		setup.udp_fd = udp.sockets[0].get();

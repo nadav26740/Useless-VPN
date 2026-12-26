@@ -3,7 +3,6 @@
 #include "vpn/framing.hpp"
 #include "vpn/server/server_sender.hpp"
 #include "vpn/unique_fd.hpp"
-#include "vpn/loop/uv.hpp"
 
 #include <algorithm>
 #include <array>
@@ -381,79 +380,4 @@ TEST(a_udp_burst_with_gso_arrives_as_separate_sealed_datagrams)
 		ASSERT_TRUE(packet == receive_udp(client_fd.get(), peers, kind));
 		ASSERT_TRUE(PacketKind::tunnel == kind);
 	}
-}
-
-TEST(paced_packets_leave_over_time_in_order)
-{
-	constexpr int PACKETS = 60; // 1000 bytes at 10 Mbit/s: 0.8 ms each, 48 ms together
-	loop::EventLoop loop;
-	Peers peers;
-	BufferPool pool(PACKETS);
-	sockaddr_in server_address{};
-	const UniqueFd server_fd = udp_socket(server_address);
-	const UniqueFd client_fd = udp_socket(peers.session.udp_peer);
-	ServerSender sender(peers.table, server_fd.get());
-	PacketKind kind = PacketKind::control;
-
-	sender.pace_udp(loop, 10);
-	peers.session.transport = server::Transport::udp;
-	const std::uint64_t start = uv_hrtime();
-	for (int i = 0; PACKETS > i; ++i)
-	{
-		Bytes packet(1000, static_cast<std::uint8_t>(i));
-
-		ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, packet)));
-	}
-	sender.flush();
-	ASSERT_TRUE(3 > peers.session.counters.tx_packets); // counted when they leave
-	loop.run(); // until the timer has nothing left to do
-	ASSERT_TRUE(40'000'000 < uv_hrtime() - start);
-	ASSERT_EQ(static_cast<std::uint64_t>(PACKETS), peers.session.counters.tx_packets);
-	ASSERT_EQ(0U, peers.session.counters.dropped);
-	for (int i = 0; PACKETS > i; ++i)
-	{
-		const Bytes packet = receive_udp(client_fd.get(), peers, kind);
-
-		ASSERT_EQ(static_cast<std::uint8_t>(i), packet[0]);
-	}
-	sender.stop_pacing();
-}
-
-TEST(a_full_pacing_queue_drops_and_a_move_to_tcp_empties_it)
-{
-	loop::EventLoop loop;
-	Peers peers;
-	BufferPool pool(80);
-	sockaddr_in server_address{};
-	const UniqueFd server_fd = udp_socket(server_address);
-	const UniqueFd client_fd = udp_socket(peers.session.udp_peer);
-	ServerSender sender(peers.table, server_fd.get());
-	Bytes tls_bytes;
-	Bytes plain;
-
-	sender.pace_udp(loop, 1); // 64 packets wait at most
-	peers.session.transport = server::Transport::udp;
-	for (std::uint8_t i = 0; 66 > i; ++i)
-	{
-		ASSERT_EQ(64 > i, sender.send_packet(peers.session, packet_of(pool, Bytes(10, i))));
-	}
-	ASSERT_EQ(2U, peers.session.counters.dropped);
-	ASSERT_EQ(2U, sender.pacing_dropped());
-
-	peers.session.transport = server::Transport::tcp;
-	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, Bytes(10, 200))));
-	ASSERT_EQ(80U, pool.available());
-	ASSERT_EQ(65U, peers.session.counters.tx_packets);
-	sender.flush();
-	peers.session.tls->take_output(tls_bytes);
-	const std::vector<Frame> frames = peers.frames_of(tls_bytes, plain);
-	ASSERT_EQ(65U, frames.size());
-	ASSERT_EQ(0, frames[0].content[0]);
-	ASSERT_EQ(200, frames[64].content[0]); // the new packet comes last
-
-	peers.session.transport = server::Transport::udp;
-	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, Bytes(10, 1))));
-	peers.table[SLOT] = nullptr; // the session ends while its packet waits
-	sender.stop_pacing();
-	ASSERT_EQ(80U, pool.available());
 }

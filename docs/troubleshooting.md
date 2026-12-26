@@ -86,7 +86,7 @@ On a fast local link UDP and TCP are about equally fast. On some Wi-Fi links dow
 
 ## An older version doesn't start after going back to it
 
-A version refuses a config key it doesn't know. Before you go back to 0.9.6 or older, remove the `udp_rate_mbit` line from `server.conf` and the `ack_spacing` line from `client.conf`. Before you go back to 0.5.0, also remove the `post_quantum` line from `client.conf` and `server.conf`.
+A version refuses a config key it doesn't know. Before you go back to 0.9.6 or older, remove the `ack_spacing` line from `client.conf`. Before you go back to 0.5.0, also remove the `post_quantum` line from `client.conf` and `server.conf`.
 
 ## The client crashed and my network is broken
 

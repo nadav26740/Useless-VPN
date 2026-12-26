@@ -484,8 +484,7 @@ Err ServerSupervisor::start_workers(std::size_t workers, std::string& error)
 			               options_.test,
 			               !options_.test.no_tun && network_->tun_offload(),
 			               udp_gso_,
-			               udp_gro_,
-			               settings_.udp_rate_mbit };
+			               udp_gro_ };
 
 		try
 		{

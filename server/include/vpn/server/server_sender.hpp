@@ -8,9 +8,6 @@
  * TCP data frames in a row for the same session are gathered into one TLS record of up to
  * TlsSession::MAX_RECORD bytes, so a burst of small packets costs a few SSL_write calls instead of
  * one each. The record goes to TLS before anything else is written for that session.
- *
- * With pace_udp() the packets for a client over UDP wait in a UdpPacer, and flush() or a timer sends
- * those whose time has come. They are sealed only then, so packet numbers leave in order.
  */
 #ifndef VPN_SERVER_SERVER_SENDER_HPP
 #define VPN_SERVER_SERVER_SENDER_HPP
@@ -19,16 +16,13 @@
 #include "vpn/control_msg.hpp"
 #include "vpn/error.hpp"
 #include "vpn/log.hpp"
-#include "vpn/loop/uv.hpp"
 #include "vpn/protocol.hpp"
 #include "vpn/os/udp_io.hpp"
 #include "vpn/server/data_session.hpp"
-#include "vpn/server/udp_pacer.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <vector>
@@ -66,23 +60,8 @@ public:
 	[[nodiscard]] bool udp_gso() const noexcept;
 
 	/**
-	 * @brief Limits how fast each client gets packets over UDP. Control messages and TCP aren't
-	 *        limited. Throws std::bad_alloc, or std::runtime_error when libuv fails.
-	 * @param loop The worker's loop. Call stop_pacing() before it ends.
-	 * @param rate_mbit Mbit/s of IP packets for each client, up to UdpPacer::MAX_RATE_MBIT.
-	 */
-	void pace_udp(loop::EventLoop& loop, std::uint32_t rate_mbit);
-
-	/** @brief Drops the packets that still wait and sends without a limit from now on. */
-	void stop_pacing() noexcept;
-
-	/** @return Packets dropped because too many already waited for their time. */
-	[[nodiscard]] std::uint64_t pacing_dropped() const noexcept;
-
-	/**
 	 * @brief Queues an IP packet on the channel the client last sent data on. In TCP mode it's
-	 *        dropped when more than TCP_HIGH_WATER bytes wait for the session, and in UDP mode when
-	 *        the client's pacing queue is full.
+	 *        dropped when more than TCP_HIGH_WATER bytes wait for the session.
 	 * @param session Session in the table.
 	 * @param packet The IP packet, with headroom and tailroom. Consumed.
 	 * @return false when it was dropped. The session's counters say so too.
@@ -144,11 +123,6 @@ private:
 		std::uint32_t counted_for = 0; /**< session_id whose tx_packets has it; 0: control. */
 	};
 
-	/** @brief Seals and queues a packet now, on the channel of the session. @return false when dropped. */
-	bool send_now(DataSession& session, BufferPtr packet) noexcept;
-	/** @brief Sends the paced packets whose time has come, and sets the timer for the rest. */
-	void release_paced() noexcept;
-	void send_paced(std::uint32_t session_id, BufferPtr packet) noexcept;
 	void queue_datagram(DataSession& session, BufferPtr buffer, PacketKind kind) noexcept;
 	void flush_udp() noexcept;
 	void count_refused(const Datagram& datagram) noexcept;
@@ -171,9 +145,6 @@ private:
 	std::vector<std::uint8_t> record_;       // data frames for one SSL_write; never reallocates
 	std::uint32_t record_owner_ = 0;         // session_id the frames in record_ are for
 	Logger* logger_ = nullptr;
-	std::unique_ptr<UdpPacer> pacer_;     // empty: no limit
-	std::unique_ptr<loop::Timer> pacing_; // set together with pacer_
-	bool pacing_armed_ = false;
 };
 
 } // namespace vpn::server

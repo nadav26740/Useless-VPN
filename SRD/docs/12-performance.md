@@ -96,9 +96,19 @@ It didn't matter whether they went out with GSO, and Wi-Fi power saving made no 
 | about 5 per 0.5 ms and connection | 195 |
 | 1 to 2 per 0.4 ms and connection | 392 |
 
-The server was limited to 450 Mbit/s in these three. The client now does this itself (C18). It hasn't been measured on this link yet.
+The server was limited to 450 Mbit/s in these three, by a pacing of its UDP packets that was tried first and has been removed since. The client now spaces them itself (C18). Measured on the same link the same evening, UDP and TCP in turns, average and range in Mbit/s:
 
-Pacing the server's packets (S21) didn't help on its own: 92 Mbit/s with a limit of 450, against 353 for the TCP tunnel. Pacing the sender *inside* the tunnel had helped (33 to about 330), because evenly arriving data makes evenly spaced acknowledgements.
+| Download | UDP tunnel | TCP tunnel |
+|---|---|---|
+| 1 connection, server limited to 450 (9 runs each) | 400 (364–428) | 425 (349–487) |
+| 1 connection, no limit (6 runs each) | 407 (305–496) | 440 (351–489) |
+| 8 connections, server limited to 450 (4 runs each) | 376 (334–419) | 337 (252–413) |
+| 8 connections, no limit (2 runs each) | 510 (455–565) | 427 (337–518) |
+
+- The limit made no difference for one connection, with the client's fix or without it (92 Mbit/s without). That's why the server doesn't pace.
+- One more download over UDP, outside these rounds, reached only 214 Mbit/s. Pings to the router still took 0.1 to 0.5 s at worst in some runs, over both tunnels, though the long ones were rarer than before.
+- Uploads are limited by the link: 77 to 94 Mbit/s over UDP, 59 to 94 over TCP.
+- An `iperf3` upload with 8 connections over UDP was reset in 2 of 18 runs, and in none of 16 over TCP. The tunnel stayed up. The cause isn't known.
 
 **Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
 

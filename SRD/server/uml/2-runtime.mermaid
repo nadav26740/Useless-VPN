@@ -158,14 +158,6 @@ classDiagram
     }
     note for TunRouter "Reads up to 64 packets from this worker's vpns0 queue. Slot → owning worker (SlotOwners, lock-free): own session → ServerSender, another worker → its HandoverQueue"
 
-    class UdpPacer {
-        +push(session_id, BufferPtr packet, now_ns) bool
-        +release(now_ns, send)
-        +drain(session_id, send)
-        +wait_ns() uint64
-    }
-    note for UdpPacer "One queue per client, emptied at limits.udp_rate_mbit. Only when that isn't 0."
-
     class ServerSender {
         +send_packet(DataSession session, BufferPtr packet) bool
         +send_control(DataSession session, Message message) Err
@@ -244,7 +236,6 @@ classDiagram
     ClientReceiver *-- TunWriter
     ClientReceiver *-- UdpReceiver
     ServerSender *-- UdpSender
-    ServerSender *-- "0..1" UdpPacer
     ServerEngine *-- Acceptor
     ServerEngine *-- SessionSet
     ServerEngine *-- TunRouter

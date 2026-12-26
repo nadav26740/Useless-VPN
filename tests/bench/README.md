@@ -76,6 +76,5 @@ It runs the tunnel over a simulated link of 1 Gbit/s and 30 ms: clean, with 0.1 
 
 ```sh
 sudo tests/bench/netns_link.sh build-prof /tmp/uvpn-link
-# UDP_RATE=1000 turns on the server's UDP pacing, here and in netns_profile.sh. The default is 0, off.
 sudo LINKS=shallow UDP_OFFLOAD=false WORKERS=1 CONGESTION=bbr tests/bench/netns_link.sh build-prof /tmp/uvpn-link2
 ```
