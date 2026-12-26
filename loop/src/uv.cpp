@@ -1,9 +1,12 @@
 #include "vpn/loop/uv.hpp"
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <sys/timerfd.h>
+#include <unistd.h>
 #include <utility>
 
 namespace vpn::loop
@@ -93,6 +96,53 @@ void Timer::start(std::uint64_t delay_ms, std::uint64_t repeat_ms) noexcept
 void Timer::stop() noexcept
 {
 	uv_timer_stop(&state_->handle);
+}
+
+void FineTimer::StateCloser::operator()(State* state) const noexcept
+{
+	uv_close(reinterpret_cast<uv_handle_t*>(&state->handle),
+	         [](uv_handle_t* closed) noexcept
+	         { const std::unique_ptr<State> owner(static_cast<State*>(closed->data)); });
+}
+
+FineTimer::FineTimer(EventLoop& loop, std::function<void()> callback)
+{
+	auto state = std::make_unique<State>();
+
+	state->fd.reset(::timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC));
+	if (!state->fd || 0 != uv_poll_init(loop.get(), &state->handle, state->fd.get()))
+	{
+		throw std::runtime_error("can't create a timerfd");
+	}
+	state->handle.data = state.get();
+	state->callback = std::move(callback);
+	state_.reset(state.release());
+	if (0 != uv_poll_start(&state_->handle, UV_READABLE,
+	                       [](uv_poll_t* handle, int /*status*/, int /*events*/) noexcept
+	                       {
+		                       auto* const own = static_cast<State*>(handle->data);
+		                       std::uint64_t expirations = 0;
+
+		                       if (sizeof(expirations) ==
+		                           ::read(own->fd.get(), &expirations, sizeof(expirations)))
+		                       {
+			                       own->callback();
+		                       }
+	                       }))
+	{
+		throw std::runtime_error("can't watch a timerfd");
+	}
+}
+
+void FineTimer::start(std::uint64_t delay_ns) noexcept
+{
+	constexpr std::uint64_t NS_PER_S = 1'000'000'000;
+	const std::uint64_t delay = std::max<std::uint64_t>(1, delay_ns); // 0 would stop it
+	itimerspec when{};
+
+	when.it_value.tv_sec = static_cast<time_t>(delay / NS_PER_S);
+	when.it_value.tv_nsec = static_cast<long>(delay % NS_PER_S);
+	(void)::timerfd_settime(state_->fd.get(), 0, &when, nullptr); // fails only for bad arguments
 }
 
 } // namespace vpn::loop

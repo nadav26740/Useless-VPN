@@ -18,6 +18,8 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_ini.cpp` | INI parser and writer | Comments, trimming, booleans, duplicates, unknown keys. Saving a changed value keeps every comment and blank line byte-identical, keeps the trailing comment on the changed line, appends missing keys and sections |
 | `test_settings.cpp` | Registry | Ranges, the `runtime_mutable` and `needs_server` flags for every key in `04` §2 |
 | `test_control_module.cpp` | ControlModule with an injected clock: liveness, UDP switch, rekey | Quiet 10 s → HEARTBEAT, any packet resets, 30 s → CONNECTION_LOST; UDP channel independent (quiet → UDP_PROBE, 30 s → fallback). Switching to UDP and back, every way it can fail, one switch at a time. Rekey over TCP and UDP, REKEY_FAILED retried, no answer → CONNECTION_LOST |
+| `test_udp_counters.cpp` | The client's `Sender` and `UdpTransport` when the kernel refuses datagrams | They count as dropped, not as sent |
+| `test_ack_spacer.cpp`, `test_wifi.cpp` | AckSpacer, `Sender` with it, Wi-Fi detection | Only bare acknowledgements wait, malformed packets never do, groups leave at the interval, a newer one replaces an older one but never a SACK or a duplicate, a full queue loses nothing, unknown interfaces are not Wi-Fi |
 | `test_keyfile.cpp` | Key files | base64 seed load, permission check (0600 required), known_hosts parse, fingerprint format `SHA256:` |
 | `test_backoff.cpp` | BackoffPolicy with injected randomness | 1, 2, 4 … 60, 60, each delay 50–100% of that, then reset |
 | `test_ctlproto.cpp` | Control-socket line parser | Every command in `04` §4, overlong line, bad command |
@@ -48,6 +50,7 @@ Each file is one executable using `tests/test_main.hpp`, which provides `TEST`, 
 | `test_tun_router.cpp`, `test_client_receiver.cpp` | The server's data path without offloads | Slot lookup, handover, spoofed and bad packets dropped, client-to-client only when allowed |
 | `test_server_settings.cpp`, `test_user_manager.cpp`, `test_server_engine.cpp`, `test_echo_tun.cpp` | server.conf, users, one worker driven through its bridge, `--no-tun` | The example config is valid, bad values refused, a failed save leaves no bundle, a start failure sends FATAL then STOPPED |
 | `test_vpnserverctl.cpp` | The real vpnserverctl and `vpn-server` (`--no-root --no-tun`) | Every admin command |
+| `test_version.cpp` | `--version` of all four programs | The version from CMake, also as JSON from vpnctl. Refused together with other arguments |
 | `test_netlink.cpp`, `test_nft.cpp`, `test_sysctl.cpp`, `test_tun.cpp` | `vpn_os` without root | Requests and replies, errors are readable, missing privileges are reported |
 | `test_network_root.cpp`, `test_network_setup_root.cpp`, `test_server_network_setup_root.cpp` | The same and both NetworkSetups with the real kernel (label `root`, own network namespaces) | TUN, addresses, routes, sysctls, nftables, DNS on temporary files, undo |
 | `test_privilege.cpp` | `os::drop_privileges` (skipped unless root) | After the drop: uid/gid not 0, `CapEff` exactly NET_ADMIN + NET_BIND_SERVICE |
@@ -173,6 +176,8 @@ Built with `-DVPN_BENCH=ON` in a RelWithDebInfo build with frame pointers and no
 
 - `bench_data_path` (no root): the real client and server data-path modules on one loop, joined by loopback UDP or TCP, with `SOCK_SEQPACKET` pairs as TUN devices. Modes `udp`, `tcp` and `crypto` (seal and open only). `--offload server|client|both` gives that side's TUN offloads: the packets are segments of one TCP flow, written as super-packets where the side has offloads. `--inner udp|udp-gso` makes them datagrams of one UDP flow, sent one by one or as super-packets. It reports packets per second and nanoseconds per packet. It is the input for `perf`, callgrind and `strace -c`.
 - `netns_profile.sh` (root): `vpn-server` and `vpn-client` in two network namespaces, `iperf3` through the tunnel over UDP and TCP, and system-wide `perf`, kernel included. It reports throughput, the CPU each program used, and the hottest functions.
+- `netns_link.sh` (root): the same two programs over a simulated link with delay, loss, a small router queue or a limit for UDP only, compared with kernel WireGuard.
+- `real_link.py`: the UDP and the TCP tunnel between two real hosts in turns, and the same path without a VPN.
 
 A change to the data path reports user-space instructions per packet before and after. Run 100 000 and 300 000 packets and divide the difference, which cancels out startup. Wall time is dominated by the kernel and is noisy.
 

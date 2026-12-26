@@ -168,3 +168,20 @@ TEST(ipv6_sources_are_checked_too)
 	path.receiver.on_tcp_data(alice.session, ipv6(own, far));
 	ASSERT_TRUE(ipv6(own, far) == receive(path.internet.get()));
 }
+
+TEST(packets_that_a_full_vpns0_refuses_are_counted)
+{
+	DataPath path;
+	TestClient alice(5, 1);
+	const Bytes packet = ipv4(alice.session.tun_ip, INTERNET);
+	const Bytes filler(1000, 0);
+
+	path.add(alice);
+	while (0 < ::send(path.tun.get(), filler.data(), filler.size(), MSG_NOSIGNAL))
+	{
+	}
+	path.receiver.on_tcp_data(alice.session, packet);
+	ASSERT_EQ(1U, path.receiver.tun_dropped());
+	ASSERT_EQ(1U, path.receiver.dropped());
+	ASSERT_TRUE(path.fatal.empty());
+}

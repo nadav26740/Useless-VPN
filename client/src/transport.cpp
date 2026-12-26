@@ -1,5 +1,7 @@
 #include "vpn/client/transport.hpp"
 
+#include "vpn/os/wifi.hpp"
+
 #include "vpn/loop/stream.hpp"
 
 #include <cerrno>
@@ -260,11 +262,11 @@ void UdpTransport::read_burst() noexcept
 	}
 }
 
-void UdpTransport::queue(BufferPtr datagram) noexcept
+void UdpTransport::queue(BufferPtr datagram, std::size_t ip_bytes) noexcept
 {
 	if (!fd_ || nullptr == datagram)
 	{
-		++dropped_;
+		count_unsent(ip_bytes);
 		return;
 	}
 	if (queued_.size() == queued_count_)
@@ -272,6 +274,7 @@ void UdpTransport::queue(BufferPtr datagram) noexcept
 		flush();
 	}
 	queued_[queued_count_] = std::move(datagram);
+	queued_bytes_[queued_count_] = ip_bytes;
 	++queued_count_;
 }
 
@@ -289,9 +292,15 @@ void UdpTransport::flush() noexcept
 		out[i] = { queued_[i]->data(), nullptr };
 	}
 	// EAGAIN or an error drops the rest.
-	dropped_ += sender_.send(fd_.get(), std::span(out).first(queued_count_));
+	const std::size_t sent =
+	    queued_count_ - sender_.send(fd_.get(), std::span(out).first(queued_count_));
+
 	for (std::size_t i = 0; queued_count_ > i; ++i)
 	{
+		if (sent <= i)
+		{
+			count_unsent(queued_bytes_[i]);
+		}
 		queued_[i].reset();
 	}
 	queued_count_ = 0;
@@ -313,6 +322,11 @@ void UdpTransport::close() noexcept
 	fd_.reset();
 }
 
+std::string UdpTransport::interface() const
+{
+	return os::interface_of(fd_.get());
+}
+
 bool UdpTransport::is_open() const noexcept
 {
 	return static_cast<bool>(fd_);
@@ -321,6 +335,26 @@ bool UdpTransport::is_open() const noexcept
 std::uint64_t UdpTransport::dropped() const noexcept
 {
 	return dropped_ + ((nullptr == receiver_) ? 0 : receiver_->dropped());
+}
+
+void UdpTransport::count_unsent(std::size_t ip_bytes) noexcept
+{
+	++dropped_;
+	if (0 != ip_bytes)
+	{
+		++unsent_;
+		unsent_bytes_ += ip_bytes;
+	}
+}
+
+std::uint64_t UdpTransport::unsent() const noexcept
+{
+	return unsent_;
+}
+
+std::uint64_t UdpTransport::unsent_bytes() const noexcept
+{
+	return unsent_bytes_;
 }
 
 bool UdpTransport::offload() const noexcept

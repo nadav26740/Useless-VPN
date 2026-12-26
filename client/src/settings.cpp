@@ -133,6 +133,21 @@ const std::array DESCRIPTORS{
 	SettingDescriptor{ "tunnel", "udp_offload", false, false, false,
 	                   [](Settings& s, std::string_view v) { return boolean(s.udp_offload, v); },
 	                   [](const Settings& s) { return bool_text(s.udp_offload); } },
+	SettingDescriptor{
+	    "tunnel", "ack_spacing", false, false, false,
+	    [](Settings& s, std::string_view v) -> std::string
+	    {
+		    for (const AckSpacing mode : { AckSpacing::automatic, AckSpacing::on, AckSpacing::off })
+		    {
+			    if (to_string(mode) == v)
+			    {
+				    s.ack_spacing = mode;
+				    return {};
+			    }
+		    }
+		    return "must be auto, on or off";
+	    },
+	    [](const Settings& s) { return std::string(to_string(s.ack_spacing)); } },
 	SettingDescriptor{ "tunnel", "udp_silent_drop", false, true, false,
 	                   [](Settings& s, std::string_view v)
 	                   { return boolean(s.udp_silent_drop, v); },
@@ -217,6 +232,20 @@ std::string SettingDescriptor::name() const
 	std::string text(section);
 
 	return (text += '.') += key;
+}
+
+std::string_view to_string(AckSpacing mode) noexcept
+{
+	switch (mode)
+	{
+	case AckSpacing::automatic:
+		return "auto";
+	case AckSpacing::on:
+		return "on";
+	case AckSpacing::off:
+		break;
+	}
+	return "off";
 }
 
 std::span<const SettingDescriptor> setting_descriptors() noexcept

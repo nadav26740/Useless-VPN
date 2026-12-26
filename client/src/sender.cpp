@@ -79,7 +79,73 @@ Err Sender::send_udp_control(const ctrl::Message& message)
 	return Err::ok;
 }
 
+void Sender::space_acks(loop::EventLoop& loop, std::function<void()> on_due)
+{
+	auto spacer = std::make_unique<AckSpacer>();
+
+	ack_timer_ = std::make_unique<loop::FineTimer>(loop,
+	                                               [this, due = std::move(on_due)]
+	                                               {
+		                                               ack_timer_armed_ = false;
+		                                               due();
+	                                               });
+	ack_timer_armed_ = false;
+	spacer_ = std::move(spacer);
+}
+
+bool Sender::spacing_acks() const noexcept
+{
+	return nullptr != spacer_;
+}
+
+std::uint64_t Sender::replaced_acks() const noexcept
+{
+	return (nullptr == spacer_) ? 0 : spacer_->replaced();
+}
+
+Err Sender::release_acks() noexcept
+{
+	Err result = Err::ok;
+
+	if (nullptr == spacer_ || 0 == spacer_->queued())
+	{
+		return Err::ok;
+	}
+	const std::uint64_t now = uv_hrtime();
+
+	spacer_->release(now,
+	                 [this, &result](BufferPtr packet) noexcept
+	                 {
+		                 if (Err::closed == send_now(std::move(packet)))
+		                 {
+			                 result = Err::closed;
+		                 }
+	                 });
+	if (0 != spacer_->queued() && !ack_timer_armed_)
+	{
+		ack_timer_->start(spacer_->wait_ns(now));
+		ack_timer_armed_ = true;
+	}
+	return result;
+}
+
 Err Sender::send_packet(BufferPtr packet) noexcept
+{
+	if (nullptr != spacer_ && DataTransport::udp == transport_)
+	{
+		if (const std::optional<AckInfo> ack = parse_ack(packet->data()))
+		{
+			packet = spacer_->push(std::move(packet), *ack);
+			if (nullptr == packet)
+			{
+				return Err::ok; // flush() sends it when its time has come
+			}
+		}
+	}
+	return send_now(std::move(packet));
+}
+
+Err Sender::send_now(BufferPtr packet) noexcept
 {
 	const std::size_t size = packet->data().size();
 
@@ -96,7 +162,7 @@ Err Sender::send_packet(BufferPtr packet) noexcept
 			++dropped_;
 			return Err::again;
 		}
-		udp_.queue(std::move(packet));
+		udp_.queue(std::move(packet), size);
 		++sent_;
 		sent_bytes_ += size;
 		return Err::ok;
@@ -138,8 +204,10 @@ Err Sender::flush() noexcept
 {
 	std::vector<std::uint8_t> output;
 
+	const Err acks = release_acks();
+
 	udp_.flush();
-	if (Err::ok != write_record())
+	if (Err::ok != acks || Err::ok != write_record())
 	{
 		return Err::closed;
 	}
@@ -161,12 +229,12 @@ std::uint64_t Sender::dropped() const noexcept
 
 std::uint64_t Sender::sent() const noexcept
 {
-	return sent_;
+	return sent_ - udp_.unsent();
 }
 
 std::uint64_t Sender::sent_bytes() const noexcept
 {
-	return sent_bytes_;
+	return sent_bytes_ - udp_.unsent_bytes();
 }
 
 } // namespace vpn::client

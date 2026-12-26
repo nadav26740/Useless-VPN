@@ -64,6 +64,74 @@ What the optimizations changed (TODO units 29–32b):
 
 **A real link** (2026-12-17, client at home, server in Docker on EC2, download): TCP tunnel 700–750 Mbit/s, UDP tunnel about 120 Mbit/s with 4 MiB socket buffers on the client only, and about 4.5 Mbit/s with the kernel's default. `TODO.md` stage 8 has what is ruled out and what to check next.
 
+**A slower link, measured in turns** (2026-12-23, `real_link.py`, a client on another network, nominally 200 Mbit/s and about 150 in practice, the same EC2 server, client build of 2026-12-18, server version not checked, download, 5 s per test). This link is itself the limit, so it can't show the gap above:
+
+| Median, Mbit/s | UDP tunnel | TCP tunnel | TCP without a VPN |
+|---|---|---|---|
+| CUBIC, 5 rounds | 96 | 103 | 114 |
+| BBR, 3 rounds | 112 | 72 | 96 |
+
+- With CUBIC the UDP tunnel reached 86 % of plain TCP, and 94 % of the TCP tunnel (median of the rounds). The larger headers explain about 4 % of the first. The rounds differ a lot: 55 to 107 % of plain TCP.
+- Plain UDP received 100 Mbit/s of 100 sent, and never more than 185 of 200 to 700 sent. Evenly spread datagrams got 9 to 24 % more through than bursts of 64 at the same rate, one run each.
+- The counters of the EC2 instance for exceeded allowances didn't move, and port 443 wasn't much faster than 5201 (129 against 94 to 109).
+
+**The home link again: Wi-Fi and small packets** (2026-12-26, one laptop with an RTL8852BE card on 5 GHz Wi-Fi, one home router, about 650 Mbit/s to the internet, the same EC2 server, download, 3 to 4 s per test, median of 3 unless noted). Here the gap shows: UDP tunnel 63 Mbit/s, TCP tunnel 448. Steady UDP at 500 Mbit/s came through the same UDP tunnel with 0.03 % loss, so neither the path's rate nor our code was the limit.
+
+The cause is a group of small packets going **up**. During a slow download, pings to the router stopped for about 125 ms, every 150 ms or so. The same happened without the VPN, with 90-byte UDP datagrams from the laptop to the router, always 750 per second:
+
+| Sent as | Stalls in 2 s, two runs |
+|---|---|
+| 32 at once | 13, 14 |
+| 12 at once | 14, 14 |
+| groups of 8, 0.1 ms apart | 12, 12 |
+| groups of 8, 1 ms apart | 0, 0 |
+| groups of 4, 0.3 ms apart | 0, 0 |
+| one by one, 0.1 ms apart | 0, 0 |
+
+It didn't matter whether they went out with GSO, and Wi-Fi power saving made no difference. Whether the card or the router stalls isn't known, and neither is how common this is: only this pair was tested, and not by cable. TCP's acknowledgements are such packets. Spacing them on tun0 with `tc ... fq` gave:
+
+| Acknowledgements | UDP tunnel, Mbit/s |
+|---|---|
+| as they come | 83 |
+| about 5 per 0.5 ms and connection | 195 |
+| 1 to 2 per 0.4 ms and connection | 392 |
+
+The server was limited to 450 Mbit/s in these three, by a pacing of its UDP packets that was tried first and has been removed since. The client now spaces them itself (C18). Measured on the same link the same evening, UDP and TCP in turns, average and range in Mbit/s:
+
+| Download | UDP tunnel | TCP tunnel |
+|---|---|---|
+| 1 connection, server limited to 450 (9 runs each) | 400 (364–428) | 425 (349–487) |
+| 1 connection, no limit (6 runs each) | 407 (305–496) | 440 (351–489) |
+| 8 connections, server limited to 450 (4 runs each) | 376 (334–419) | 337 (252–413) |
+| 8 connections, no limit (2 runs each) | 510 (455–565) | 427 (337–518) |
+
+- The limit made no difference for one connection, with the client's fix or without it (92 Mbit/s without). That's why the server doesn't pace.
+- One more download over UDP, outside these rounds, reached only 214 Mbit/s. Pings to the router still took 0.1 to 0.5 s at worst in some runs, over both tunnels, though the long ones were rarer than before.
+- Uploads are limited by the link: 77 to 94 Mbit/s over UDP, 59 to 94 over TCP.
+- A few `iperf3` runs ended with `Connection reset by peer`. That's `iperf3`, not the tunnel: its server closes its listening port after every test and opens a new one, and resets a client that connects in between. The same happened over the TCP tunnel and on loopback without a VPN (3 of 150 runs). Wait a second or two between runs.
+
+**The branch of unit 34 against `main` (0.9.6)** (2026-12-26, builds of the same kind, in turns): `bench_data_path` within 0.5 % in 12 combinations of UDP and TCP, up and down, packet size and offloads (median of 5). 100 clients: server CPU per packet 12.5 against 12.2 us, less than the spread between runs, ping and memory the same. `netns_profile.sh`, average of two runs of 5 s, Mbit/s:
+
+| Test | `main` | Branch |
+|---|---|---|
+| UDP tunnel, TCP up / down | 11 379 / 11 665 | 11 518 / 11 568 |
+| UDP tunnel, 64-byte UDP up / down | 618 / 399 | 620 / 395 |
+| TCP tunnel, TCP up / down | 10 254 / 10 549 | 10 099 / 10 553 |
+| TCP tunnel, 64-byte UDP up / down | 624 / 468 | 627 / 408 |
+
+The last number is an average of 466 and 350. In the slow run one worker read the packets from vpns0 and handed them to the session's worker (`HandoverQueue` in the profile), which costs 23 % loss and more CPU. The kernel's choice of the vpns0 queue decides that, and all 64-byte downloads over the UDP tunnel had it, on `main` too. `netns_link.sh`: 916 Mbit/s for both on a clean link. With 0.1 % loss 206 against 225 (UDP tunnel) and 13 against 17 (TCP tunnel), within the spread.
+
+**Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
+
+| Link | UDP tunnel | TCP tunnel | WireGuard |
+|---|---|---|---|
+| clean | 916 | 916 | 915 |
+| 0.1 % random loss | 290 | 13 | 15 |
+| router queue of 100 packets | 914 | 32 | 30 |
+| UDP limited to 120 Mbit/s | 26 | 916 | 31 |
+
+Delay alone doesn't slow the UDP tunnel. Why it does so much better than WireGuard with loss and with a small queue isn't understood, so don't read it as an advantage yet.
+
 ## 4. Limits
 
 - **One session uses one core.** A session lives on one worker, and a single large transfer keeps that worker near 100% (§3). More workers help with more clients, not with one fast client.

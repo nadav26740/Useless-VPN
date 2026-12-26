@@ -1,9 +1,11 @@
 #include "vpn/client/session.hpp"
 
 #include "vpn/client/known_hosts.hpp"
+#include "vpn/os/wifi.hpp"
 #include "vpn/version.hpp"
 
 #include <cstring>
+#include <exception>
 #include <format>
 #include <string>
 #include <utility>
@@ -386,7 +388,32 @@ Err Session::open_udp()
 		logger_.info("the UDP socket {}",
 		             udp_.offload() ? "has GSO and GRO" : "has no GSO or GRO: datagrams go one by one");
 	}
+	if (Err::ok == err)
+	{
+		space_acks();
+	}
 	return err;
+}
+
+void Session::space_acks() noexcept
+{
+	try
+	{
+		const std::string interface = udp_.interface();
+
+		if (AckSpacing::off == settings_.ack_spacing ||
+		    (AckSpacing::automatic == settings_.ack_spacing && !os::is_wifi(interface)))
+		{
+			return;
+		}
+		sender_->space_acks(loop_, [this] { flush(); });
+		logger_.info("TCP acknowledgements over UDP are spaced out (ack_spacing = {}, interface {})",
+		             to_string(settings_.ack_spacing), interface.empty() ? "unknown" : interface);
+	}
+	catch (const std::exception& error)
+	{
+		logger_.warn("TCP acknowledgements over UDP aren't spaced out: {}", error.what());
+	}
 }
 
 void Session::on_valid(ctrl::Channel channel)
@@ -674,7 +701,7 @@ PacketCounters Session::counters() const noexcept
 
 	counters.rx_packets = outgoing_.written();
 	counters.rx_bytes = outgoing_.written_bytes();
-	counters.dropped = outgoing_.dropped();
+	counters.dropped = outgoing_.dropped() + udp_.dropped();
 	if (nullptr != sender_)
 	{
 		counters.tx_packets = sender_->sent();

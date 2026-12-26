@@ -170,6 +170,39 @@ TEST(udp_packets_reach_the_client_sealed)
 	ASSERT_EQ(77U, std::get<ctrl::UdpProbePong>(message.body).nonce);
 }
 
+TEST(datagrams_the_kernel_refuses_count_as_dropped_not_as_sent)
+{
+	Peers peers;
+	BufferPool pool(8);
+	sockaddr_in server_address{};
+	const UniqueFd server_fd = udp_socket(server_address);
+	const UniqueFd client_fd = udp_socket(peers.session.udp_peer);
+	ServerSender sender(peers.table, server_fd.get());
+
+	peers.session.transport = server::Transport::udp;
+	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, { 0x45, 1 })));
+	sender.flush();
+	ASSERT_EQ(0U, sender.refused());
+
+	peers.session.udp_peer.sin_port = 0; // the kernel refuses to send there
+	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, { 0x45, 2 })));
+	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, { 0x45, 3 })));
+	ASSERT_EQ(Err::ok, sender.send_control_udp(peers.session,
+	                                           { 0, ctrl::UdpProbePong{ 1 } }, pool.acquire()));
+	sender.flush();
+	ASSERT_EQ(3U, sender.refused());
+	ASSERT_EQ(1U, peers.session.counters.tx_packets);
+	ASSERT_EQ(2U, peers.session.counters.dropped); // the control message is no packet
+
+	// A session that ended before the flush isn't touched.
+	ASSERT_TRUE(sender.send_packet(peers.session, packet_of(pool, { 0x45, 4 })));
+	peers.table[SLOT] = nullptr;
+	sender.flush();
+	ASSERT_EQ(4U, sender.refused());
+	ASSERT_EQ(2U, peers.session.counters.dropped);
+	ASSERT_EQ(8U, pool.available());
+}
+
 TEST(tcp_packets_and_control_go_through_tls_and_the_socket)
 {
 	Peers peers;

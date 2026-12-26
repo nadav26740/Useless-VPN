@@ -92,7 +92,10 @@ public:
 	 */
 	void mark_tls_output(const DataSession& session);
 
-	/** @brief Sends everything queued. UDP datagrams that don't fit into the socket are dropped. */
+	/**
+	 * @brief Sends everything queued. UDP datagrams that the kernel refuses, usually because the
+	 *        socket buffer is full, are dropped. Their session counts them as dropped, not as sent.
+	 */
 	void flush() noexcept;
 
 	/**
@@ -101,6 +104,9 @@ public:
 	 * @param session Session with a TCP connection.
 	 */
 	void write_now(DataSession& session) noexcept;
+
+	/** @return UDP datagrams the kernel refused, of all sessions and also control messages. */
+	[[nodiscard]] std::uint64_t refused() const noexcept;
 
 	/**
 	 * @brief Bytes waiting to go to a session over TCP.
@@ -114,10 +120,12 @@ private:
 	{
 		BufferPtr buffer;
 		sockaddr_in peer{};
+		std::uint32_t counted_for = 0; /**< session_id whose tx_packets has it; 0: control. */
 	};
 
-	void queue_datagram(DataSession& session, BufferPtr buffer) noexcept;
+	void queue_datagram(DataSession& session, BufferPtr buffer, PacketKind kind) noexcept;
 	void flush_udp() noexcept;
+	void count_refused(const Datagram& datagram) noexcept;
 	[[nodiscard]] std::size_t record_size(const DataSession& session) const noexcept;
 	/**
 	 * @brief Gives the gathered frames to their session's TLS. They are dropped when that session
@@ -131,6 +139,7 @@ private:
 	os::UdpSender udp_sender_{ false };
 	std::array<Datagram, proto::IO_BATCH> datagrams_;
 	std::size_t datagram_count_ = 0;
+	std::uint64_t refused_ = 0;
 	std::vector<std::uint32_t> tcp_pending_; // session_ids with TLS output to write
 	std::vector<std::uint8_t> encoded_;      // reused for control messages
 	std::vector<std::uint8_t> record_;       // data frames for one SSL_write; never reallocates

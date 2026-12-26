@@ -76,15 +76,17 @@ The client tries UDP when `tunnel.udp_enabled` is true, and stays on TCP if UDP 
 
 ## The UDP tunnel is slow
 
-On a fast local link UDP and TCP are about equally fast. On one real internet link (home to AWS EC2) downloads over UDP reached about 120 Mbit/s and over TCP about 700. The cause isn't known yet (stage 8 in [`SRD/TODO.md`](../SRD/TODO.md)).
+On a fast local link UDP and TCP are about equally fast. On some Wi-Fi links downloads over UDP were several times slower than over TCP: the link froze for about 0.1 s whenever the client sent a dozen or more small packets at once, as it does during a download.
 
+- Use a client newer than 0.9.6. On Wi-Fi it sends these packets in small groups (`tunnel.ack_spacing = auto`), and its log says `TCP acknowledgements over UDP are spaced out`.
+- The same problem without Wi-Fi on this machine, for example behind a Wi-Fi repeater: try `ack_spacing = on` under `[tunnel]` in `client.conf`, and restart the client.
 - Compare both: `sudo vpnctl set tunnel.udp_enabled false`, run the same download again, then set it back to `true`. If TCP is much faster for you, leave UDP off.
-- Use version 0.9.6 or later on both sides. Version 0.5.0 has small UDP socket buffers, drops bursts, and can be far slower still.
+- Version 0.5.0 has small UDP socket buffers, drops bursts, and can be far slower still.
 - Look in the server's log for `the UDP sockets have buffers under ... bytes`. The kernel then gave it less than it asked for, and bursts may be dropped. Raise `net.core.rmem_max` and `net.core.wmem_max` on that host.
 
 ## An older version doesn't start after going back to it
 
-Version 0.5.0 refuses a config key it doesn't know. Remove the `post_quantum` line from `client.conf` or `server.conf` before you go back.
+A version refuses a config key it doesn't know. Before you go back to 0.9.6 or older, remove the `ack_spacing` line from `client.conf`. Before you go back to 0.5.0, also remove the `post_quantum` line from `client.conf` and `server.conf`.
 
 ## The client crashed and my network is broken
 
@@ -122,4 +124,4 @@ It restores the forwarding sysctls and removes the NAT table, using `/var/lib/vp
 
 ## Reporting a bug
 
-Include the version or commit, your distribution, the command you ran and the `-v` log of both sides. Report security problems privately, as [`SECURITY.md`](../SECURITY.md) explains.
+Include the version (`vpn-client --version`, `vpn-server --version`) or commit, your distribution, the command you ran and the `-v` log of both sides. Report security problems privately, as [`SECURITY.md`](../SECURITY.md) explains.

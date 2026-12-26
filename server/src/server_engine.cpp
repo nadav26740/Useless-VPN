@@ -283,8 +283,15 @@ worker::StatusResult ServerEngine::status(std::uint64_t query)
 	    });
 	result.rx_packets = total.rx_packets;
 	result.tx_packets = total.tx_packets;
-	result.dropped = total.dropped + router_.dropped() + receiver_.dropped() +
-	                 control_.dropped_pongs() + links_.handovers[setup_.worker]->dropped();
+	// The worker that hands a packet over counts it when the queue is full, so the queue's own
+	// count is only for the log.
+	result.dropped =
+	    total.dropped + router_.dropped() + receiver_.dropped() + control_.dropped_pongs();
+	links_.logger.debug("worker {}: dropped {}: sessions {}, routing {}, receiving {} (vpns0 full {}); "
+	                    "UDP socket refused {}, handover queue full {}",
+	                    setup_.worker, result.dropped, total.dropped, router_.dropped(),
+	                    receiver_.dropped(), receiver_.tun_dropped(), sender_.refused(),
+	                    links_.handovers[setup_.worker]->dropped());
 	return result;
 }
 

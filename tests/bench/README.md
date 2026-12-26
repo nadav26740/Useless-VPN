@@ -49,3 +49,32 @@ sudo UDP_OFFLOAD=false tests/bench/netns_profile.sh build-prof /tmp/uvpn-prof-no
 ```
 
 For each test it writes the throughput and the CPU that `vpn-server` and `vpn-client` used to `summary.txt`. It also writes the hottest functions of both processes to `<test>.top.txt`.
+
+## `real_link.py` (no root)
+
+It measures a running tunnel between two real hosts with iperf3, over UDP and over TCP in turns, and shows the median of the runs. For each run it also shows the packets that got lost on the way (`path_loss`, with `--server-status`), the drops that each side counted, and the client's CPU. The path loss is a little off when something else uses the tunnel.
+
+```sh
+# On the server: iperf3 on the tunnel address, so the internet can't reach it. With the Docker image
+# that address is in the container's network, which nsenter enters:
+iperf3 -s -B 10.8.0.1
+sudo nsenter -t "$(sudo docker inspect -f '{{.State.Pid}}' vpn-server)" -n iperf3 -s -B 10.8.0.1
+# On the client. sudo only if the client's control socket is root-only.
+sudo tests/bench/real_link.py tunnel 10.8.0.1 --json before.json \
+     --server-status 'ssh ec2 sudo docker exec vpn-server vpnserverctl status'
+# The same path without a VPN: TCP, then UDP at several rates, evenly spread and in bursts of 64.
+tests/bench/real_link.py raw 203.0.113.10
+```
+
+The speed of an internet link can change within a minute, so compare only what was measured in turns. `--direct <public IP>` adds the same path outside the tunnel to every round, as TCP and as UDP at 100 Mbit/s in bursts. It needs a second iperf3 on the server's public address, with its port open. The client routes the server's own address around the tunnel, so the VPN stays connected.
+
+`tunnel` switches `tunnel.udp_enabled` while it runs and sets it back at the end. `--congestion bbr` uses BBR for the test's own TCP, which copes better with random loss than CUBIC. The sending host needs that module.
+
+## `netns_link.sh` (root)
+
+It runs the tunnel over a simulated link of 1 Gbit/s and 30 ms: clean, with 0.1 % loss, with a small router queue, and with a limit of 120 Mbit/s for UDP only. It measures with `real_link.py`. With `wg` installed it measures kernel WireGuard too.
+
+```sh
+sudo tests/bench/netns_link.sh build-prof /tmp/uvpn-link
+sudo LINKS=shallow UDP_OFFLOAD=false WORKERS=1 CONGESTION=bbr tests/bench/netns_link.sh build-prof /tmp/uvpn-link2
+```

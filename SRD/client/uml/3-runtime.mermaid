@@ -177,6 +177,13 @@ classDiagram
     ControlModule --> IControlOutput
     ControlModule --> SessionKeys
 
+    class AckSpacer {
+        +push(BufferPtr packet, AckInfo info) BufferPtr
+        +release(now_ns, send)
+        +wait_ns(now_ns) uint64
+    }
+    note for AckSpacer "TCP acknowledgements in UDP mode, 2 per 0.4 ms. Only with tunnel.ack_spacing"
+
     class Sender {
         -DataTransport transport
         -uint32 session_id
@@ -230,6 +237,7 @@ classDiagram
     OutgoingModule *-- TunReader
     OutgoingModule *-- TunWriter
     UdpTransport *-- UdpSender
+    Sender *-- "0..1" AckSpacer
     UdpTransport *-- UdpReceiver
     NetEngine --> NetTimings
     Session *-- TcpTransport

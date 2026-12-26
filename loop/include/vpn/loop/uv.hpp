@@ -12,6 +12,7 @@
 #define VPN_LOOP_UV_HPP
 
 #include "vpn/error.hpp"
+#include "vpn/unique_fd.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -114,6 +115,42 @@ private:
 	struct State
 	{
 		uv_timer_t handle{}; // must be first: the handle's address is the State's address
+		std::function<void()> callback;
+	};
+
+	struct StateCloser
+	{
+		void operator()(State* state) const noexcept;
+	};
+
+	std::unique_ptr<State, StateCloser> state_;
+};
+
+/**
+ * A one-shot timer for less than a millisecond, which Timer can't do. It uses a timerfd. The
+ * callback may destroy the timer.
+ */
+class FineTimer
+{
+public:
+	/**
+	 * @brief Creates a stopped timer. Throws std::runtime_error when the system refuses it.
+	 * @param loop Loop that runs the timer.
+	 * @param callback Called on the loop's thread. It must not throw.
+	 */
+	FineTimer(EventLoop& loop, std::function<void()> callback);
+
+	/**
+	 * @brief Starts or restarts the timer.
+	 * @param delay_ns Time until the call. 0 counts as 1.
+	 */
+	void start(std::uint64_t delay_ns) noexcept;
+
+private:
+	struct State
+	{
+		uv_poll_t handle{};
+		UniqueFd fd;
 		std::function<void()> callback;
 	};
 

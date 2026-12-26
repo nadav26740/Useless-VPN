@@ -238,7 +238,8 @@ TEST(usage_errors_exit_2)
 	     { "", "frobnicate", "-s", "-s /tmp/x.sock", "keygen", "keygen a b", "keygen ''",
 	       "keygen --help", "-s /tmp/x.sock keygen /nonexistent/k", "import", "import --force",
 	       "import a b", "import a --dir", "import a --dir ''", "import a --dir --force",
-	       "import a --wat", "status", "-s /tmp/x.sock watch" })
+	       "import a --wat", "-s /nonexistent/control.sock status",
+	       "-s /nonexistent/control.sock watch" })
 	{
 		ASSERT_EQ(2, vpnctl(dir, args, out));
 		ASSERT_EQ(std::string(), out);

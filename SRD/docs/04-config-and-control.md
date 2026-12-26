@@ -19,6 +19,7 @@ udp_silent_drop = true
 rekey_interval_s = 300            ; client-only, the server never needs it
 tun_offload = true                ; TCP and UDP offloads on tun0, if the kernel has them
 udp_offload = true                ; UDP GSO and GRO on the UDP socket, if the kernel has them
+ack_spacing = auto                ; auto | on | off: send TCP acknowledgements in small groups over UDP; auto = only on Wi-Fi (C18)
 post_quantum = optional           ; optional | required | off: post-quantum key exchange. Restart to change
 
 [logging]
@@ -56,12 +57,13 @@ Each setting has one descriptor: key, type, validator, `runtime_mutable` and `ne
 | tunnel.rekey_interval_s | 60–3600 | 300 | yes | no (client-only, forwarded to the network thread) |
 | tunnel.tun_offload | bool | true | no: tun0 is reopened, so edit the file and restart | |
 | tunnel.udp_offload | bool | true | no: the UDP socket stays open for the session, so edit the file and restart | |
+| tunnel.ack_spacing | `auto`, `on`, `off` | auto | no: it is decided when the UDP socket opens, so edit the file and restart | no |
 | tunnel.post_quantum | `optional`, `required`, `off` | optional | no: edit the file and restart | no: each side has its own setting, and TLS finds what both allow (`02` §4.1) |
 | logging.level | enum | info | yes | no |
 | logging.file | path or empty | empty | no: the client opens it as root, so whoever may use the control socket (`paths.control_socket_group`) could otherwise pick a file for root to write. Edit the file and restart (owner, 2026-12-18) | |
 | paths.* | path | as above | no | |
 
-**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload`, `tunnel.udp_offload`, `tunnel.post_quantum` and `logging.file`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
+**Local validation fails** when the key is unknown, the setting isn't runtime-mutable (any `server.*` or `paths.*` key, `tunnel.tun_offload`, `tunnel.udp_offload`, `tunnel.ack_spacing`, `tunnel.post_quantum` and `logging.file`), or the value is out of range. Any of these gets `ERR invalid <reason>` (decision C11). Nothing changes and the client keeps running.
 
 ## 3. Key and trust files
 
@@ -142,6 +144,8 @@ Everything that can refuse the import (an unreadable bundle, a malformed known_h
 
 Because the server key arrives in the bundle, the first connect needs no fingerprint prompt.
 
+`vpnctl --version` prints `vpnctl <version>`: its own version, without asking the client. The server's is `server_version` in `status`.
+
 Exit codes: 0 when the reply starts with `OK`, 1 on `ERR` (or a refused `import` or `keygen`), 2 when it can't connect to the socket or the usage is wrong. vpnctl uses plain blocking sockets, not libuv.
 
 ### JSON output (`--format=json`)
@@ -161,6 +165,7 @@ Approved by the owner on 2026-12-18 for the GUI (decision C16). Without the opti
 | `get` | `{"settings":{"server.ip":"203.0.113.10","server.tcp_port":"443",...}}` |
 | `set`, `disconnect`, `fingerprint accept\|reject` | `{"ok":true}` |
 | `import <bundle> ...` | `{"name":"alice","dir":"/etc/vpnclient"}`: the user's name from the bundle and the absolute folder |
+| `--version` | `{"version":"0.9.6"}` |
 | `keygen <out_path>` | `{"public_key":"ed25519 <base64>"}`: the line text mode prints |
 | any error | `{"error":"<code>","text":"<free text or empty>"}` |
 
@@ -192,6 +197,7 @@ Events from `watch`:
 
 ```
 vpn-client [-c <config_path>] [-v]      # -v forces logging.level=debug
+vpn-client --version                    # prints `vpn-client <version>`, needs no root
 ```
 
 It runs in the foreground. Daemonizing is left to systemd (`config/vpn-client.service`, `05` §8).

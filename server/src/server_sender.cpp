@@ -50,7 +50,7 @@ bool ServerSender::send_packet(DataSession& session, BufferPtr packet) noexcept
 			++session.counters.dropped;
 			return false;
 		}
-		queue_datagram(session, std::move(packet));
+		queue_datagram(session, std::move(packet), PacketKind::tunnel);
 		++session.counters.tx_packets;
 		return true;
 	}
@@ -171,7 +171,7 @@ Err ServerSender::send_control_udp(DataSession& session, const ctrl::Message& me
 	{
 		return Err::invalid;
 	}
-	queue_datagram(session, std::move(buffer));
+	queue_datagram(session, std::move(buffer), PacketKind::control);
 	return Err::ok;
 }
 
@@ -183,13 +183,14 @@ void ServerSender::mark_tls_output(const DataSession& session)
 	}
 }
 
-void ServerSender::queue_datagram(DataSession& session, BufferPtr buffer) noexcept
+void ServerSender::queue_datagram(DataSession& session, BufferPtr buffer, PacketKind kind) noexcept
 {
 	if (datagrams_.size() == datagram_count_)
 	{
 		flush_udp();
 	}
-	datagrams_[datagram_count_] = { std::move(buffer), session.udp_peer };
+	datagrams_[datagram_count_] = { std::move(buffer), session.udp_peer,
+		                                (PacketKind::tunnel == kind) ? session.session_id : 0 };
 	++datagram_count_;
 }
 
@@ -259,12 +260,37 @@ void ServerSender::flush_udp() noexcept
 		out[i] = { datagrams_[i].buffer->data(), &datagrams_[i].peer };
 	}
 	// A full socket buffer or an error drops the rest, as UDP allows.
-	(void)udp_sender_.send(udp_fd_, std::span(out).first(datagram_count_));
+	const std::size_t sent =
+	    datagram_count_ - udp_sender_.send(udp_fd_, std::span(out).first(datagram_count_));
+
 	for (std::size_t i = 0; datagram_count_ > i; ++i)
 	{
+		if (sent <= i)
+		{
+			count_refused(datagrams_[i]);
+		}
 		datagrams_[i].buffer.reset();
 	}
 	datagram_count_ = 0;
+}
+
+void ServerSender::count_refused(const Datagram& datagram) noexcept
+{
+	DataSession* const session = sessions_[slot_of(datagram.counted_for)];
+
+	++refused_;
+	// The session may have ended since, and another one may have its slot now.
+	if (0 != datagram.counted_for && nullptr != session &&
+	    datagram.counted_for == session->session_id)
+	{
+		--session->counters.tx_packets;
+		++session->counters.dropped;
+	}
+}
+
+std::uint64_t ServerSender::refused() const noexcept
+{
+	return refused_;
 }
 
 } // namespace vpn::server

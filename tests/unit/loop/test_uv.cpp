@@ -68,3 +68,29 @@ TEST(make_handle_reports_failure)
 {
 	ASSERT_TRUE(nullptr == loop::make_handle<uv_tcp_t>([](uv_tcp_t*) { return UV_EINVAL; }));
 }
+
+TEST(fine_timer_waits_less_than_a_millisecond_and_can_destroy_itself)
+{
+	loop::EventLoop loop;
+	std::optional<loop::FineTimer> timer;
+	int calls = 0;
+	std::uint64_t first = 0;
+	const std::uint64_t start = uv_hrtime();
+
+	timer.emplace(loop,
+	              [&]
+	              {
+		              ++calls;
+		              if (1 == calls)
+		              {
+			              first = uv_hrtime() - start;
+			              timer->start(0); // 0 means at once, not never
+			              return;
+		              }
+		              timer.reset(); // the loop has nothing left and ends
+	              });
+	timer->start(300'000);
+	loop.run();
+	ASSERT_EQ(2, calls);
+	ASSERT_TRUE(300'000 <= first);
+}

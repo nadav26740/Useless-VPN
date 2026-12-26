@@ -25,6 +25,17 @@
 namespace vpn::client
 {
 
+/** Whether TCP acknowledgements are spread over time in the UDP tunnel (vpn/client/ack_spacer.hpp). */
+enum class AckSpacing : std::uint8_t
+{
+	automatic, /**< `auto`: only when the way to the server is Wi-Fi. */
+	on,
+	off
+};
+
+/** @return `auto`, `on` or `off`. */
+[[nodiscard]] std::string_view to_string(AckSpacing mode) noexcept;
+
 /** Every client.conf setting, with its default. */
 struct Settings
 {
@@ -37,6 +48,7 @@ struct Settings
 	bool udp_silent_drop = true;
 	bool tun_offload = true; /**< TCP and UDP offloads on tun0 (vpn/offload.hpp), if the kernel has them. */
 	bool udp_offload = true; /**< UDP GSO and GRO on the UDP socket (vpn/os/udp_io.hpp), likewise. */
+	AckSpacing ack_spacing = AckSpacing::automatic;
 	std::uint32_t rekey_interval_s = 300;
 	PostQuantum post_quantum = PostQuantum::optional; /**< Of the TLS key exchange. */
 	LogLevel log_level = LogLevel::info;
