@@ -30,6 +30,7 @@ udp_offload = true                ; UDP GSO and GRO on the UDP sockets, if the k
 handshakes_in_progress = 16
 handshakes_per_ip = 5             ; new handshakes per source IP per 10 s
 lease_minutes = 5
+udp_rate_mbit = 1000              ; most Mbit/s to each client over UDP, sent evenly instead of in bursts. 0 = no limit (S21)
 
 [logging]
 level = info
@@ -52,6 +53,7 @@ Validation:
 - `mtu` must be 576–1500.
 - `max_clients` must be 1–253.
 - `workers` must be 1–16.
+- `udp_rate_mbit` must be 0–100000.
 - `post_quantum` must be `optional`, `required` or `off` (`02` §4.1). `required` locks out clients whose OpenSSL has no ML-KEM (before 3.5), and the server refuses to start with it when its own OpenSSL has none.
 - `public_address` is required, because `create_user` needs it.
 - `process.user` must exist.

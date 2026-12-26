@@ -2,6 +2,7 @@
 
 #include "vpn/atomic_file.hpp"
 #include "vpn/ini.hpp"
+#include "vpn/server/udp_pacer.hpp"
 #include "vpn/values.hpp"
 
 #include <algorithm>
@@ -168,6 +169,9 @@ const std::array KEYS{
 	Key{ "limits", "lease_minutes",
 	     [](ServerSettings& s, const std::string& v)
 	     { return number(s.lease_minutes, v, 0, MAX_LEASE_MINUTES); } },
+	Key{ "limits", "udp_rate_mbit",
+	     [](ServerSettings& s, const std::string& v)
+	     { return number(s.udp_rate_mbit, v, 0, UdpPacer::MAX_RATE_MBIT); } },
 	Key{ "logging", "level",
 	     [](ServerSettings& s, const std::string& v)
 	     {

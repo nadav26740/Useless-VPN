@@ -5,6 +5,7 @@
 #
 #   sudo tests/bench/netns_link.sh [build dir] [output dir]
 #   sudo LINKS="clean loss" tests/bench/netns_link.sh ...    # only these links
+#   sudo UDP_RATE=1000 tests/bench/netns_link.sh ...         # with the server's UDP pacing
 #   sudo CONGESTION=bbr UDP_OFFLOAD=false WORKERS=1 tests/bench/netns_link.sh ...
 #
 # Links, all with 1 Gbit/s and 30 ms round trip:
@@ -26,6 +27,7 @@ CONGESTION=${CONGESTION:-cubic}
 UDP_OFFLOAD=${UDP_OFFLOAD:-true}
 TUN_OFFLOAD=${TUN_OFFLOAD:-true}
 WORKERS=${WORKERS:-2}
+UDP_RATE=${UDP_RATE:-0} # Mbit/s per client, 0: no pacing
 SRV=uvpn-link-srv
 RTR=uvpn-link-rtr
 CLI=uvpn-link-cli
@@ -141,6 +143,7 @@ udp_offload = $UDP_OFFLOAD
 handshakes_in_progress = 16
 handshakes_per_ip = 100
 lease_minutes = 5
+udp_rate_mbit = $UDP_RATE
 [logging]
 level = debug
 file =

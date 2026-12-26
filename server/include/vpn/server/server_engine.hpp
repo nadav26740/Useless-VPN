@@ -46,6 +46,7 @@ struct EngineSetup
 	bool tun_offload = false; /**< The vpns0 queue has offloads (vpn/offload.hpp). */
 	bool udp_gso = false;     /**< Send with UDP GSO (vpn/os/udp_io.hpp). */
 	bool udp_gro = false;     /**< udp_fd has UDP_GRO. */
+	std::uint32_t udp_rate_mbit = 0; /**< To each client over UDP. 0: no limit. */
 };
 
 /** What the workers share with main. Everything must outlive the engine. */
@@ -67,6 +68,7 @@ struct EngineLinks
 class ServerEngine
 {
 public:
+	/** Buffers of a worker. With pacing it has UdpPacer::MAX_QUEUED more. */
 	static constexpr std::size_t POOL_SIZE = 1024;
 
 	/**
@@ -99,7 +101,7 @@ private:
 	EngineLinks links_;
 	loop::EventLoop loop_;
 	std::unique_ptr<EchoTun> echo_; // before the users of its socket, so it closes after them
-	BufferPool pool_{ POOL_SIZE };
+	BufferPool pool_;
 	SessionTable table_{};
 	ServerSender sender_;
 	TunRouter router_;

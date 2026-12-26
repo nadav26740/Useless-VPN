@@ -91,6 +91,7 @@ udp_offload = ${UDP_OFFLOAD}
 handshakes_in_progress = 16
 handshakes_per_ip = 5
 lease_minutes = 5
+udp_rate_mbit = ${UDP_RATE:-0}
 [logging]
 level = warn
 file =

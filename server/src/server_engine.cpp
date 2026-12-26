@@ -60,6 +60,7 @@ void add(SessionCounters& total, const SessionCounters& more) noexcept
 
 ServerEngine::ServerEngine(EngineSetup setup, EngineLinks links)
     : setup_(std::move(setup)), links_(links),
+      pool_(POOL_SIZE + ((0 == setup_.udp_rate_mbit) ? 0 : UdpPacer::MAX_QUEUED)),
       sender_(table_, setup_.udp_fd),
       router_(setup_.worker, { setup_.network.subnet, setup_.network.subnet6 },
               links_.registry.owners(), table_, pool_, sender_,
@@ -170,6 +171,10 @@ Err ServerEngine::start(std::string& reason)
 		reason = "can't watch the UDP socket";
 		return Err::io;
 	}
+	if (0 != setup_.udp_rate_mbit)
+	{
+		sender_.pace_udp(loop_, setup_.udp_rate_mbit);
+	}
 	HandoverQueue& own_queue = *links_.handovers[setup_.worker];
 
 	if (Err::ok != own_queue.attach(loop_, [this](std::span<const std::uint8_t> packet)
@@ -252,6 +257,7 @@ void ServerEngine::stop() noexcept
 	}
 	sessions_.end_all(ctrl::Code::shutdown);
 	sender_.flush();
+	sender_.stop_pacing();
 	sessions_.reap_later();
 }
 
@@ -288,10 +294,10 @@ worker::StatusResult ServerEngine::status(std::uint64_t query)
 	result.dropped =
 	    total.dropped + router_.dropped() + receiver_.dropped() + control_.dropped_pongs();
 	links_.logger.debug("worker {}: dropped {}: sessions {}, routing {}, receiving {} (vpns0 full {}); "
-	                    "UDP socket refused {}, handover queue full {}",
+	                    "UDP socket refused {}, handover queue full {}, pacing queue full {}",
 	                    setup_.worker, result.dropped, total.dropped, router_.dropped(),
 	                    receiver_.dropped(), receiver_.tun_dropped(), sender_.refused(),
-	                    links_.handovers[setup_.worker]->dropped());
+	                    links_.handovers[setup_.worker]->dropped(), sender_.pacing_dropped());
 	return result;
 }
 

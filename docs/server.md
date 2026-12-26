@@ -85,6 +85,7 @@ The format is INI: `[section]` headers and `key = value` lines. Comments start w
 | `handshakes_in_progress` | `16` | logins handled at the same time |
 | `handshakes_per_ip` | `5` | new logins per source IP per 10 seconds |
 | `lease_minutes` | `5` | how long a disconnected client keeps its tunnel address |
+| `udp_rate_mbit` | `1000` | highest download speed of each client over UDP, in Mbit/s, 0–100000. The server spreads the packets evenly at this rate, because some links lose packets when they come in bursts. Set it a little below the speed of your clients' links if UDP downloads are slow ([Troubleshooting](troubleshooting.md#the-udp-tunnel-is-slow)). `0`: no limit, as before. The TCP tunnel isn't limited. Version 0.9.6 and older don't know this key, so remove the line before going back to one |
 
 ### `[logging]`, `[paths]`, `[process]`
 

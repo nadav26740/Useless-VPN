@@ -13,6 +13,13 @@
 namespace vpn::server
 {
 
+namespace
+{
+
+constexpr std::uint64_t NS_PER_MS = 1'000'000;
+
+} // namespace
+
 ServerSender::ServerSender(const SessionTable& sessions, int udp_fd)
     : sessions_(sessions), udp_fd_(udp_fd)
 {
@@ -42,6 +49,26 @@ bool ServerSender::send_packet(DataSession& session, BufferPtr packet) noexcept
 		++session.counters.dropped;
 		return false;
 	}
+	if (nullptr != pacer_)
+	{
+		if (Transport::udp == session.transport)
+		{
+			if (!pacer_->push(session.session_id, std::move(packet), uv_hrtime()))
+			{
+				++session.counters.dropped;
+				return false;
+			}
+			return true;
+		}
+		// The client has moved to TCP: what still waits goes first.
+		pacer_->drain(session.session_id, [this](std::uint32_t id, BufferPtr waiting) noexcept
+		              { send_paced(id, std::move(waiting)); });
+	}
+	return send_now(session, std::move(packet));
+}
+
+bool ServerSender::send_now(DataSession& session, BufferPtr packet) noexcept
+{
 	if (Transport::udp == session.transport)
 	{
 		if (Err::ok != session.codec.seal(*packet, PacketKind::tunnel) ||
@@ -194,8 +221,61 @@ void ServerSender::queue_datagram(DataSession& session, BufferPtr buffer, Packet
 	++datagram_count_;
 }
 
+void ServerSender::pace_udp(loop::EventLoop& loop, std::uint32_t rate_mbit)
+{
+	auto pacer = std::make_unique<UdpPacer>(rate_mbit);
+
+	pacing_ = std::make_unique<loop::Timer>(loop,
+	                                        [this]
+	                                        {
+		                                        pacing_armed_ = false;
+		                                        flush();
+	                                        });
+	pacing_armed_ = false;
+	pacer_ = std::move(pacer);
+}
+
+void ServerSender::stop_pacing() noexcept
+{
+	pacing_.reset();
+	pacer_.reset();
+}
+
+std::uint64_t ServerSender::pacing_dropped() const noexcept
+{
+	return (nullptr == pacer_) ? 0 : pacer_->dropped();
+}
+
+void ServerSender::send_paced(std::uint32_t session_id, BufferPtr packet) noexcept
+{
+	DataSession* const session = sessions_[slot_of(session_id)];
+
+	// The session may have ended since, and another one may have its slot now.
+	if (nullptr != session && session_id == session->session_id)
+	{
+		(void)send_now(*session, std::move(packet)); // the counters say when it was dropped
+	}
+}
+
+void ServerSender::release_paced() noexcept
+{
+	if (nullptr == pacer_ || 0 == pacer_->queued())
+	{
+		return;
+	}
+	pacer_->release(uv_hrtime(), [this](std::uint32_t id, BufferPtr packet) noexcept
+	                { send_paced(id, std::move(packet)); });
+	if (0 != pacer_->queued() && !pacing_armed_)
+	{
+		// libuv counts whole milliseconds. The pacer makes up for a timer that comes late.
+		pacing_->start((pacer_->wait_ns() + NS_PER_MS - 1) / NS_PER_MS);
+		pacing_armed_ = true;
+	}
+}
+
 void ServerSender::flush() noexcept
 {
+	release_paced();
 	if (0 != datagram_count_)
 	{
 		flush_udp();

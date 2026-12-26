@@ -75,6 +75,16 @@ What the optimizations changed (TODO units 29–32b):
 - Plain UDP received 100 Mbit/s of 100 sent, and never more than 185 of 200 to 700 sent. Evenly spread datagrams got 9 to 24 % more through than bursts of 64 at the same rate, one run each.
 - The counters of the EC2 instance for exceeded allowances didn't move, and port 443 wasn't much faster than 5201 (129 against 94 to 109).
 
+**The home link again, and pacing** (2026-12-26, client on 5 GHz Wi-Fi, about 650 Mbit/s to the internet, the same EC2 server, both sides 0.9.6 or later, download, 3 to 4 s per test). Here the gap shows: UDP tunnel 63 Mbit/s, TCP tunnel 448 (median of 3). Steady UDP at 500 Mbit/s came through the same UDP tunnel with 0.03 % loss, so neither the path's rate nor our code is the limit. In the slow runs most of the client's packets (acknowledgements) got lost on their way up, and pings to the home router took 46 ms instead of 5. Which device loses them isn't known, and it wasn't tested by cable. Wi-Fi power saving made no difference.
+
+Spreading the packets fixes it. `tc ... fq maxrate` on vpns0 limited each connection, one TCP connection over the UDP tunnel:
+
+| Limit, Mbit/s | none | 300 | 400 | 500 | 600 | 700 | 900 | 1000 |
+|---|---|---|---|---|---|---|---|---|
+| Median of 2 to 3 runs | 33 | 276 | 354 | 419 | 295 | 260 | 242 | 234 |
+
+A limit above the link's best rate costs up to half, but the speed doesn't collapse. The TCP tunnel had 509 with the limit of 1000. `udp_rate_mbit` (S21) does the same per client inside the server. It hasn't been measured on this link yet.
+
 **Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
 
 | Link | UDP tunnel | TCP tunnel | WireGuard |

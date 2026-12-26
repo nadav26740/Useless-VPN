@@ -48,6 +48,7 @@ struct ServerSettings
 	std::uint32_t handshakes_in_progress = proto::HANDSHAKES_IN_PROGRESS;
 	std::uint32_t handshakes_per_ip = proto::HANDSHAKES_PER_IP;
 	std::uint32_t lease_minutes = 5;
+	std::uint32_t udp_rate_mbit = 1000; /**< To each client over UDP. 0: no limit. */
 
 	// [logging]
 	LogLevel log_level = LogLevel::info;

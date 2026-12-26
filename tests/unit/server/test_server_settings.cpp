@@ -30,6 +30,7 @@ allow_client_to_client = false
 handshakes_in_progress = 16
 handshakes_per_ip = 5
 lease_minutes = 5
+udp_rate_mbit = 0
 [logging]
 level = debug
 file =
@@ -84,6 +85,7 @@ TEST(the_test_config_is_valid)
 	ASSERT_EQ(4443, settings.tcp_port);
 	ASSERT_EQ(4U, settings.max_clients);
 	ASSERT_EQ(2U, settings.workers);
+	ASSERT_EQ(0U, settings.udp_rate_mbit);
 	ASSERT_TRUE(settings.ipv6_enabled);
 	ASSERT_EQ(0xFD, settings.subnet6[0]);
 	ASSERT_EQ(0x08, settings.subnet6[3]);
@@ -102,6 +104,7 @@ TEST(missing_keys_keep_their_defaults)
 	ASSERT_EQ(52550, settings.udp_port);
 	ASSERT_TRUE((TunConfig::Ip4{ 10, 8, 0, 0 } == settings.subnet));
 	ASSERT_EQ(5U, settings.lease_minutes);
+	ASSERT_EQ(1000U, settings.udp_rate_mbit);
 	ASSERT_TRUE(PostQuantum::optional == settings.post_quantum);
 	ASSERT_EQ(Err::ok, server::parse_server_settings("[server]\npublic_address = 1.2.3.4\n"
 	                                                 "post_quantum = off\n",
@@ -123,6 +126,9 @@ TEST(public_address_is_required)
 TEST(bad_values_are_refused)
 {
 	expect_refused("network", "subnet = 10.8.0.0/16");
+	expect_refused("limits", "udp_rate_mbit = 100001");
+	expect_refused("limits", "udp_rate_mbit = -1");
+	expect_refused("limits", "udp_rate_mbit =");
 	expect_refused("network", "subnet = 10.8.0.5/24");
 	expect_refused("network", "subnet = 10.8.0.0");
 	expect_refused("network", "subnet6 = fd00:8::/48");
