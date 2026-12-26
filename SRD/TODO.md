@@ -70,7 +70,7 @@ The namespace benchmarks have no delay and no loss. On a real link (client at ho
     - bursts: with UDP GSO the server sends up to 64 KB at EC2 line rate, which a slower hop may drop, while TCP is paced; try `udp_offload = false`, then pacing
     - server CPU on the instance type during the test
     - measured in turns on another, slower link (2026-12-23, `12` §3): no large gap there, UDP tunnel 96 Mbit/s against 103 for TCP.
-    - cause (2026-12-26, `12` §3): bursts from the server. On the home link TCP in the UDP tunnel went from 33 to about 330 Mbit/s once its sender spread the packets. Fix: `udp_rate_mbit` (decision S21). Still open: measure the new server on that link, and `main` against the branch
+    - cause (2026-12-26, `12` §3): groups of small packets going up, here TCP's acknowledgements, stall a Wi-Fi link for about 0.1 s. Not the server's bursts, as first thought. Fix: spaced acknowledgements in the client (`tunnel.ack_spacing`, decision C18). Still open: measure it on that link, with `udp_rate_mbit` 0 and 450, and remove the server's pacing (S21) if it makes no difference; then compare `main` with the branch
     - note: inside the container, `ss -uanm` needs `-a` (or `'sport = :52550'`), the UDP sockets aren't connected
 - [x] 35 Document the 4 MiB UDP socket buffers in `03` §3 and `09` §1
 - [x] 36 `cli.vpnctl_offline` (`usage_errors_exit_2`) fails while a `vpn-client` runs on the same machine: `vpnctl status` reaches its control socket and exits 0. Point the test at a socket path that can't exist

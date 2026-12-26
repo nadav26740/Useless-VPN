@@ -75,15 +75,30 @@ What the optimizations changed (TODO units 29–32b):
 - Plain UDP received 100 Mbit/s of 100 sent, and never more than 185 of 200 to 700 sent. Evenly spread datagrams got 9 to 24 % more through than bursts of 64 at the same rate, one run each.
 - The counters of the EC2 instance for exceeded allowances didn't move, and port 443 wasn't much faster than 5201 (129 against 94 to 109).
 
-**The home link again, and pacing** (2026-12-26, client on 5 GHz Wi-Fi, about 650 Mbit/s to the internet, the same EC2 server, both sides 0.9.6 or later, download, 3 to 4 s per test). Here the gap shows: UDP tunnel 63 Mbit/s, TCP tunnel 448 (median of 3). Steady UDP at 500 Mbit/s came through the same UDP tunnel with 0.03 % loss, so neither the path's rate nor our code is the limit. In the slow runs most of the client's packets (acknowledgements) got lost on their way up, and pings to the home router took 46 ms instead of 5. Which device loses them isn't known, and it wasn't tested by cable. Wi-Fi power saving made no difference.
+**The home link again: Wi-Fi and small packets** (2026-12-26, one laptop with an RTL8852BE card on 5 GHz Wi-Fi, one home router, about 650 Mbit/s to the internet, the same EC2 server, download, 3 to 4 s per test, median of 3 unless noted). Here the gap shows: UDP tunnel 63 Mbit/s, TCP tunnel 448. Steady UDP at 500 Mbit/s came through the same UDP tunnel with 0.03 % loss, so neither the path's rate nor our code was the limit.
 
-Spreading the packets fixes it. `tc ... fq maxrate` on vpns0 limited each connection, one TCP connection over the UDP tunnel:
+The cause is a group of small packets going **up**. During a slow download, pings to the router stopped for about 125 ms, every 150 ms or so. The same happened without the VPN, with 90-byte UDP datagrams from the laptop to the router, always 750 per second:
 
-| Limit, Mbit/s | none | 300 | 400 | 500 | 600 | 700 | 900 | 1000 |
-|---|---|---|---|---|---|---|---|---|
-| Median of 2 to 3 runs | 33 | 276 | 354 | 419 | 295 | 260 | 242 | 234 |
+| Sent as | Stalls in 2 s, two runs |
+|---|---|
+| 32 at once | 13, 14 |
+| 12 at once | 14, 14 |
+| groups of 8, 0.1 ms apart | 12, 12 |
+| groups of 8, 1 ms apart | 0, 0 |
+| groups of 4, 0.3 ms apart | 0, 0 |
+| one by one, 0.1 ms apart | 0, 0 |
 
-A limit above the link's best rate costs up to half, but the speed doesn't collapse. The TCP tunnel had 509 with the limit of 1000. `udp_rate_mbit` (S21) does the same per client inside the server. It hasn't been measured on this link yet.
+It didn't matter whether they went out with GSO, and Wi-Fi power saving made no difference. Whether the card or the router stalls isn't known, and neither is how common this is: only this pair was tested, and not by cable. TCP's acknowledgements are such packets. Spacing them on tun0 with `tc ... fq` gave:
+
+| Acknowledgements | UDP tunnel, Mbit/s |
+|---|---|
+| as they come | 83 |
+| about 5 per 0.5 ms and connection | 195 |
+| 1 to 2 per 0.4 ms and connection | 392 |
+
+The server was limited to 450 Mbit/s in these three. The client now does this itself (C18). It hasn't been measured on this link yet.
+
+Pacing the server's packets (S21) didn't help on its own: 92 Mbit/s with a limit of 450, against 353 for the TCP tunnel. Pacing the sender *inside* the tunnel had helped (33 to about 330), because evenly arriving data makes evenly spaced acknowledgements.
 
 **Simulated links** (2026-12-23, `netns_link.sh`, 1 Gbit/s, 30 ms round trip, median of 3, download in Mbit/s):
 

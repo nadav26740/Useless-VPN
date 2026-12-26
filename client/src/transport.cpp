@@ -1,5 +1,7 @@
 #include "vpn/client/transport.hpp"
 
+#include "vpn/os/wifi.hpp"
+
 #include "vpn/loop/stream.hpp"
 
 #include <cerrno>
@@ -318,6 +320,11 @@ void UdpTransport::close() noexcept
 		receiver_.reset();
 	}
 	fd_.reset();
+}
+
+std::string UdpTransport::interface() const
+{
+	return os::interface_of(fd_.get());
 }
 
 bool UdpTransport::is_open() const noexcept

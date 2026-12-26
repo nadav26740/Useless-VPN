@@ -30,7 +30,7 @@ udp_offload = true                ; UDP GSO and GRO on the UDP sockets, if the k
 handshakes_in_progress = 16
 handshakes_per_ip = 5             ; new handshakes per source IP per 10 s
 lease_minutes = 5
-udp_rate_mbit = 1000              ; most Mbit/s to each client over UDP, sent evenly instead of in bursts. 0 = no limit (S21)
+udp_rate_mbit = 1000              ; most Mbit/s to each client over UDP, spread evenly. 0 = no limit (S21)
 
 [logging]
 level = info

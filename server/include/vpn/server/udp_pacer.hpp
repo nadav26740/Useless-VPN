@@ -3,9 +3,9 @@
  * @brief Spreads the packets for each client over time (SRD/docs/09-server-architecture.md §5).
  *
  * TCP inside the tunnel sends large bursts, and a UDP socket passes them on at the speed of the
- * server's own link. Some client links lose packets then. Each client has a queue here that empties
- * at the rate of `limits.udp_rate_mbit`. A full queue drops the packet, as a router would, so the
- * TCP inside slows down.
+ * server's own link. Here each client has a queue that empties at the rate of
+ * `limits.udp_rate_mbit`. A full queue drops the packet, as a router would, so the TCP inside slows
+ * down.
  */
 #ifndef VPN_SERVER_UDP_PACER_HPP
 #define VPN_SERVER_UDP_PACER_HPP

@@ -76,16 +76,17 @@ The client tries UDP when `tunnel.udp_enabled` is true, and stays on TCP if UDP 
 
 ## The UDP tunnel is slow
 
-On a fast local link UDP and TCP are about equally fast. On one home Wi-Fi link, downloads over UDP reached about 60 Mbit/s and over TCP about 450, because packets were lost when the server sent them in bursts. The server now spreads them evenly, at `udp_rate_mbit` in its `[limits]` ([Server guide](server.md)). A rate above what the link can take helps less than the right one.
+On a fast local link UDP and TCP are about equally fast. On some Wi-Fi links downloads over UDP were several times slower than over TCP: the link froze for about 0.1 s whenever the client sent a dozen or more small packets at once, as it does during a download.
 
-- Set `udp_rate_mbit` on the server a little below the speed of the client's link, for example `450` for a 600 Mbit/s one, and restart the server. The setting is the same for all clients.
+- Use a client newer than 0.9.6. On Wi-Fi it sends these packets in small groups (`tunnel.ack_spacing = auto`), and its log says `TCP acknowledgements over UDP are spaced out`.
+- The same problem without Wi-Fi on this machine, for example behind a Wi-Fi repeater: try `ack_spacing = on` under `[tunnel]` in `client.conf`, and restart the client.
 - Compare both: `sudo vpnctl set tunnel.udp_enabled false`, run the same download again, then set it back to `true`. If TCP is much faster for you, leave UDP off.
-- Use the newest version on both sides. Versions up to 0.9.6 have no `udp_rate_mbit`. Version 0.5.0 has small UDP socket buffers, drops bursts, and can be far slower still.
+- Version 0.5.0 has small UDP socket buffers, drops bursts, and can be far slower still.
 - Look in the server's log for `the UDP sockets have buffers under ... bytes`. The kernel then gave it less than it asked for, and bursts may be dropped. Raise `net.core.rmem_max` and `net.core.wmem_max` on that host.
 
 ## An older version doesn't start after going back to it
 
-A version refuses a config key it doesn't know. Before you go back to 0.9.6 or older, remove the `udp_rate_mbit` line from `server.conf`. Before you go back to 0.5.0, also remove the `post_quantum` line from `client.conf` and `server.conf`.
+A version refuses a config key it doesn't know. Before you go back to 0.9.6 or older, remove the `udp_rate_mbit` line from `server.conf` and the `ack_spacing` line from `client.conf`. Before you go back to 0.5.0, also remove the `post_quantum` line from `client.conf` and `server.conf`.
 
 ## The client crashed and my network is broken
 

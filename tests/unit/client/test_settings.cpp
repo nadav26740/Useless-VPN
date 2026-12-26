@@ -107,6 +107,7 @@ TEST(missing_keys_take_their_defaults)
 	ASSERT_EQ(defaults.rekey_interval_s, settings.rekey_interval_s);
 	ASSERT_TRUE(defaults.udp_enabled == settings.udp_enabled);
 	ASSERT_TRUE(PostQuantum::optional == settings.post_quantum);
+	ASSERT_TRUE(client::AckSpacing::automatic == settings.ack_spacing);
 	ASSERT_TRUE(LogLevel::info == settings.log_level);
 	ASSERT_TRUE(defaults.state_file == settings.state_file);
 	ASSERT_TRUE(settings.control_socket_group.empty());
@@ -119,7 +120,7 @@ TEST(values_are_parsed)
 
 	ASSERT_EQ(Err::ok, parse("[server]\nip = 198.51.100.7\n[tunnel]\nudp_enabled = off\n"
 	                         "dns_servers = 1.1.1.1 , 9.9.9.9\nkill_switch = 1\n"
-	                         "rekey_interval_s = 60\npost_quantum = required\n[logging]\nlevel = debug\nfile = /var/log/v\n",
+	                         "ack_spacing = on\nrekey_interval_s = 60\npost_quantum = required\n[logging]\nlevel = debug\nfile = /var/log/v\n",
 	                         settings, error));
 	ASSERT_TRUE(!settings.udp_enabled);
 	ASSERT_TRUE(settings.kill_switch);
@@ -127,6 +128,7 @@ TEST(values_are_parsed)
 	ASSERT_TRUE((TunConfig::Ip4{ 9, 9, 9, 9 } == settings.dns_servers[1]));
 	ASSERT_EQ(60U, settings.rekey_interval_s);
 	ASSERT_TRUE(PostQuantum::required == settings.post_quantum);
+	ASSERT_TRUE(client::AckSpacing::on == settings.ack_spacing);
 	ASSERT_TRUE(LogLevel::debug == settings.log_level);
 	ASSERT_TRUE("/var/log/v" == settings.log_file);
 
@@ -149,6 +151,7 @@ TEST(bad_configs_are_refused)
 	expect_refused(head + "[tunnel]\nrekey_interval_s = 3601\n", 4, "60 to 3600");
 	expect_refused(head + "[tunnel]\ndns_servers = 1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4\n", 4, "up to 3");
 	expect_refused(head + "[tunnel]\nkill_switch = yes\n", 4, "true or false");
+	expect_refused(head + "[tunnel]\nack_spacing = true\n", 4, "auto, on or off");
 	expect_refused(head + "[tunnel]\npost_quantum = on\n", 4, "optional, required or off");
 	expect_refused(head + "[logging]\nlevel = trace\n", 4, "logging.level");
 	expect_refused(head + "[logging]\nfile = log.txt\n", 4, "absolute");
@@ -180,7 +183,7 @@ TEST(every_descriptor_is_unique_and_round_trips)
 		}
 		ASSERT_TRUE(!descriptor.needs_server || descriptor.runtime_mutable);
 	}
-	ASSERT_EQ(18U, names.size());
+	ASSERT_EQ(19U, names.size());
 	ASSERT_TRUE(nullptr == client::find_setting("server"));
 	ASSERT_TRUE(nullptr == client::find_setting("server.nope"));
 	ASSERT_TRUE(client::find_setting("tunnel.udp_enabled")->needs_server);

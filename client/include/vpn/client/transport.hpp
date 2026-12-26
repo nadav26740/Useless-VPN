@@ -152,6 +152,9 @@ public:
 	/** @return The IP bytes of the packets in unsent(). */
 	[[nodiscard]] std::uint64_t unsent_bytes() const noexcept;
 
+	/** @return Name of the interface the socket sends through, or empty when it isn't known. */
+	[[nodiscard]] std::string interface() const;
+
 	/** @return Whether datagrams are sent with UDP GSO and received with UDP GRO. */
 	[[nodiscard]] bool offload() const noexcept;
 

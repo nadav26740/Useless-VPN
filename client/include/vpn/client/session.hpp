@@ -161,6 +161,8 @@ private:
 	[[nodiscard]] const char* login_reply() const noexcept;
 	void accept_tun_config(const TunConfig& config);
 	Err open_udp();
+	/** @brief Turns on what `tunnel.ack_spacing` asks for. Without a timer it stays off. */
+	void space_acks() noexcept;
 	void on_phase_timeout() noexcept;
 	void flush() noexcept;
 	/** @brief With offloads, writes the packets joined for tun0. A write error is fatal. */

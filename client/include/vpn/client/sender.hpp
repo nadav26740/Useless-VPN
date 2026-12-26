@@ -7,20 +7,26 @@
  *   small packets costs a few SSL_write calls instead of one each. The TLS output of a burst goes
  *   out in one write.
  * - IP packets in UDP mode are sealed in place and sent with one sendmmsg per burst.
+ * - With space_acks(), TCP acknowledgements in UDP mode first wait in an AckSpacer. flush() or a
+ *   timer sends those whose time has come, and they are sealed only then.
  * - Control messages go over TCP at once and are never dropped. UDP_PROBE goes over UDP.
  */
 #ifndef VPN_CLIENT_SENDER_HPP
 #define VPN_CLIENT_SENDER_HPP
 
 #include "vpn/buffer.hpp"
+#include "vpn/client/ack_spacer.hpp"
 #include "vpn/client/net_messages.hpp"
 #include "vpn/client/transport.hpp"
 #include "vpn/control_msg.hpp"
 #include "vpn/error.hpp"
+#include "vpn/loop/uv.hpp"
 #include "vpn/packet.hpp"
 #include "vpn/tls_session.hpp"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <vector>
 
 namespace vpn::client
@@ -45,6 +51,20 @@ public:
 
 	/** @param transport Where IP packets go from now on. */
 	void set_transport(DataTransport transport) noexcept;
+
+	/**
+	 * @brief Spreads TCP acknowledgements in UDP mode over time (vpn/client/ack_spacer.hpp). Throws
+	 *        std::bad_alloc, or std::runtime_error without a timer. Then nothing has changed.
+	 * @param loop The network thread's loop. Must outlive the sender.
+	 * @param on_due Called when some may leave. It must call flush(), and must not throw.
+	 */
+	void space_acks(loop::EventLoop& loop, std::function<void()> on_due);
+
+	/** @return Whether space_acks() is on. */
+	[[nodiscard]] bool spacing_acks() const noexcept;
+
+	/** @return Acknowledgements not sent because a newer one says the same and more. */
+	[[nodiscard]] std::uint64_t replaced_acks() const noexcept;
 
 	/**
 	 * @brief Sends a control message over TCP now, after the data frames queued before it.
@@ -91,6 +111,10 @@ private:
 	 * @return Err::ok, or Err::closed when TLS refuses them.
 	 */
 	Err write_record() noexcept;
+	/** @brief Queues a packet on the current transport. @return As send_packet(). */
+	Err send_now(BufferPtr packet) noexcept;
+	/** @return Err::ok, or Err::closed when the session must reconnect. */
+	Err release_acks() noexcept;
 
 	TcpTransport& tcp_;
 	UdpTransport& udp_;
@@ -104,6 +128,9 @@ private:
 	std::uint64_t dropped_ = 0;
 	std::uint64_t sent_ = 0;
 	std::uint64_t sent_bytes_ = 0;
+	std::unique_ptr<AckSpacer> spacer_;         // empty: acknowledgements go at once
+	std::unique_ptr<loop::FineTimer> ack_timer_; // set together with spacer_
+	bool ack_timer_armed_ = false;
 };
 
 } // namespace vpn::client
